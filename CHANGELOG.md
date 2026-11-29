@@ -4,7 +4,7 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-11-27
+## [1.1.0] - 2026-11-29
 
 Release from maintenance phase H5: the plugin is renamed from Switchyard to Signalbox, and the chat replies,
 command-line output and dashboard are made readable for a person, after the first user test of 1.0.3
