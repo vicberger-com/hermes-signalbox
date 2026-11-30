@@ -430,6 +430,176 @@ def _module_settings(doc: _Doc, r: Mapping[str, Any]) -> None:
         )
 
 
+_ARG_TYPE = {"integer": "whole number", "boolean": "yes or no", "string": "text"}
+
+
+def _module_actions(doc: _Doc, r: Mapping[str, Any], prog: str) -> None:
+    """H6 WP2 (V-5): ``module actions``. Summary first, then one row per action with the exact command."""
+    module, rows = str(r.get("module", "The module")), list(r.get("actions") or [])
+    noun = "action" if len(rows) == 1 else "actions"
+    if not r.get("declared"):
+        doc.para(doc.bold(f"{module} has {len(rows)} {noun}.") + " It does not declare what its actions do.")
+        doc.table(["Action", "Command"], [[str(a["name"]), f"{prog} {a['command']}"] for a in rows])
+        doc.para(f"Arguments go as {doc.code('--arg KEY=VALUE')}; the module's README describes them.")
+        return
+    changing = sum(1 for a in rows if a.get("changes_state"))
+    model = sum(1 for a in rows if a.get("model"))
+    if len(rows) == 1:
+        a = rows[0]
+        doc.para(doc.bold(f"{module} {a['name']}: {a['meaning']}"))
+        state = "Changes state." if a.get("changes_state") else "Only reads; changes nothing."
+        who = " The Hermes model may run it." if a.get("model") else " Only you can run it."
+        doc.para(state + who)
+        doc.para(doc.code(f"{prog} {a['command']}"))
+        args = list(a.get("args") or [])
+        if args:
+            doc.bullets([
+                f"{x['name']} ({_ARG_TYPE.get(x['type'], x['type'])}, "
+                f"{'required' if x['required'] else 'optional'}): {x['meaning']}" for x in args
+            ])  # fmt: skip
+            doc.para(f"Each argument goes as {doc.code('--arg KEY=VALUE')}.")
+        else:
+            doc.para("It takes no arguments.")
+        return
+    reading = len(rows) - changing
+    doc.para(doc.bold(
+        f"{module} has {len(rows)} {noun}: {changing} change{'s' if changing == 1 else ''} something, "
+        f"{reading} only read{'s' if reading == 1 else ''}. The Hermes model may run {model}."
+    ))  # fmt: skip
+    if doc.md:
+        doc.table(
+            ["Action", "What it does", "Changes state", "Command"],
+            [
+                [str(a["name"]), str(a.get("meaning") or ""), "yes" if a.get("changes_state") else "no",
+                 doc.code(f"{prog} {a['command']}")]
+                for a in rows
+            ],
+        )  # fmt: skip
+    else:
+        # The command line is never wrapped: a command split over two lines cannot be copied (H6 WP2).
+        doc.para("\n".join(
+            f"{a['name']} ({'changes state' if a.get('changes_state') else 'only reads'}): "
+            f"{a.get('meaning') or ''}"
+            f"\n  {prog} {a['command']}"
+            for a in rows
+        ))  # fmt: skip
+    doc.para(
+        "Capital words are values to fill in. Every argument of one action: "
+        + doc.code(f"{prog} module actions {module} --action ACTION")
+    )
+
+
+_ACRONYMS = {"llm": "LLM", "usd": "USD", "api": "API", "id": "ID", "ids": "IDs", "url": "URL", "ttl": "TTL"}
+_TIME_KEYS = (
+    "at",
+    "ts",
+    "since",
+    "until",
+    "last_run",
+    "last_seen",
+    "first_seen",
+    "expires",
+    "started",
+    "ended",
+)
+_PANEL_DEPTH = 3
+
+
+def _label(key: Any, *, first: bool = True) -> str:
+    """``paid_today`` as "Paid today" (``first=False``: "paid today"); known abbreviations stay capitals."""
+    words = [_ACRONYMS.get(w.lower(), w) for w in str(key).replace("_", " ").split()] or [str(key)]
+    head = words[0]
+    if head not in _ACRONYMS.values():
+        head = head[:1].upper() + head[1:] if first else head[:1].lower() + head[1:]
+    return " ".join([head, *words[1:]])
+
+
+def _is_time_key(key: Any) -> bool:
+    k = str(key).lower()
+    return k in _TIME_KEYS or k.endswith("_at")
+
+
+def _time_text(value: Any, tz: tzinfo | None) -> str | None:
+    if (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 1_000_000_000 <= value < 10_000_000_000
+    ):
+        return datetime.fromtimestamp(value, tz).strftime("%Y-%m-%d %H:%M")
+    if isinstance(value, str) and value[:4].isdigit() and "-" in value:
+        shown = _when(value, tz)
+        return shown if shown != value else None
+    return None
+
+
+def _number(value: float) -> str:
+    return f"{value:.6g}"
+
+
+def _inline(key: Any, value: Any, tz: tzinfo | None, depth: int = 0) -> str:
+    """One value as plain words: never a Python representation (no braces, brackets, quotes, True or None)."""
+    if value is None or value == "" or value == [] or value == {}:
+        return "none"
+    if _is_time_key(key):
+        shown = _time_text(value, tz)
+        if shown:
+            return shown
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        return _number(value)
+    if isinstance(value, Mapping):
+        if depth >= _PANEL_DEPTH:
+            return "more detail with --json"
+        parts = [f"{_label(k, first=False)} {_inline(k, v, tz, depth + 1)}" for k, v in value.items()]
+        return ", ".join(parts)
+    if isinstance(value, list | tuple):
+        if depth >= _PANEL_DEPTH:
+            return "more detail with --json"
+        return ", ".join(_inline(key, v, tz, depth + 1) for v in value)
+    return str(value)
+
+
+def _is_table(value: Any) -> bool:
+    """A list of records, or a mapping of names to records: shown as a table."""
+    if isinstance(value, list) and value and all(isinstance(v, Mapping) for v in value):
+        return True
+    return isinstance(value, Mapping) and bool(value) and all(isinstance(v, Mapping) for v in value.values())
+
+
+def _panel(doc: _Doc, data: Any, module: str, tz: tzinfo | None) -> None:
+    """H6 WP2 (V-3): a module's panel as labelled fields and tables, in the shared formatter."""
+    if not isinstance(data, Mapping):
+        doc.para(doc.bold(f"{module} reports:"))
+        doc.para(_inline("", data, tz))
+        return
+    if not data:
+        doc.para(doc.bold(f"{module} reports nothing."))
+        return
+    doc.para(doc.bold(f"{module} reports:"))
+    fields = [f"{_label(k)}: {_inline(k, v, tz)}" for k, v in data.items() if not _is_table(v)]
+    if fields:
+        if doc.md:
+            doc.bullets(fields)
+        else:
+            doc.para("\n".join(fields))
+    for key, value in data.items():
+        if not _is_table(value):
+            continue
+        if isinstance(value, Mapping):
+            records = [{"name": name, **row} for name, row in value.items()]
+        else:
+            records = list(value)
+        columns: list[str] = []
+        for record in records:
+            columns += [str(k) for k in record if str(k) not in columns]
+        doc.para(doc.bold(f"{_label(key)} ({len(records)})"))
+        doc.table(
+            [_label(c) for c in columns],
+            [[_inline(c, record.get(c), tz, 1) for c in columns] for record in records],
+        )
+
+
 def render(
     noun: str,
     verb: str,
@@ -479,6 +649,10 @@ def render(
         _generic(doc, result)
     elif op == ("config", "show") and isinstance(result, Mapping) and "settings" in result:
         _module_settings(doc, result)
+    elif op == ("module", "actions") and isinstance(result, Mapping) and "actions" in result:
+        _module_actions(doc, result, prog)
+    elif op == ("module", "panel"):
+        _panel(doc, result, subject or "The module", tz)
     elif _is_module_row(result):
         _module_show(
             doc, {**result, "summary": result.get("summary") or names.get(str(result["id"]), "")}, prog

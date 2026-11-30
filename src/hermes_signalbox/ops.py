@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -274,7 +275,13 @@ def _module_health(core: Core, p: dict[str, Any], actor: str) -> Any:
     return {"ok": ok, "detail": detail, "host_pid": core.host_pid()}
 
 
-@op("module", "panel", "Render one of a running module's panels as plain data.", id=ID, panel=Param(str))
+@op(
+    "module",
+    "panel",
+    "Show one of a running module's panels as labelled fields and tables.",
+    id=ID,
+    panel=Param(str),
+)
 def _module_panel(core: Core, p: dict[str, Any], actor: str) -> Any:
     _require_host(core)
     if core.manager.info(p["id"]).status.value != "active":
@@ -306,8 +313,86 @@ def _module_remove(core: Core, p: dict[str, Any], actor: str) -> Any:
 )  # fmt: skip
 def _module_action(core: Core, p: dict[str, Any], actor: str) -> Any:
     _require_host(core)
-    return run_action(core, p["id"], p["action"], p["args"] or {}, actor=actor,
+    args = _typed_args(core, p["id"], p["action"], p["args"] or {})
+    return run_action(core, p["id"], p["action"], args, actor=actor,
                       read_only_only=actor == MODEL_ACTOR)  # fmt: skip
+
+
+_WHOLE = re.compile(r"-?\d{1,18}\Z")
+_YES, _NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
+
+
+def _typed_args(core: Core, module_id: str, name: str, raw: Any) -> Any:
+    """H6 WP2: text values (``--arg KEY=VALUE``, chat ``key=value``) converted by the action's declared
+    argument types (ADR-0017). Values that are not text, undeclared actions and undeclared arguments pass
+    unchanged, so
+    ``run_action`` keeps checking them exactly as before."""
+    if not isinstance(raw, Mapping):
+        return raw
+    try:
+        declared = core.manager.manifest(module_id).actions.get(name)
+    except SignalboxError:
+        return raw
+    if declared is None:
+        return raw
+    out = dict(raw)
+    for key, value in raw.items():
+        arg = declared.args.get(key)
+        if arg is None or not isinstance(value, str):
+            continue
+        if arg.type == "integer":
+            if not _WHOLE.match(value.strip()):
+                raise UsageError(
+                    f"argument {key!r} of action {name!r} must be a whole number, got {value[:40]!r}"
+                )
+            out[key] = int(value)
+        elif arg.type == "boolean":
+            word = value.strip().lower()
+            if word not in _YES + _NO:
+                raise UsageError(
+                    f"argument {key!r} of action {name!r} must be true or false, got {value[:40]!r}"
+                )
+            out[key] = word in _YES
+    return out
+
+
+def _placeholder(arg: str) -> str:
+    """A value placeholder no shell reads specially (``<x>`` is a redirection; ``$X`` an expansion)."""
+    return arg.upper()
+
+
+@op(
+    "module", "actions",
+    "List what a module's actions do, whether each changes something, and the exact command (ADR-0017).",
+    offline=True, id=ID, action=Param(str, required=False, help="show this one action with every argument"),
+)  # fmt: skip
+def _module_actions(core: Core, p: dict[str, Any], actor: str) -> Any:
+    module_id = p["id"]
+    manifest = core.manager.manifest(module_id)
+    names = list(manifest.contributes["commands"])
+    wanted = p.get("action")
+    if wanted:
+        if wanted not in names:
+            raise UsageError(
+                f"{wanted!r} is not an action of {module_id!r}; it has: {', '.join(names) or 'none'}"
+            )
+        names = [wanted]
+    rows = []
+    for name in names:
+        spec = manifest.actions.get(name)
+        args = list(spec.args.values()) if spec else []
+        required = "".join(f" --arg {a.name}={_placeholder(a.name)}" for a in args if a.required)
+        rows.append({
+            "name": name,
+            "meaning": spec.meaning if spec else None,
+            "changes_state": spec.changes_state if spec else None,
+            "model": spec.model if spec else None,
+            "args": [
+                {"name": a.name, "type": a.type, "meaning": a.meaning, "required": a.required} for a in args
+            ],
+            "command": f"module action {module_id} --action {name}{required}",
+        })  # fmt: skip
+    return {"module": module_id, "declared": bool(manifest.actions), "actions": rows}
 
 
 def _check_arguments(action: Any, args: Mapping[str, Any]) -> None:
