@@ -1,6 +1,6 @@
 # Release 1.1.0
 
-> **Type:** release · **Applies to:** v1.1.0 (pre-release) · **Last checked:** 2026-11-30 · **Status:** current
+> **Type:** release · **Applies to:** v1.1.0 · **Last checked:** 2026-11-30 · **Status:** current
 
 **Released:** 2026-11-29 · [Release page](https://github.com/vicberger-com/hermes-signalbox/releases/tag/v1.1.0) · [Changelog](https://github.com/vicberger-com/hermes-signalbox/blob/v1.1.0/CHANGELOG.md) · [Upgrade guide](https://github.com/vicberger-com/hermes-signalbox/blob/v1.1.0/docs/UPGRADING-1.1.md)
 
