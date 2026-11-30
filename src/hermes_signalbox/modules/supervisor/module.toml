@@ -26,3 +26,24 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[settings.interval_seconds]
+type = "integer"
+default = 300
+minimum = 60
+maximum = 3600
+meaning = "Seconds between health checks."
+
+[settings.audit_check_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between full checks of the audit chain."
+
+[settings.quota_warn_percent]
+type = "integer"
+default = 80
+minimum = 1
+maximum = 100
+meaning = "Percent of a meter quota at which a warning finding is raised."

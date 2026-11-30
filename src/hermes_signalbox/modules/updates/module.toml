@@ -27,3 +27,10 @@ activation = "manual"
 
 [update]
 source = "bundled"
+
+[settings.interval_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between update checks."

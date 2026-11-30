@@ -28,3 +28,29 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[settings.default_role]
+type = "string"
+default = ""
+meaning = "Role given to a delegated task that names none; empty means no role."
+
+[settings.loop_window_minutes]
+type = "integer"
+default = 10
+minimum = 1
+maximum = 1440
+meaning = "Minutes within which the same goal routed loop_limit times is refused as a loop."
+
+[settings.loop_limit]
+type = "integer"
+default = 3
+minimum = 2
+maximum = 20
+meaning = "How often the same goal may be routed within loop_window_minutes before it is refused."
+
+[settings.check_seconds]
+type = "integer"
+default = 60
+minimum = 10
+maximum = 3600
+meaning = "Seconds between checks for delegated tasks that seem stuck."

@@ -28,3 +28,32 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[settings.consumer]
+type = "string"
+default = "main"
+meaning = "Which consumer's model list the router routes for: main, or subagent:, function: or agent: followed by a name."
+
+[settings.providers]
+type = "list"
+default = ["openrouter"]
+meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged."
+
+[settings.max_attempts]
+type = "integer"
+default = 3
+minimum = 1
+maximum = 10
+meaning = "Failed attempts in one turn after which the router stops rerouting and lets requests pass through."
+
+[settings.cooldown_seconds]
+type = "integer"
+default = 60
+minimum = 5
+maximum = 86400
+meaning = "Seconds a model that just failed is skipped before the router tries it again."
+
+[settings.hard_stop]
+type = "boolean"
+default = false
+meaning = "When true, a turn that would go out on a paid model after the free ones are used up is blocked instead."

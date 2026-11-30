@@ -12,6 +12,14 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   and with `hard_stop = true` a turn could be blocked early. The fallback now sends the committed choice and
   charges nothing itself (`module.router.timeout_committed`). Nothing for the operator to do.
 
+### Added
+
+- `config show --module <id>` shows every setting a module reads: the value in effect, its default, where the
+  value came from (`config.toml` or `default`) and what it means (H6 WP1, ADR-0017). A setting marked
+  `sensitive` shows only `set` or `not set`. Modules declare their settings in `module.toml` under
+  `[settings.<key>]`; all twelve bundled modules do, and a guard test keeps each declaration equal to what the
+  module's code accepts. Manifests without `[settings]` keep loading.
+
 ### Changed
 
 - The release workflow publishes a Beta version as a GitHub pre-release by itself, so it never shows as

@@ -141,7 +141,8 @@ class Core:
     ) -> None:
         initial = resolve_data_dir(configured=data_dir, hermes_dir=hermes_dir)
         self.migration = self._migrate_legacy(initial, configured=data_dir, hermes_dir=hermes_dir)
-        self.config: CoreConfig = load_config(initial / "config.toml")
+        self.config_file = initial / "config.toml"  # H6 WP1: named by config show --module
+        self.config: CoreConfig = load_config(self.config_file)
         self.data_dir = ensure_data_dir(self.config.data_dir or initial)
         self.data_dir_source = (
             f"data_dir in {initial / 'config.toml'}"

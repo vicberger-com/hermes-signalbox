@@ -12,6 +12,8 @@ Cross-field rules enforced in addition to the schema:
 * ``update.source = "git"`` requires ``update.url`` and a full commit SHA in ``update.ref``.
 * ``lifecycle.idle_stop_seconds`` above zero requires ``activation = "auto"``.
 * ``module.id`` may not contain ``__`` (it would collide with state-store table prefixes ``m_<id>__``).
+* ``[settings.<key>]`` declarations follow ``check_settings`` (ADR-0017): a type, a meaning, and a default
+  that fits the type, range and choices, or a ``default_text`` when the default is computed.
 
 Core checks in ``load_manifest``: file size limit, no empty dotted parts in ``entry``, and the entry module
 file must exist inside the module directory after resolving symlinks.
@@ -26,6 +28,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -239,7 +242,180 @@ def cross_field(doc: Mapping[str, Any]) -> list[str]:
 
 def validate_document(doc: Mapping[str, Any]) -> list[str]:
     """Validate a parsed manifest. Returns all errors."""
-    return check(doc, load_schema()) + cross_field(doc)
+    return check(doc, load_schema()) + cross_field(doc) + check_settings(doc)
+
+
+# ADR-0017: settings a module declares, so the operator can see each one in effect without reading code.
+SETTING_TYPES = ("integer", "boolean", "string", "list")
+_SETTING_KEY = re.compile(r"^[a-z][a-z0-9_]{0,40}\Z")
+_SETTING_FIELDS = frozenset(
+    {"type", "meaning", "default", "default_text", "minimum", "maximum", "choices", "sensitive"}
+)
+MAX_MEANING = 300
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One declared setting of a module (ADR-0017). ``has_default`` tells an absent default from ``None``."""
+
+    key: str
+    type: str
+    meaning: str
+    default: Any = None
+    has_default: bool = False
+    default_text: str = ""
+    minimum: int | None = None
+    maximum: int | None = None
+    choices: tuple[str, ...] = ()
+    sensitive: bool = False
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _fits(kind: str, value: Any) -> bool:
+    if kind == "integer":
+        return _is_int(value)
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "string":
+        return isinstance(value, str)
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _check_bounds(where: str, kind: str, spec: Mapping[str, Any]) -> list[str]:
+    low, high = spec.get("minimum"), spec.get("maximum")
+    if low is None and high is None:
+        return []
+    if kind != "integer":
+        return [f"{where}: minimum and maximum apply to integers only"]
+    if any(b is not None and not _is_int(b) for b in (low, high)):
+        return [f"{where}: minimum and maximum must be integers"]
+    if low is not None and high is not None and low > high:
+        return [f"{where}: minimum is above maximum"]
+    return []
+
+
+def _check_choices(where: str, kind: str, choices: Any) -> tuple[list[str], list[str] | None]:
+    if choices is None:
+        return [], None
+    if kind not in ("string", "list"):
+        return [f"{where}: choices apply to strings and lists only"], None
+    if (
+        not isinstance(choices, list)
+        or not choices
+        or not all(isinstance(c, str) for c in choices)
+        or len(set(choices)) != len(choices)
+    ):
+        return [f"{where}.choices: must be a non-empty list of distinct strings"], None
+    return [], choices
+
+
+def _check_default(where: str, kind: str, spec: Mapping[str, Any], choices: list[str] | None) -> list[str]:
+    errors: list[str] = []
+    if "default" in spec and "default_text" in spec:
+        errors.append(f"{where}: give default or default_text, not both")
+    text = spec.get("default_text")
+    if "default_text" in spec and (not isinstance(text, str) or not text.strip()):
+        errors.append(f"{where}.default_text: must be a non-empty string")
+    if "default" not in spec:
+        return errors
+    default = spec["default"]
+    low, high = spec.get("minimum"), spec.get("maximum")
+    if not _fits(kind, default):
+        errors.append(f"{where}.default: must be {kind}" + (" of strings" if kind == "list" else ""))
+    elif kind == "integer" and ((_is_int(low) and default < low) or (_is_int(high) and default > high)):
+        errors.append(f"{where}: default is outside minimum and maximum")
+    elif choices is not None and not set([default] if kind == "string" else default) <= set(choices):
+        errors.append(f"{where}: default is not one of the choices")
+    return errors
+
+
+def _check_setting(key: str, spec: Mapping[str, Any]) -> list[str]:
+    where = f"settings.{key}"
+    unknown = sorted(set(spec) - _SETTING_FIELDS)
+    errors = [f"{where}: unknown field(s) {unknown}"] if unknown else []
+    kind = spec.get("type")
+    if kind not in SETTING_TYPES:
+        return [*errors, f"{where}.type: must be one of {list(SETTING_TYPES)}"]
+    meaning = spec.get("meaning")
+    if not isinstance(meaning, str) or not meaning.strip() or len(meaning) > MAX_MEANING:
+        errors.append(f"{where}.meaning: required, one plain sentence of at most {MAX_MEANING} characters")
+    errors += _check_bounds(where, kind, spec)
+    choice_errors, choices = _check_choices(where, kind, spec.get("choices"))
+    errors += choice_errors
+    if "sensitive" in spec and not isinstance(spec["sensitive"], bool):
+        errors.append(f"{where}.sensitive: must be true or false")
+    return errors + _check_default(where, kind, spec, choices)
+
+
+def check_settings(doc: Mapping[str, Any]) -> list[str]:
+    """Errors in a manifest's ``[settings]`` declarations (ADR-0017). A manifest without them is valid."""
+    if "settings" not in doc:
+        return []
+    table = doc["settings"]
+    if not isinstance(table, Mapping):
+        return ["settings: expected a table of [settings.<name>] tables"]
+    errors: list[str] = []
+    for key, spec in table.items():
+        if not isinstance(key, str) or not _SETTING_KEY.match(key):
+            errors.append(f"settings.{key}: not a valid setting name (lower case, digits and _)")
+        elif not isinstance(spec, Mapping):
+            errors.append(f"settings.{key}: expected a table")
+        else:
+            errors.extend(_check_setting(key, spec))
+    return errors
+
+
+def _settings(doc: Mapping[str, Any]) -> Mapping[str, Setting]:
+    out: dict[str, Setting] = {}
+    for key, spec in _section(doc, "settings").items():
+        out[key] = Setting(
+            key=key,
+            type=spec["type"],
+            meaning=spec["meaning"],
+            default=spec.get("default"),
+            has_default="default" in spec,
+            default_text=spec.get("default_text", ""),
+            minimum=spec.get("minimum"),
+            maximum=spec.get("maximum"),
+            choices=tuple(spec.get("choices", ())),
+            sensitive=bool(spec.get("sensitive", False)),
+        )
+    return MappingProxyType(out)
+
+
+def settings_in_effect(
+    declared: Mapping[str, Setting], configured: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Rows for ``config show --module``: each declared setting with the value in effect, its default, where
+    the value came from and what it means; plus configured keys the module does not declare (it refuses to
+    start with them). A ``sensitive`` setting shows only whether it is set, never its value."""
+    rows: list[dict[str, Any]] = []
+    for key, spec in declared.items():
+        is_set = key in configured
+        default: Any = spec.default if spec.has_default else (spec.default_text or None)
+        value: Any = configured[key] if is_set else default
+        if spec.sensitive:
+            default = "set by default" if spec.has_default and spec.default not in ("", []) else "not set"
+            value = "set" if is_set and configured[key] not in ("", []) else default
+        row: dict[str, Any] = {
+            "key": key,
+            "type": spec.type,
+            "value": value,
+            "default": default,
+            "source": "config.toml" if is_set else "default",
+            "meaning": spec.meaning,
+        }
+        if spec.minimum is not None or spec.maximum is not None:
+            low = "any" if spec.minimum is None else str(spec.minimum)
+            high = "any" if spec.maximum is None else str(spec.maximum)
+            row["range"] = f"{low} to {high}"
+        if spec.choices:
+            row["choices"] = list(spec.choices)
+        rows.append(row)
+    return rows, sorted(k for k in configured if k not in declared)
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -361,6 +537,8 @@ class Manifest:
     homepage: str | None = None
     docs: str | None = None
     based_on: tuple[Mapping[str, str], ...] = ()
+    # H6 WP1 (ADR-0017): declared settings; empty for a manifest that declares none
+    settings: Mapping[str, Setting] = dataclass_field(default_factory=lambda: MappingProxyType({}))
 
 
 def _entry_file(directory: Path, entry_module: str) -> Path:
@@ -449,4 +627,5 @@ def load_manifest(path: Path) -> Manifest:
         homepage=module.get("homepage"),
         docs=module.get("docs"),
         based_on=tuple(MappingProxyType(dict(entry)) for entry in module.get("based_on", ())),
+        settings=_settings(doc),
     )
