@@ -4,6 +4,13 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflow publishes a Beta version as a GitHub pre-release by itself, so it never shows as
+  "Latest" (#243). The channel comes from one place, the `Development Status` classifier in `pyproject.toml`
+  (`tools/release_channel.py`): below `5 - Production/Stable` the release is a pre-release. A missing or
+  ambiguous classifier stops the release in its verify job. Until now v1.1.0 had to be marked by hand.
+
 ## [1.1.0] - 2026-11-29
 
 Release from maintenance phase H5: the plugin is renamed from Switchyard to Signalbox, and the chat replies,
