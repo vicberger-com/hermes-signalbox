@@ -476,6 +476,80 @@ def test_h1_c1_late_route_neither_charges_nor_records(core: Core) -> None:
     assert rt(core, "status")["paid_today"] == 1 and inst._sent["ontime"] == "openrouter/paid/big"
 
 
+# H6-D1: a route that claimed its result (so the bridge waits for it) but still ends after the bridge's
+# second deadline. The bridge then runs route_timeout. The request must be counted once, not by both.
+
+
+def _hold_charge(monkeypatch: pytest.MonkeyPatch, core: Core) -> threading.Event:
+    """Hold the route's paid charge (a slow store write) until the test releases it."""
+    inst = _router(core)
+    real = inst._charge_paid
+    release = threading.Event()
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        release.wait(_HOLD_LIMIT)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(inst, "_charge_paid", held)
+    return release
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_a_claimed_route_that_ends_late_is_counted_once(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"  # paid pass-through, counted (R1)
+    assert rt(core, "status")["paid_today"] == 1
+    release = _hold_charge(monkeypatch, core)
+    core.bridge.timeout = 0.3
+    try:
+        assert route(core, request(model="paid/big")) == "paid/big"  # claimed, then late: fallback ran
+    finally:
+        release.set()
+    _settle(core)
+    assert rt(core, "status")["paid_today"] == 2  # this request once, by the route that claimed it
+    _router(core)._settle()  # write the records route_timeout queued (normally done by the next route)
+    assert not _audits(core, "module.router.timeout_passthrough")  # the fallback charged nothing
+    assert _audits(core, "module.router.timeout_committed")
+    core.bridge.timeout = 2.0
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "t9"}) is None  # no hard stop
+
+
+def test_h6_d1_b_route_timeout_sends_what_the_claimed_route_chose(core: Core) -> None:
+    core.run("module", "grant", {"id": "router", "capability": "llm.paid"}, actor="t")
+    rt(core, "rule_add", consumer="main", min_tier="T1")
+    rt(core, "budget", paid_requests_per_day=5)
+    inst = _router(core)
+    big = request(chars=600_000, tools=True)
+    ctx = {"provider": OR, "turn_id": "tc", "api_request_id": "c1", "claim": lambda: True}
+    assert inst.route(big, ctx) == {**big, "model": "paid/big"}  # claimed and charged
+    assert rt(core, "status")["paid_today"] == 1
+    # the bridge gave up on this request after the claim: its fallback keeps the route's choice, uncharged
+    late = {"provider": OR, "turn_id": "tc", "api_request_id": "c1"}
+    assert inst.route_timeout(big, late) == {**big, "model": "paid/big"}
+    inst._settle()
+    assert rt(core, "status")["paid_today"] == 1
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_c_a_charge_that_fails_after_the_claim_is_still_counted_once(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"
+    assert rt(core, "status")["paid_today"] == 1
+    inst = _router(core)
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise SignalboxError("state store busy")
+
+    monkeypatch.setattr(inst, "_charge_paid", broken)
+    assert route(core, request(model="paid/big")) == "paid/big"  # the route failed after its claim
+    _settle(core)
+    assert rt(core, "status")["paid_today"] == 2  # owed once: not lost, not doubled
+
+
 def test_h1_c1_router_db_wait_is_shorter_than_the_bridge_deadline(core: Core) -> None:
     import threading
 

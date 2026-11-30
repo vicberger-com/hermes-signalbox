@@ -4,6 +4,14 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the
+  router had already committed to its answer but finished after the bridge's second wait, so the bridge's
+  timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,
+  and with `hard_stop = true` a turn could be blocked early. The fallback now sends the committed choice and
+  charges nothing itself (`module.router.timeout_committed`). Nothing for the operator to do.
+
 ### Changed
 
 - The release workflow publishes a Beta version as a GitHub pre-release by itself, so it never shows as

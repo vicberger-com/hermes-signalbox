@@ -90,6 +90,9 @@ class RouterModule(StateTables):
         self._unsettled: list[tuple[str, str, str]] = []  # (provider, consumer, model) sent, cost unknown
         self._halt = False  # hard_stop: block the next turn after a slow route let a paid model through
         self._notes: list[tuple[str, dict[str, str]]] = []  # audit records queued by route_timeout
+        # H6-D1: api request id -> model the route committed to (None: configured model unchanged), set once
+        # the route has claimed its result and before any charge. route_timeout honours it, no second charge.
+        self._committed: OrderedDict[str, str | None] = OrderedDict()
 
     # lifecycle ----------------------------------------------------------------------------------------
 
@@ -318,6 +321,7 @@ class RouterModule(StateTables):
         consumer = str(context.get("delegated_consumer") or "") or None
         free_only = bool(context.get("delegated_free_only"))
         claim = context.get("claim")
+        request_id = str(context.get("api_request_id") or "")
         with self._lock:  # choice and paid-budget charge are one step (concurrent Hermes requests)
             try:
                 with self.ctx.state.deadline(HOT_PATH_WAIT) as limit:  # ADR-0013: below the bridge deadline
@@ -339,8 +343,17 @@ class RouterModule(StateTables):
                     # request already went out as route_timeout decided: never charge or record this choice.
                     claimed = claim() if callable(claim) else True
                     on_time = claimed and not limit.expired()
+                    if on_time:
+                        # H6-D1: committed before any side effect. If this call still ends after the bridge's
+                        # second deadline, route_timeout sends this choice and charges nothing itself.
+                        self._commit(request_id, chosen)
                     if on_time and paying is not None:
-                        self._charge_paid(need, paying)
+                        try:
+                            self._charge_paid(need, paying)
+                        except SignalboxError:
+                            with self._fast:  # counted once by the next _settle: never lost, never doubled
+                                self._owed = [*self._owed, (_day(self.clock()), paying.id)][-_MAX_OWED:]
+                            raise
             except SignalboxError:
                 if callable(claim) and not claim():
                     self._settle()  # the bridge gave up already: settle what route_timeout left behind
@@ -364,6 +377,15 @@ class RouterModule(StateTables):
             while len(self._sent) > _TURNS:
                 self._sent.popitem(last=False)
 
+    def _commit(self, request_id: str, chosen: Candidate | None) -> None:
+        """H6-D1: record what a claimed route will send, before it charges anything (bounded, memory only)."""
+        if not request_id:
+            return  # no id to match a later timeout against: route_timeout keeps its ADR-0013 behaviour
+        with self._fast:
+            self._committed[request_id] = chosen.model if chosen is not None else None
+            while len(self._committed) > _TURNS:
+                self._committed.popitem(last=False)
+
     def route_timeout(self, request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
         """Bridge fallback when ``route`` missed its deadline or failed (ADR-0013). Memory only: no state
         store, no audit write (both may be what is slow); its records are written by the next ``_settle``.
@@ -380,6 +402,19 @@ class RouterModule(StateTables):
         provider = str(provider)
         consumer = str(context.get("delegated_consumer") or "") or self.settings["consumer"]
         model = str(request.get("model") or "")
+        request_id = str(context.get("api_request_id") or "")
+        with self._fast:
+            committed = request_id in self._committed
+            chosen_model = self._committed.pop(request_id, None)
+        if committed:
+            # H6-D1: the route claimed this request and charges it itself; it only finished after the bridge's
+            # second deadline. Send what it chose and charge nothing here, or the request is counted twice.
+            self._note(
+                "timeout_committed", consumer=consumer, resource=f"{provider}/{chosen_model or model}"[:200]
+            )
+            if chosen_model is None or chosen_model == model:
+                return None
+            return {**request, "model": chosen_model}
         now = self.clock()
         with self._fast:
             entry = self._known.get((provider, consumer))
