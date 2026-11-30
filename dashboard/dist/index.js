@@ -63,6 +63,81 @@
     return h("p", { role: "status", "aria-live": "polite" }, props.text || "");
   }
 
+  // --- Shared by the views (H6 WP3) -------------------------------------------------------------------------
+
+  // A failed request: refused, or is its outcome unknown? Unknown means it was sent and no answer came back, so
+  // it may have been applied (#242 A-6). The host's fetchJSON error carries the HTTP status: 504 from our
+  // backend for a lost answer, 0 for a network failure between this page and Hermes.
+  function failure(e) {
+    var status = e && typeof e.status === "number" ? e.status : null;
+    return { unknown: status === 504 || status === 0, text: String((e && e.message) || e) };
+  }
+
+  var GENERIC = { start: "its hooks, schedules and actions become active.",
+    stop: "its hooks, schedules and actions end until it starts again." };
+
+  // What Start or Stop changes, in the module's own words when it states them (ADR-0017).
+  function lifecycleEffect(m, stopping) {
+    var effects = (m && m.effects) || {};
+    return stopping ? "Stopping " + m.id + ": " + (effects.stop || GENERIC.stop)
+      : "Starting " + m.id + ": " + (effects.start || GENERIC.start);
+  }
+
+  // Start and Stop act only after this question. The host's dialog when it has one (focus moves into it, Esc
+  // cancels); otherwise the same question in the page. Either way the effect is shown as text.
+  function Confirm(props) {
+    var Dialog = SDK.components && SDK.components.ConfirmDialog;
+    if (Dialog) {
+      return h(Dialog, { open: !!props.ask, title: props.ask ? props.ask.title : "", description: props.ask ? props.ask.text : "",
+        confirmLabel: props.ask ? props.ask.label : "Confirm", cancelLabel: "Cancel", onConfirm: props.onConfirm, onCancel: props.onCancel });
+    }
+    if (!props.ask) return null;
+    return h("div", { role: "group", "aria-label": props.ask.title, className: "sy-confirm", "data-sy": "confirm" },
+      h("p", { className: "sy-confirm-text" }, h("strong", null, props.ask.title + "? "), props.ask.text),
+      h("span", { className: "sy-bar" },
+        h("button", { type: "button", className: "sy-button", "data-sy": "confirm-yes", onClick: props.onConfirm }, props.ask.label),
+        h("button", { type: "button", className: "sy-button", "data-sy": "confirm-no", onClick: props.onCancel }, "Cancel")));
+  }
+
+  function Fields(props) {
+    var fields = props.fields || [];
+    if (!fields.length) return null;
+    return h("dl", { className: "sy-fields" }, fields.map(function (f, i) {
+      return h("div", { key: i }, h("dt", null, String(f.label || "")), h("dd", null, String(f.value)));
+    }));
+  }
+
+  // One panel or action result as the backend prepared it: a summary, labelled fields, tables.
+  function PanelView(props) {
+    var v = props.view || {};
+    return h("div", { className: "sy-panel", "data-sy": props.marker },
+      v.summary ? h("p", { className: "sy-desc" }, String(v.summary)) : null,
+      h(Fields, { fields: v.fields }),
+      (v.tables || []).map(function (t, i) {
+        return h(Table, { key: i, caption: String(t.title || ""), columns: (t.columns || []).map(String),
+          rows: (t.rows || []).map(function (r) { return r.map(String); }) });
+      }));
+  }
+
+  // A command to copy: never wrapped, selectable as a whole, with a Copy button where the clipboard works.
+  function Command(props) {
+    var clip = window.navigator && window.navigator.clipboard;
+    return h("span", { className: "sy-cmdrow" },
+      h("code", { className: "sy-cmd", "data-sy": props.marker }, props.text),
+      clip && typeof clip.writeText === "function" ? h("button", { type: "button", className: "sy-button sy-copy",
+        "data-sy": "copy-" + props.copyMarker, "aria-label": "Copy: " + props.text,
+        onClick: function () { clip.writeText(props.text).then(function () { props.copied(props.text); }, function () {}); } }, "Copy") : null);
+  }
+
+  function Commands(props) {
+    var list = props.list || [];
+    if (!list.length) return null;
+    return h("ul", { className: "sy-commands" }, list.map(function (c, i) {
+      return h("li", { key: i }, h("span", { className: "sy-desc" }, String(c.what || "")),
+        h(Command, { text: String(c.command || ""), marker: "cmd-" + props.prefix + "-" + i, copyMarker: props.prefix + "-" + i, copied: props.copied }));
+    }));
+  }
+
   // --- Modules view (H5 WP3; #206, #208, #210) ---------------------------------------------------------------
   // Every value is explained (tooltips that open on hover and on keyboard focus, a legend under the table),
   // a button that cannot succeed is disabled with the reason and the command that fixes it, and a refused
@@ -231,6 +306,7 @@
     var st = useLoad("/modules", props.tick, props.settled);
     var lb = useLoad("/labels", 0);
     var errors = useState({});
+    var pending = useState(null); // H6 WP3: a Start, Stop or Disable waiting for the operator's yes
     if (st.loading && !st.data) return h(Status, { text: "Loading modules" });
     if (st.error) return h(Status, { text: "Could not load modules: " + st.error });
     var labels = lb.data || {};
@@ -242,14 +318,36 @@
         errors[1](next);
         props.refresh();
       }, function (e) {
-        // never discard a refusal: the core's message stays on the row until the next action
+        // never discard a refusal: the core's message stays on the row until the next action. An unknown
+        // outcome is kept apart: it may have been applied (#242 A-6).
+        var f = failure(e);
         var next = Object.assign({}, errors[0]);
-        next[m.id] = String((e && e.message) || e);
+        next[m.id] = f.unknown ? { unknown: f.text } : f.text;
         errors[1](next);
       });
     }
 
-    var failed = Object.keys(errors[0]).length;
+    function ask(m, model) {
+      var stopping = model.action === "deactivate";
+      pending[1]({ id: m.id, path: "/" + model.action, title: model.actionName, label: model.actionLabel,
+        text: lifecycleEffect(m, stopping) });
+    }
+
+    function setMode(m, mode) {
+      if (mode === "disabled" && m.status === "active") { // disabling a running module stops it: ask first
+        pending[1]({ id: m.id, path: "/mode", body: { mode: mode }, title: "Disable " + m.id, label: "Disable and stop",
+          text: lifecycleEffect(m, true) });
+        return;
+      }
+      run(m, "/mode", { mode: mode });
+    }
+
+    var keys = Object.keys(errors[0]);
+    var unknown = keys.filter(function (k) { return typeof errors[0][k] === "object"; }).length;
+    var failed = keys.length - unknown;
+    var live = (failed ? failed + (failed === 1 ? " action was refused. See its row." : " actions were refused. See their rows.") : "") +
+      (failed && unknown ? " " : "") +
+      (unknown ? unknown + (unknown === 1 ? " action has an unknown outcome. See its row." : " actions have an unknown outcome. See their rows.") : "");
     var rows = st.data || [];
     function count(test) { return rows.filter(test).length; }
     var summary = count(function (m) { return m.status === "active"; }) + " of " + rows.length + " modules running \u00B7 " +
@@ -259,8 +357,7 @@
       h("h2", { id: "sy-modules-h" }, "Modules"),
       h("p", { className: "sy-help" }, "What is installed, whether it is running, and what each module needs before it can start."),
       h("p", { className: "sy-summary", "data-sy": "summary" }, summary),
-      h("p", { role: "status", "aria-live": "polite", "data-sy": "live", className: "sy-live" },
-        failed ? failed + (failed === 1 ? " action was refused. See its row." : " actions were refused. See their rows.") : ""),
+      h("p", { role: "status", "aria-live": "polite", "data-sy": "live", className: "sy-live" }, live),
       h("table", { className: "sy-table" },
         h("caption", { className: "sy-caption" }, "Installed modules"),
         h("thead", null, h("tr", null,
@@ -276,13 +373,15 @@
           return h("tr", { key: m.id, "data-sy": "row-" + m.id },
             h("th", { scope: "row" },
               h("span", { className: "sy-namerow" }, h("span", { className: "sy-name" }, m.id), h(About, { m: m, labels: labels }),
-                tagsOf(m).map(function (t) { return h("span", { key: t[0], className: "sy-badge sy-tag", "data-sy": t[0] }, t[1]); })),
+                tagsOf(m).map(function (t) { return h("span", { key: t[0], className: "sy-badge sy-tag", "data-sy": t[0] }, t[1]); }),
+                h("button", { type: "button", className: "sy-button sy-open", "data-sy": "open-" + m.id, "aria-label": "Details for " + m.id,
+                  onClick: function () { if (props.open) props.open(m.id); } }, "Details")),
               m.summary ? h("span", { className: "sy-desc" }, String(m.summary)) : null),
             h("td", null, h(Term, { marker: "state-" + m.id, text: stateText(m), meaning: status.meaning }),
               issue ? h("span", { className: "sy-desc", "data-sy": "health-" + m.id }, "Health: " + issue) : null,
               m.status === "failed" && m.error ? h("span", { className: "sy-desc" }, String(m.error)) : null),
             h("td", { className: "sy-nowrap" }, h("select", { "data-sy": "mode-" + m.id, "aria-label": "Start mode for " + m.id, value: m.mode || "manual",
-              onChange: function (e) { run(m, "/mode", { mode: e.target.value }); } },
+              onChange: function (e) { setMode(m, e.target.value); } },
               ["auto", "manual", "disabled"].map(function (k) {
                 var mode = entry(labels.modes, k);
                 return h("option", { key: k, value: k, title: mode.meaning }, mode.label);
@@ -291,11 +390,18 @@
             h("td", null,
               h("button", { type: "button", "data-sy": "action-" + m.id, className: "sy-button", "aria-label": model.actionName,
                 "aria-disabled": model.reason ? "true" : "false", "aria-describedby": model.reason ? reasonId : null,
-                onClick: function () { if (!model.reason) run(m, "/" + model.action); } }, model.actionLabel),
+                onClick: function () { if (!model.reason) ask(m, model); } }, model.actionLabel),
               model.reason ? h("span", { id: reasonId, className: "sy-reason", "data-sy": "reason-" + m.id }, model.reason,
                 model.command ? h("code", null, " " + model.command) : null) : null,
-              error ? h("p", { role: "alert", className: "sy-error", "data-sy": "error-" + m.id }, "Refused: " + error) : null));
+              error && typeof error === "object" ? h("p", { role: "alert", className: "sy-error", "data-sy": "unknown-" + m.id },
+                "Outcome unknown: " + String(error.unknown).replace(/^Outcome unknown: /, "") + " Refresh to see whether it was applied.") :
+                error ? h("p", { role: "alert", className: "sy-error", "data-sy": "error-" + m.id }, "Refused: " + error) : null));
         }))),
+      h(Confirm, { ask: pending[0], onCancel: function () { pending[1](null); }, onConfirm: function () {
+        var p = pending[0];
+        pending[1](null);
+        if (p) run({ id: p.id }, p.path, p.body);
+      } }),
       h(Legend, { labels: labels }));
   }
 
@@ -438,19 +544,198 @@
           h(ReportBody, { report: st.data, kind: kind[0] }));
   }
 
+  // --- Module screen and core screen (H6 WP3; ADR-0016) ----------------------------------------------------
+  // One module, or Signalbox itself, in five sections: configuration, controls, status, results, log and
+  // report. The backend prepares every sentence (GET /screen/{id}, GET /core); this lays it out. Grants,
+  // installs, updates and settings are commands to copy; buttons run only what changes nothing.
+  function settingsTable(x) {
+    if (x.empty) return h("p", { className: "sy-empty" }, String(x.empty));
+    return h(Table, { caption: "Settings", columns: ["Setting", "Value", "Default", "From", "What it means"],
+      rows: (x.rows || []).map(function (r) {
+        var meaning = String(r.meaning || "") + (r.range ? " Range: " + r.range + "." : "") + (r.choices ? " Choices: " + r.choices + "." : "");
+        return [String(r.key), String(r.value), String(r.default), String(r.source), meaning];
+      }) });
+  }
+
+  function ModuleScreen(props) {
+    var id = props.id;
+    var st = useLoad("/screen/" + encodeURIComponent(id), props.tick, props.settled);
+    var pending = useState(null); // a Start or Stop waiting for the operator's yes
+    var life = useState(null);    // the last Start or Stop that failed: { unknown, text }
+    var results = useState({});   // action name -> { view } or { error }
+    var copied = useState("");    // the command last put on the clipboard
+    var back = h("button", { type: "button", className: "sy-button", "data-sy": "back", onClick: props.back }, "\u2190 All modules");
+    if (st.loading && !st.data) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Loading " + id }));
+    if (st.error) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Could not load " + id + ": " + st.error }));
+    var s = st.data || {};
+    var sections = s.sections || [];
+    var base = "/modules/" + encodeURIComponent(id);
+
+    function lifecycle(p) {
+      api(base + p.path, "POST").then(function () { life[1](null); props.refresh(); },
+        function (e) { life[1](failure(e)); });
+    }
+    function runAction(name) {
+      api(base + "/actions/" + encodeURIComponent(name)).then(function (d) {
+        var next = Object.assign({}, results[0]);
+        next[name] = { view: d && d.view };
+        results[1](next);
+      }, function (e) {
+        var next = Object.assign({}, results[0]);
+        next[name] = { error: failure(e).text };
+        results[1](next);
+      });
+    }
+
+    function lifeButton(kind, rule) {
+      var reasonId = "sy-life-" + kind + "-reason";
+      var label = kind === "start" ? "Start" : "Stop";
+      rule = rule || {};
+      return h("span", { className: "sy-cmdrow", key: kind },
+        h("button", { type: "button", className: "sy-button", "data-sy": "life-" + kind, "aria-label": label + " " + id,
+          "aria-disabled": rule.allowed ? "false" : "true", "aria-describedby": rule.allowed ? null : reasonId,
+          onClick: function () {
+            if (rule.allowed) pending[1]({ path: kind === "start" ? "/activate" : "/deactivate", title: label + " " + id, label: label, text: rule.effect });
+          } }, label),
+        rule.allowed ? null : h("span", { id: reasonId, className: "sy-reason", "data-sy": "life-" + kind + "-reason" }, String(rule.reason || "")));
+    }
+
+    function body(x) {
+      if (x.key === "configuration") {
+        return [h("p", { key: "n", className: "sy-help" }, String(x.note || "")), h("div", { key: "t" }, settingsTable(x)),
+          (x.undeclared || []).length ? h("p", { key: "u", className: "sy-desc" }, "Set in config.toml but not declared by the module: " + x.undeclared.join(", ")) : null,
+          h(Commands, { key: "c", list: x.commands, prefix: "config", copied: copied[1] })];
+      }
+      if (x.key === "controls") {
+        var lc = x.lifecycle || {};
+        return [
+          h("div", { key: "l", className: "sy-bar", role: "group", "aria-label": "Start or stop " + id }, lifeButton("start", lc.start), lifeButton("stop", lc.stop)),
+          h(Confirm, { key: "q", ask: pending[0], onCancel: function () { pending[1](null); }, onConfirm: function () {
+            var p = pending[0];
+            pending[1](null);
+            if (p) lifecycle(p);
+          } }),
+          life[0] && life[0].unknown ? h("p", { key: "e", role: "alert", className: "sy-error", "data-sy": "life-unknown" },
+            "Outcome unknown: " + String(life[0].text).replace(/^Outcome unknown: /, "") + " Refresh to see whether it was applied.") :
+            life[0] ? h("p", { key: "e", role: "alert", className: "sy-error", "data-sy": "life-error" }, "Refused: " + life[0].text) : null,
+          h("ul", { key: "a", className: "sy-actions" }, (x.actions || []).map(function (a) {
+            var done = results[0][a.name];
+            return h("li", { key: a.name, "data-sy": "action-" + a.name },
+              h("strong", null, String(a.name)), " ",
+              h("span", { className: "sy-desc" }, String(a.meaning || "") + (a.changes_state === true ? " Changes state." : a.changes_state === false ? " Only reads." : "")),
+              a.button ? h("button", { type: "button", className: "sy-button", "data-sy": "run-" + a.name, "aria-label": "Run " + a.name,
+                onClick: function () { runAction(a.name); } }, "Run") : h("span", { className: "sy-reason" }, String(a.reason || "")),
+              h(Command, { text: String(a.command), marker: "cmd-" + a.name, copyMarker: a.name, copied: copied[1] }),
+              h(Command, { text: String(a.chat), marker: "chat-" + a.name, copyMarker: "chat-" + a.name, copied: copied[1] }),
+              done && done.error ? h("p", { role: "alert", className: "sy-error", "data-sy": "result-" + a.name }, "Refused: " + done.error) :
+                done ? h(PanelView, { view: done.view, marker: "result-" + a.name }) : null);
+          })),
+          h("h4", { key: "h" }, "Done from a terminal"),
+          h(Commands, { key: "c", list: x.commands, prefix: "controls", copied: copied[1] })];
+      }
+      if (x.key === "status") {
+        return [h(Fields, { key: "f", fields: x.fields }), (x.panels || []).map(function (p) {
+          return h("div", { key: p.name, className: "sy-panel-box", "data-sy": "panel-" + p.name },
+            h("h4", null, String(p.name)),
+            p.error ? h("p", { role: "alert", className: "sy-error" }, "Could not read this panel: " + p.error) :
+              p.text ? h("p", { className: "sy-empty" }, String(p.text)) : h(PanelView, { view: p }));
+        })];
+      }
+      return h("p", { className: x.available === false ? "sy-empty" : "sy-help" }, String(x.text || ""));
+    }
+
+    return h("section", { className: "sy-screen", "aria-labelledby": "sy-screen-h", "data-sy": "screen-" + id },
+      back,
+      h("h2", { id: "sy-screen-h" }, String(s.id || id)),
+      h("p", { className: "sy-summary", "data-sy": "screen-summary" }, String(s.summary || "")),
+      h("p", { role: "status", "aria-live": "polite", className: "sy-live", "data-sy": "copied" }, copied[0] ? "Copied: " + copied[0] : ""),
+      sections.map(function (x) {
+        return h("section", { key: x.key, className: "sy-section", "aria-labelledby": "sy-sec-" + x.key, "data-sy": "section-" + x.key },
+          h("h3", { id: "sy-sec-" + x.key }, String(x.title || x.key)), body(x));
+      }));
+  }
+
+  function CoreScreen(props) {
+    var st = useLoad("/core", props.tick, props.settled);
+    var copied = useState("");
+    if (st.loading && !st.data) return h(Status, { text: "Loading Signalbox core" });
+    if (st.error) return h(Status, { text: "Could not load Signalbox core: " + st.error });
+    var s = st.data || {};
+
+    function body(x) {
+      if (x.key === "configuration") {
+        return [h("p", { key: "n", className: "sy-help" }, String(x.note || "")),
+          h(Table, { key: "t", caption: "Settings in effect", columns: ["Setting", "Value", "What it means"],
+            rows: (x.rows || []).map(function (r) { return [String(r.label), String(r.value), String(r.meaning || "")]; }) }),
+          h(Commands, { key: "c", list: x.commands, prefix: "config", copied: copied[1] })];
+      }
+      if (x.key === "controls") return h(Commands, { list: x.commands, prefix: "controls", copied: copied[1] });
+      if (x.key === "status") return h(Fields, { fields: x.fields });
+      if (x.key === "results") {
+        return h("ul", { className: "sy-commands" }, (x.reports || []).map(function (r) {
+          return h("li", { key: r.kind }, h("strong", null, String(r.title) + ": "),
+            r.error ? "could not be read (" + r.error + ")" : String(r.headline || ""));
+        }));
+      }
+      if (x.key === "log") {
+        var records = x.records || [];
+        if (!records.length) return h("p", { className: "sy-empty" }, "No audit records yet.");
+        return h(Table, { caption: "Newest audit records", columns: ["When", "What happened", "By"],
+          rows: records.map(function (r) { return [String(r.when || ""), String(r.text || ""), String(r.who || "")]; }) });
+      }
+      return h("p", { className: "sy-help" }, String(x.text || ""));
+    }
+
+    return h("section", { className: "sy-screen", "aria-labelledby": "sy-core-h", "data-sy": "screen-core" },
+      h("h2", { id: "sy-core-h" }, "Signalbox core"),
+      h("p", { className: "sy-summary", "data-sy": "screen-summary" }, String(s.summary || "")),
+      h("p", { role: "status", "aria-live": "polite", className: "sy-live", "data-sy": "copied" }, copied[0] ? "Copied: " + copied[0] : ""),
+      (s.sections || []).map(function (x) {
+        return h("section", { key: x.key, className: "sy-section", "aria-labelledby": "sy-core-" + x.key, "data-sy": "section-" + x.key },
+          h("h3", { id: "sy-core-" + x.key }, String(x.title || x.key)), body(x));
+      }));
+  }
+
   // --- Page ------------------------------------------------------------------------------------------------
-  var VIEWS = [["modules", "Modules", Modules], ["inbox", "Inbox", Inbox], ["reports", "Reports", Report]];
+  var VIEWS = [["modules", "Modules", Modules], ["inbox", "Inbox", Inbox], ["reports", "Reports", Report],
+    ["core", "Signalbox core", CoreScreen]];
+  var MODULE_ID = /^[a-z][a-z0-9_]{1,31}$/;
+
+  // The host gives a plugin one route and no parameters, so a screen is named in the address's fragment:
+  // #module=<id> or #core (bookmarkable). Anything else opens the module list.
+  function fromAddress() {
+    var hash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
+    var m = /^#module=(.*)$/.exec(hash);
+    if (m && MODULE_ID.test(m[1])) return { view: "modules", module: m[1] };
+    if (hash === "#core") return { view: "core", module: null };
+    return { view: "modules", module: null };
+  }
+
+  // Replace the address, never push: the host's router owns history entries (and its state is kept).
+  function setAddress(fragment) {
+    var hist = window.history, loc = window.location;
+    if (!hist || typeof hist.replaceState !== "function" || !loc) return;
+    hist.replaceState(hist.state, "", (loc.pathname || "") + (loc.search || "") + fragment);
+  }
 
   function Page() {
-    var view = useState("modules");
+    var start = fromAddress();
+    var view = useState(start.view);
     var tick = useState(0);
     var sync = useState({ loading: true, at: null });
     var count = useLoad("/inbox?state=open", tick[0]);
+    var opened = useState(start.module); // H6 WP3: the module whose screen is open, or null for the list
     function reload() { sync[1]({ loading: true, at: sync[0].at }); tick[1](tick[0] + 1); }
     function settled() { sync[1]({ loading: false, at: Date.now() }); }
-    var open = (count.data && count.data.open) || 0;
+    function open(id) { opened[1](id); setAddress("#module=" + id); }
+    function back() { opened[1](null); setAddress(""); }
+    var open_ = (count.data && count.data.open) || 0;
     var at = sync[0].at ? new Date(sync[0].at) : null;
-    var current = VIEWS.filter(function (v) { return v[0] === view[0]; })[0];
+    var current = VIEWS.filter(function (v) { return v[0] === view[0]; })[0] || VIEWS[0];
+    var shared = { tick: tick[0], refresh: reload, settled: settled };
+    var panel = current[0] === "modules" && opened[0] ?
+      h(ModuleScreen, Object.assign({ id: opened[0], back: back }, shared)) :
+      h(current[2], Object.assign({ open: open }, shared));
     return h("main", { className: "sy-root" },
       h("h1", null, "Signalbox"),
       h("details", { className: "sy-intro", "data-sy": "intro" },
@@ -458,16 +743,19 @@
         h("p", null, "Signalbox adds optional modules to Hermes: small add-ons that route requests, track usage, watch for problems and more. " +
           "Each module can do only what you have permitted."),
         h("ul", null,
-          h("li", null, h("strong", null, "Modules"), ": what is installed, whether it is running, and what it still needs."),
+          h("li", null, h("strong", null, "Modules"), ": what is installed, whether it is running, and what it still needs. ",
+            h("strong", null, "Details"), " opens one module: its settings, what it can do, its status and its panels."),
           h("li", null, h("strong", null, "Inbox"), ": notices that need a person."),
-          h("li", null, h("strong", null, "Reports"), ": read-only summaries of health, usage, security and recent changes.")),
-        h("p", null, "Permissions, installs, updates and removal are done from a terminal with the ", h("code", null, PROG), " command, never from this page.")),
+          h("li", null, h("strong", null, "Reports"), ": read-only summaries of health, usage, security and recent changes."),
+          h("li", null, h("strong", null, "Signalbox core"), ": Signalbox itself: its settings, the audit chain, where it runs, its newest records.")),
+        h("p", null, "Permissions, installs, updates, removal and settings are done from a terminal with the ", h("code", null, PROG),
+          " command, never from this page. Each screen shows the exact command to copy.")),
       h("div", { role: "tablist", "aria-label": "Signalbox views", className: "sy-tabs", "data-sy": "tabs" },
         VIEWS.map(function (v) {
-          var label = v[1] + (v[0] === "inbox" && open ? " (" + (open >= 200 ? "200+" : open) + " open)" : "");
+          var label = v[1] + (v[0] === "inbox" && open_ ? " (" + (open_ >= 200 ? "200+" : open_) + " open)" : "");
           return h("button", { type: "button", role: "tab", key: v[0], id: "sy-tab-" + v[0], "data-sy": "tab-" + v[0],
             "aria-selected": view[0] === v[0] ? "true" : "false", "aria-controls": "sy-panel",
-            onClick: function () { view[1](v[0]); } }, label);
+            onClick: function () { view[1](v[0]); opened[1](null); setAddress(v[0] === "core" ? "#core" : ""); } }, label);
         })),
       h("div", { role: "toolbar", "aria-label": "Page actions", className: "sy-bar" },
         h("button", { type: "button", className: "sy-button", "data-sy": "refresh",
@@ -475,14 +763,14 @@
           onClick: function () { if (!sync[0].loading) reload(); } }, sync[0].loading ? "Refreshing\u2026" : "Refresh"),
         h("span", { role: "status", "aria-live": "polite", className: "sy-desc", "data-sy": "updated" },
           at ? "Updated " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" + pad(at.getSeconds()) : "")),
-      h("div", { role: "tabpanel", id: "sy-panel", "aria-labelledby": "sy-tab-" + view[0] },
-        h(current[2], { tick: tick[0], refresh: reload, settled: settled })));
+      h("div", { role: "tabpanel", id: "sy-panel", "aria-labelledby": "sy-tab-" + current[0] }, panel));
   }
 
   // The pure decisions and the views, for the tests that run this file under Node.
   window.__SIGNALBOX_VIEW__ = {
     safeUrl: safeUrl, hostOf: hostOf, rowModel: rowModel, sourceLinks: sourceLinks, formatWhen: formatWhen,
-    Modules: Modules, Inbox: Inbox, Report: Report, Page: Page,
+    failure: failure, fromAddress: fromAddress,
+    Modules: Modules, Inbox: Inbox, Report: Report, Page: Page, ModuleScreen: ModuleScreen, CoreScreen: CoreScreen,
   };
 
   window.__HERMES_PLUGINS__.register("signalbox", Page);

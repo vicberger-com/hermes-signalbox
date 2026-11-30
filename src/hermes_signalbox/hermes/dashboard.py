@@ -116,7 +116,7 @@ def rows_with_health(
     return out
 
 
-_DETAILS = ("summary", "license", "source", "links", "based_on", "update")
+_DETAILS = ("summary", "license", "source", "links", "based_on", "update", "effects")
 
 
 @_cleaned
@@ -145,6 +145,8 @@ def module_rows(
             "update": dict(update),
             "update_text": labels.update_state(update),
             "state": labels.module_state(row),
+            # H6 WP3: what Start and Stop change, shown before the operator confirms either in the list
+            "effects": dict(detail["effects"]) if isinstance(detail.get("effects"), Mapping) else {},
         })  # fmt: skip
     return out
 

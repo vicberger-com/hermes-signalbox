@@ -161,7 +161,7 @@ for that.
 ## 5. Dashboard
 
 Set `[api] enabled = true` in `config.toml` and restart Hermes. The Hermes dashboard then shows a **Signalbox**
-tab with three views: Modules, Inbox and Reports. Requests go through Hermes's authenticated dashboard to a
+tab with four views: Modules, Inbox, Reports and Signalbox core. Requests go through Hermes's authenticated dashboard to a
 loopback API that serves a fixed list of operations (section "What the page cannot do" below). The tab uses the
 plugin's own data directory; no extra setting is needed for it to find the API.
 
@@ -175,11 +175,11 @@ One row per installed module:
 
 | Column | What it shows |
 |---|---|
-| Module | The module's name, an **About** control (ⓘ) and one sentence on what it does |
+| Module | The module's name, an **About** control (ⓘ), a **Details** button that opens its screen, and one sentence on what it does |
 | State | **Running**, **Not running**, **Needs permissions** or **Error**. A running module whose own check reports a problem shows it underneath. Point at the state, or move to it with Tab, for the meaning; Esc closes the note |
-| Start mode | A selector: **Starts with Hermes**, **Manual start** or **Disabled**. Changing it takes effect at once and is written to the audit log |
+| Start mode | A selector: **Starts with Hermes**, **Manual start** or **Disabled**. Changing it takes effect at once and is written to the audit log; choosing **Disabled** for a running module stops it, so it asks first |
 | Version | The installed version |
-| Action | **Start** or **Stop** |
+| Action | **Start** or **Stop**. Both ask first, saying what the change does in the module's own words, and act only when you confirm |
 
 A line above the table counts the modules that are running, failed and waiting for permissions.
 
@@ -187,8 +187,30 @@ A line above the table counts the modules that are running, failed and waiting f
 
 A button that cannot work is disabled, with the reason beside it. A module that still needs permissions lists
 them in plain words with the command that grants the first one, ready to copy. If an action is refused anyway,
-the row shows "Refused:" and the reason, and keeps it until your next action. **What the columns mean**, folded away under the table, explains
+the row shows "Refused:" and the reason, and keeps it until your next action. If the request was sent but no answer
+came back, the row says "Outcome unknown" instead: the change may have been applied, so press **Refresh** and look
+before trying again. **What the columns mean**, folded away under the table, explains
 every state and start mode; the same words are in the glossary (section 12).
+
+### A module's screen
+
+**Details** on a module's row opens its screen; **← All modules** goes back. The address ends in
+`#module=<id>` (for example `#module=router`), so a screen can be bookmarked. The screen starts with one line
+on the module's state, then five sections:
+
+| Section | What it shows |
+|---|---|
+| Configuration | Every setting the module reads: the value in effect, its default, where it came from and what it means. A sensitive setting shows only "set" or "not set". The file to edit (`[modules.<id>]` in `config.toml`), with the command that shows the settings; a change takes effect when Hermes (or the Signalbox daemon) restarts |
+| Controls | **Start** and **Stop** (they ask first, as in the list). Each of the module's actions with what it does and whether it changes anything. An action that only reads and needs no values has a **Run** button and shows its result here; every other action is a command for a terminal and the same command for chat, each with a **Copy** button. Permissions, updates and removal are commands too |
+| Status | The state, start mode, health, permissions and the process it runs in, then each of the module's panels as labelled fields and tables |
+| Results | Where the module's results over time are, or that it keeps none |
+| Log and report | Where the module's audit records and reports are |
+
+### Signalbox core
+
+The **Signalbox core** tab (address `#core`) shows Signalbox itself in the same five sections: the settings in
+effect and the file they come from, the commands for the checks you run from a terminal, whether the audit chain
+is intact and where Signalbox runs, the headline of each report, and the newest audit records as sentences.
 
 ### Inbox
 
@@ -209,9 +231,10 @@ read; choosing one changes nothing.
 
 ### What the page cannot do
 
-The page can start and stop modules, set their start mode, show reports and acknowledge notices. It cannot
-grant or revoke permissions, install, update or remove a module, or change settings: those stay with you at a
-terminal or in a Hermes chat, so a web page can never widen what a module may do.
+The page can start and stop modules, set their start mode, run a module's actions that only read and need no
+values, show reports and acknowledge notices. It cannot grant or revoke permissions, install, update or remove a
+module, change settings, or run an action that changes anything: for those it shows the exact command, and they
+stay with you at a terminal or in a Hermes chat, so a web page can never widen what a module may do.
 
 ```text
 hermes-signalbox module grant inbox --capability core.read      (terminal)

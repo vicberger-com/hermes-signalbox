@@ -173,6 +173,7 @@ def test_h5_wp4_refresh_is_a_toolbar_button_outside_the_tabs_with_an_updated_tim
         "tab",
         "tab",
         "tab",
+        "tab",  # H6 WP3: Signalbox core
     ]
     button = by_marker(idle, "refresh")
     assert not find_all(tabs, lambda n: n["props"].get("data-sy") == "refresh")
