@@ -70,7 +70,8 @@ payload alone, so the same data always gives the same text.
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
 | `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes |  |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
-| `module action` | `id`, `--action`, `--args` (optional) | Run an action a running module registered (ADR-0002). | yes | yes |
+| `module action` | `id`, `--action`, `--args` (optional), `--arg KEY=VALUE` (repeatable) | Run an action a running module registered (ADR-0002). Give arguments either as one JSON object (`--args`) or one `--arg KEY=VALUE` each; text values are converted by the action's declared argument types (ADR-0017), so `--arg paid_requests_per_day=25` is a number. In chat: `/signalbox module action router budget paid_requests_per_day=25` or the same `--arg` words. | yes | yes |
+| `module actions` | `id`, `--action` (optional) | List what a module's actions do: for each, what it does, whether it changes state, and the exact command, with capital-letter placeholders for the values to fill in. `--action NAME` shows one action with every argument (type, required or optional, meaning). Reads the manifest only; no running module needed. |  |  |
 | `module activate` | `id` | Start a module (needs the hosting process: daemon or Hermes session). | yes | yes |
 | `module check_updates` |  | Compare git-installed modules with the head of their update channel. |  |  |
 | `module deactivate` | `id` | Stop a running module. |  | yes |
@@ -78,7 +79,7 @@ payload alone, so the same data always gives the same text.
 | `module health` | `id` | Run a module's health check. | yes |  |
 | `module list` |  | List every discovered module with status, mode and capabilities. | yes | yes |
 | `module mode` | `id`, `--mode` | Set activation mode: manual, auto or disabled. |  | yes |
-| `module panel` | `id`, `--panel` | Render one of a running module's panels as plain data. | yes | yes |
+| `module panel` | `id`, `--panel` | Show one of a running module's panels: a summary line, labelled fields (times in local time, yes or no, lists as words) and a table for each list of records. `--json` gives the data as the module returned it. | yes | yes |
 | `module preview` | `id`, `--ref` | Stage a commit without applying it: SBOM delta, patch notes and tree digest. |  |  |
 | `module remove` | `id`, `--keep-data` (optional) | Stop and forget a module; drops its grants, and its data unless keep_data is true. |  |  |
 | `module revoke` | `id`, `--capability` | Revoke a capability from a module. |  |  |

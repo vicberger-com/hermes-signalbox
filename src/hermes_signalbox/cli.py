@@ -89,6 +89,13 @@ def _parser(prog: str = "hermes-signalbox") -> argparse.ArgumentParser:
                 sub.add_argument(
                     flag, dest=name, type=_json_object, required=spec.required, help=spec.help, action=_Once
                 )
+                if (
+                    name == "args"
+                ):  # H6 WP2: shell-safe alternative to JSON, typed by the action's declaration
+                    sub.add_argument(
+                        "--arg", dest="arg_pairs", action="append", metavar="KEY=VALUE",
+                        help="one action argument; repeat for more (instead of --args JSON)",
+                    )  # fmt: skip
             else:
                 sub.add_argument(
                     flag, dest=name, type=spec.kind, required=spec.required, help=spec.help, action=_Once
@@ -113,6 +120,25 @@ def _params(operation: Operation, args: argparse.Namespace) -> dict[str, Any]:
         if value is None or (spec.kind is bool and value is False and not spec.required):
             continue
         out[name] = value
+    pairs = getattr(args, "arg_pairs", None)
+    if pairs:
+        if "args" in out:
+            raise UsageError("give --args or --arg, not both")
+        out["args"] = _arg_pairs(pairs)
+    return out
+
+
+def _arg_pairs(pairs: list[str]) -> dict[str, str]:
+    """``--arg KEY=VALUE`` words as an arguments object of text values; the operation converts them by the
+    action's declared types (H6 WP2)."""
+    out: dict[str, str] = {}
+    for pair in pairs:
+        key, equals, value = pair.partition("=")
+        if not equals or not key:
+            raise UsageError(f"--arg needs KEY=VALUE, got {pair[:40]!r}")
+        if key in out:
+            raise UsageError(f"{key} was given more than once; give each argument once")
+        out[key] = value
     return out
 
 

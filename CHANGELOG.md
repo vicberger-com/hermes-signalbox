@@ -11,6 +11,8 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,
   and with `hard_stop = true` a turn could be blocked early. The fallback now sends the committed choice and
   charges nothing itself (`module.router.timeout_committed`). Nothing for the operator to do.
+- Chat: an action argument named `id` (for example router `pin`) could not be given with `id=...`, because the
+  word was read as the module id ("id was given more than once"). `--arg id=...` is always an action argument.
 
 ### Added
 
@@ -25,9 +27,18 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   one that differs from its declaration: it does not start, and the error names the difference. Manifests
   without `[actions]` keep loading. `module actions` and the dashboard's Controls part show these next (WP2,
   WP3).
+- `module actions <id>` lists what each of a module's actions does, whether it changes state, and the exact
+  command to run it; `--action NAME` shows one action with every argument (H6 WP2). The command line works the
+  same with `hermes signalbox` and `hermes-signalbox`, and in chat after `/signalbox`.
+- `module action` takes `--arg KEY=VALUE` (repeatable) as well as `--args JSON`, so a command works in any shell
+  without JSON quoting. Text values are converted by the action's declared types: `--arg n=5` is a number
+  where a number is declared, and stays text where text is declared.
 
 ### Changed
 
+- `module panel` output is readable: a summary line, labelled fields, local times, yes or no, and a table for
+  each list of records, instead of keys with Python values such as `recent: [{'at': ...` (H6 WP2, V-3).
+  `--json` is unchanged.
 - The release workflow publishes a Beta version as a GitHub pre-release by itself, so it never shows as
   "Latest" (#243). The channel comes from one place, the `Development Status` classifier in `pyproject.toml`
   (`tools/release_channel.py`): below `5 - Production/Stable` the release is a pre-release. A missing or

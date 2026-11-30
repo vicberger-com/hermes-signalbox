@@ -453,6 +453,7 @@ class HermesAdapter:
             return f"error: unknown operation '{noun} {verb}'"
         # People type what the command line taught them: ``--kind health`` is read as ``kind=health``.
         normal: list[str] = []
+        pairs: list[str] = []  # ``--arg KEY=VALUE`` words: action arguments
         index = 0
         while index < len(rest):
             word = rest[index]
@@ -463,7 +464,13 @@ class HermesAdapter:
             flag, equals, value = word[2:].partition("=")
             key = flag.replace("-", "_")
             known = operation.params.get(key)
-            if equals:
+            if key == "arg" and "args" in operation.params:  # H6 WP2: the printed ``--arg KEY=VALUE`` form
+                pair = value if equals else (rest[index] if index < len(rest) else "")
+                index += 0 if equals else 1
+                if "=" not in pair:
+                    return "error: --arg needs KEY=VALUE"
+                pairs.append(pair)  # always an action argument, even when named like an operation parameter
+            elif equals:
                 normal.append(f"{key}={value}")
             elif key == "json" or (known is not None and known.kind is bool):
                 normal.append(f"{key}=true")  # a yes/no flag never takes the word after it
@@ -492,7 +499,7 @@ class HermesAdapter:
                 return f"error: {key} was given more than once; send one command for each value"
             spec = operation.params.get(key)
             if spec is None and "args" in operation.params:
-                extra[key] = int(value) if _INT.fullmatch(value) else _bool_or_str(value)
+                extra[key] = value  # typed below
                 continue
             if spec is not None and spec.kind is bool:
                 params[key] = value.lower() in ("1", "true", "yes")
@@ -500,7 +507,16 @@ class HermesAdapter:
                 params[key] = int(value)
             else:
                 params[key] = value
+        for pair in pairs:
+            key, _, value = pair.partition("=")
+            if key in extra:
+                return f"error: {key} was given more than once; send one command for each value"
+            extra[key] = value
         if extra:
+            # H6 WP2: a module that declares its actions gets text values, converted by the declared
+            # types in the core (so a text argument "5" stays text); any other module keeps the old guess.
+            if not self._declares_actions(params.get("id")):
+                extra = {k: int(v) if _INT.fullmatch(v) else _bool_or_str(v) for k, v in extra.items()}
             params["args"] = extra
         reply = json.loads(self._call(noun, verb, params, actor=USER_ACTOR))
         if not reply["ok"]:
@@ -509,6 +525,12 @@ class HermesAdapter:
             return json.dumps(reply["result"], indent=2, default=str)
         subject = params.get("id") if isinstance(params.get("id"), str) else None
         return present.render(noun, verb, reply["result"], summaries=self._summaries(), subject=subject)
+
+    def _declares_actions(self, module_id: Any) -> bool:
+        try:
+            return isinstance(module_id, str) and bool(self.core.manager.manifest(module_id).actions)
+        except SignalboxError:  # unknown module: the operation reports it
+            return False
 
     def _summaries(self) -> dict[str, str]:
         """Module id to its one-line description, from the manifests (never from the reply payload)."""
