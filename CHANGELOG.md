@@ -20,16 +20,34 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   reported like a refusal. The backend now answers 504 "Outcome unknown: ... it may have been applied" (#242
   A-6), and the page says "Outcome unknown: ... Refresh to see whether it was applied." for that answer and
   for a network failure. "Refused:" is shown only when the core refused.
+- Dashboard audit records (#242 A-4): every Inbox load wrote an audit record, an acknowledgement did not say
+  which notice, and the dashboard's clicks shared the actor `api` with the command line's control API, labelled
+  "Dashboard" either way. Now the dashboard is its own actor (**Dashboard**) and `api` reads **Control API**;
+  a read-only action the dashboard runs to fill a page is not recorded; and an acknowledgement names the notice
+  ("Dashboard ran ack on inbox (id: ...)"). Commands typed in a terminal or chat and every call by the model
+  are recorded as before. Records written before 1.2 under `api` keep that name; the label says they can be
+  either.
 
 ### Added
 
+- `audit tail` filters (H6 WP4, V-7): `--module <id>`, `--action` (one action, or every action under a prefix
+  ending in `.`) and `--since` (`30m`, `6h`, `2d`, or a date or time in local time). `--n` counts matching
+  records.
+- `module log <id>` shows a module's own log, oldest first, as the time, the event and labelled details
+  (H6 WP4, V-8); `--stream`, `--n` and `--since` narrow it. It reads only the streams the module declares and
+  only records Signalbox wrote for that module, and refuses anything in the logs folder that is not a regular
+  file. The module screen's **Log and report** section shows the newest audit records about the module and
+  the newest lines of its log, with both commands.
+- A declared action argument can be marked `audit = true` (ADR-0017): its value is then named in the audit
+  record of each run. The Inbox's `ack` marks the notice id.
 - The dashboard shows each module on its own screen (H6 WP3, ADR-0016; V-1, V-2, V-6, V-10): **Details** on
   its row opens a summary line and five sections. **Configuration** lists every setting with its value, default,
   source and meaning, and says which file to edit and that a change takes effect on restart. **Controls** has
   Start and Stop, a **Run** button for each action that changes nothing and needs no values, and for everything
   else the exact command for a terminal and for chat, each with a **Copy** button. **Status** shows the module's
-  state, health and each of its panels as fields and tables. **Results** and **Log and report** say where that
-  information is. The address names the screen (`#module=router`), so it can be bookmarked.
+  state, health and each of its panels as fields and tables. **Results** says what is not measured yet, and
+  **Log and report** shows the module's audit records and log (WP4). The address names the screen
+  (`#module=router`), so it can be bookmarked.
 - A **Signalbox core** tab shows Signalbox itself the same way: the settings in effect and the file they come
   from, the audit chain check, where it runs, the report headlines and the newest audit records.
 - `config show --module <id>` shows every setting a module reads: the value in effect, its default, where the

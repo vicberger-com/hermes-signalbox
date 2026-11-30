@@ -116,7 +116,7 @@ def _core() -> dict[str, Any]:
             {
                 "seq": 1,
                 "ts": "2026-11-30T17:05:00+00:00",
-                "actor": "api",
+                "actor": "dashboard",
                 "action": "module.activated",
                 "module": "router",
                 "detail": {},
@@ -313,10 +313,10 @@ def test_h6_wp3_v_j_status_shows_fields_and_each_panel_as_fields_and_tables() ->
     assert _text(table).startswith("Recent (1)")
 
 
-def test_h6_wp3_v_k_results_and_log_say_what_is_not_there_yet() -> None:
+def test_h6_wp3_v_k_results_say_what_is_not_there_yet_and_log_has_its_commands() -> None:
     tree = _module_screen(_screen())["tree"]
     assert _text(_by(tree, "section-results")).endswith("over a period.")
-    assert "core screen" in _text(_by(tree, "section-log"))
+    assert "hermes signalbox module log router" in _text(_by(tree, "section-log"))  # H6 WP4
 
 
 def test_h6_wp3_v_l_module_written_text_is_text() -> None:

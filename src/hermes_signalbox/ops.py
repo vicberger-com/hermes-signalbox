@@ -13,6 +13,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import hermes_signalbox
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
 
 # The actor the Hermes adapter uses for model-initiated tool calls. Human paths use other actors.
 MODEL_ACTOR = "hermes"
+DASHBOARD_ACTOR = (
+    "dashboard"  # H6 WP4 (#242 A-4): the dashboard's requests, apart from the control API's "api"
+)
 # What the model actor may run at all, enforced in the core (R1 review): the adapter's tool list is not the
 # only guard. Module actions are further limited to read-only ones in run_action.
 MODEL_OPS = frozenset(
@@ -424,6 +428,20 @@ def call_action_handler(action: Any, args: Mapping[str, Any]) -> Any:
         raise SignalboxError(f"action {action.name!r} failed: {type(exc).__name__}") from None
 
 
+def _audited_args(core: Core, module_id: str, name: str, args: Mapping[str, Any]) -> dict[str, str]:
+    """The values of the arguments the module declares ``audit = true`` (H6 WP4, #242 A-4), redacted and cut
+    to 200 characters. ``action`` is never overwritten."""
+    try:
+        spec = core.manager.manifest(module_id).actions.get(name)
+    except (SignalboxError, AttributeError):  # no manager (a stand-in core) or no such module: name nothing
+        return {}
+    out: dict[str, str] = {}
+    for arg in spec.args.values() if spec else ():
+        if arg.audit and arg.name in args and arg.name != "action":
+            out[arg.name] = core.redactor.redact(str(args[arg.name]))[:200]
+    return out
+
+
 def run_action(
     core: Core,
     module_id: str,
@@ -454,8 +472,14 @@ def run_action(
         if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
             raise UsageError(f"argument {name!r} must be {kind.__name__}")
         args[name] = value
-    if audit:  # before argument binding, so a refused call is recorded too (as in 1.0; 1.1 acceptance S3-5)
-        detail = {"action": action.name, **(audit_detail or {})}
+    if audit and not (actor == DASHBOARD_ACTOR and action.read_only):
+        # Before argument binding, so a refused call is recorded too (as in 1.0; 1.1 acceptance S3-5). H6 WP4
+        # (#242 A-4): a read-only action the dashboard runs to fill a page (the Inbox list on every load) is
+        # a read, not a change, and is not recorded; a command an operator types and every call by the
+        # model still are (1.1 #124). Declared ``audit = true`` arguments are named, so an acknowledgement
+        # says which notice.
+        detail = {"action": action.name, **_audited_args(core, module_id, action.name, args)}
+        detail.update(audit_detail or {})
         core.audit.append(actor=actor, action="module.action", module=p["id"], detail=detail)
     result = call_action_handler(action, args)  # binds the arguments first (H1 B-25)
     try:
@@ -520,10 +544,70 @@ def _audit_ack(core: Core, p: dict[str, Any], actor: str) -> Any:
     return core.ack_audit(actor=actor)
 
 
-@op("audit", "tail", "Show the most recent audit records.", offline=True,
-    n=Param(int, required=False, default=20, minimum=1, maximum=1000))  # fmt: skip
+_SINCE = re.compile(r"(\d{1,5})([mhd])\Z")
+_SINCE_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
+_FILTER_MODULE = re.compile(r"[a-z][a-z0-9_]{1,31}\Z")
+_FILTER_ACTION = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
+
+
+def parse_since(text: str, *, now: datetime | None = None) -> datetime:
+    """``--since``: a duration back from now (``30m``, ``6h``, ``2d``) or a date or time
+    (``2026-11-29``, ``2026-11-29T08:30``); without an offset it is this computer's local time (H6 WP4)."""
+    raw = str(text).strip()
+    now = now or datetime.now(UTC)
+    m = _SINCE.match(raw)
+    if m:
+        count = int(m.group(1))
+        if count < 1:
+            raise UsageError(f"since must be a positive duration such as 30m, 6h or 2d; got {raw[:40]!r}")
+        return now - timedelta(**{_SINCE_UNITS[m.group(2)]: count})
+    try:
+        when = datetime.fromisoformat(raw) if any(c in raw for c in "-:") else None
+    except ValueError:
+        when = None
+    if when is None:
+        raise UsageError(
+            f"since must be a duration such as 30m, 6h or 2d, or a date such as 2026-11-29; got {raw[:40]!r}"
+        )
+    return when if when.tzinfo else when.astimezone()
+
+
+def _since(p: Mapping[str, Any]) -> datetime | None:
+    return parse_since(p["since"]) if p.get("since") else None
+
+
+@op("audit", "tail", "Show the most recent audit records, optionally for one module, action or period.",
+    offline=True, n=Param(int, required=False, default=20, minimum=1, maximum=1000),
+    module=Param(str, required=False, help="only records about this module"),
+    action=Param(str, required=False, help="only this action, or every action under a prefix ending in '.'"),
+    since=Param(str, required=False, help="only records since then: 30m, 6h, 2d or a date"))  # fmt: skip
 def _audit_tail(core: Core, p: dict[str, Any], actor: str) -> Any:
-    return core.audit_log.tail(p["n"])
+    module, action = p.get("module"), p.get("action")
+    if module is not None and not _FILTER_MODULE.match(module):
+        raise UsageError(f"module must be a module id such as router; got {str(module)[:40]!r}")
+    if action is not None and not _FILTER_ACTION.match(action):
+        raise UsageError(f"action must be an audit action such as module.activated; got {str(action)[:40]!r}")
+    return core.audit_log.tail(p["n"], module=module, action=action, since=_since(p))
+
+
+@op("module", "log", "Show a module's own log records, oldest first (its declared log streams only).",
+    offline=True, id=ID, stream=Param(str, required=False, help="only this one of the module's log streams"),
+    n=Param(int, required=False, default=50, minimum=1, maximum=1000),
+    since=Param(str, required=False, help="only records since then: 30m, 6h, 2d or a date"))  # fmt: skip
+def _module_log(core: Core, p: dict[str, Any], actor: str) -> Any:
+    from hermes_signalbox.logs import read_module_log
+
+    module_id = p["id"]
+    streams = list(core.manager.manifest(module_id).contributes["log_streams"])
+    wanted = p.get("stream")
+    if wanted is not None:
+        if wanted not in streams:
+            raise UsageError(
+                f"{wanted!r} is not a log stream of {module_id!r}; it has: {', '.join(streams) or 'none'}"
+            )
+        streams = [wanted]
+    records, skipped = read_module_log(core.data_dir / "logs", module_id, streams, p["n"], _since(p))
+    return {"module": module_id, "streams": streams, "records": records, "skipped": skipped}
 
 
 @op("report", "show", "Operator report: health, usage, security or changes (redacted; M9).",

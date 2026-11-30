@@ -204,7 +204,7 @@ on the module's state, then five sections:
 | Controls | **Start** and **Stop** (they ask first, as in the list). Each of the module's actions with what it does and whether it changes anything. An action that only reads and needs no values has a **Run** button and shows its result here; every other action is a command for a terminal and the same command for chat, each with a **Copy** button. Permissions, updates and removal are commands too |
 | Status | The state, start mode, health, permissions and the process it runs in, then each of the module's panels as labelled fields and tables |
 | Results | Where the module's results over time are, or that it keeps none |
-| Log and report | Where the module's audit records and reports are |
+| Log and report | The newest audit records about the module (who did what, when) and the newest lines of its own log (the event and its details), each newest first, with the commands that show more: `audit tail --module <id>` and `module log <id>` |
 
 ### Signalbox core
 
@@ -296,8 +296,30 @@ it never installs.
 
 ```bash
 hermes-signalbox audit tail --n 50
+hermes-signalbox audit tail --module router --since 2d
+hermes-signalbox audit tail --action module. --since 2026-11-29
 hermes-signalbox audit verify
 ```
+
+`--module` keeps the records about one module, `--action` one action (`module.activated`) or every action that
+starts with a prefix ending in `.` (`module.`), and `--since` keeps what happened since a time: `30m`, `6h` and
+`2d` count back from now, and a date or time such as `2026-11-29` is your local time. `--n` then counts the
+records that match.
+
+Each module also keeps its own log of its work, separate from the audit log:
+
+```bash
+hermes-signalbox module log router
+hermes-signalbox module log router --since 6h --n 200
+```
+
+It shows the module's records oldest first: when, the event, and its details as labelled words. Only the log
+streams the module declares are read, and only records Signalbox wrote for that module. The dashboard shows the
+newest of both on the module's screen, under **Log and report**.
+
+The dashboard's own clicks are recorded as **Dashboard**. Lists the dashboard reads to fill a page (the Inbox on
+every load) are not recorded, because they change nothing; everything you type in a terminal or a chat and
+everything the model runs still is.
 
 If verification fails, the failure is recorded and reported until you investigate and run
 `hermes-signalbox audit ack`. The audit log and its anchor are on your disk: they detect changes, but someone who can
@@ -475,9 +497,10 @@ you see.
 
 | Actor | Shown as | Meaning |
 |---|---|---|
-| `api` | Dashboard | A click in the Signalbox dashboard tab. |
+| `api` | Control API | A request through Signalbox's local control API, such as the command line while Hermes runs the modules. Before 1.2 the dashboard's clicks were recorded under this name too. |
 | `cli` | CLI | A command typed in a terminal. |
 | `core` | Signalbox | Signalbox itself, enforcing a rule or running a scheduled step. |
+| `dashboard` | Dashboard | A click in the Signalbox dashboard tab. |
 | `hermes` | The model | The Hermes model, through its Signalbox tools. |
 | `hermes-user` | You (chat) | A /signalbox command typed in a Hermes chat. |
 

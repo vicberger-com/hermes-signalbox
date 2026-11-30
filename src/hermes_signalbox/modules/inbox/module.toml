@@ -38,7 +38,7 @@ args.limit = { type = "integer", meaning = "Most notices returned, 1 to 500 (def
 [actions.ack]
 meaning = "Mark one notice as seen."
 changes_state = true
-args.id = { type = "string", meaning = "Id of the notice, as listed.", required = true }
+args.id = { type = "string", meaning = "Id of the notice, as listed.", required = true, audit = true }
 
 [actions.ack_all]
 meaning = "Mark every open notice as seen."

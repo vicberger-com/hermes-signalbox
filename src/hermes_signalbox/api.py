@@ -337,7 +337,7 @@ DASHBOARD_OPS = frozenset({
     ("module", "list"), ("module", "show"), ("module", "panel"), ("module", "activate"),
     ("module", "deactivate"), ("module", "action"), ("report", "show"), ("audit", "tail"),
     ("audit", "verify"), ("host", "profile"), ("module", "health"), ("module", "mode"),
-    ("config", "show"), ("module", "actions"),
+    ("config", "show"), ("module", "actions"), ("module", "log"),
 })  # fmt: skip
 NOT_SERVED = "not_served"
 DASHBOARD_ACTIONS = frozenset({("inbox", "list"), ("inbox", "ack"), ("inbox", "ack_all")})
@@ -408,7 +408,8 @@ class ControlServer:
         """Who a request runs as, or ``None`` when this server does not offer it.
 
         ``hermes-signalbox serve`` (full) is the operator's own CLI transport; the copy
-        Hermes starts for the dashboard is ``dashboard``: a token reachable from inside
+        Hermes starts for the dashboard is ``dashboard``, and its requests are recorded as the actor
+        ``dashboard`` (H6 WP4, #242 A-4): a token reachable from inside
         Hermes must not grant capabilities or change config (M9 review)."""
         if self.profile == "full":
             return "api"
@@ -419,8 +420,8 @@ class ControlServer:
             mine = (
                 isinstance(target, str) and isinstance(action, str) and (target, action) in DASHBOARD_ACTIONS
             )
-            return "api" if mine else "hermes"
-        return "api"
+            return "dashboard" if mine else "hermes"
+        return "dashboard"
 
     def proof(self, challenge: str) -> str:
         return token_proof(self.token, challenge)

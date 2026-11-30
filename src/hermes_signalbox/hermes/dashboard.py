@@ -453,13 +453,62 @@ def _health(running: bool, health: object) -> tuple[str, str]:
     )
 
 
+def _log_section(module_id: str, audit: object, log: object) -> dict[str, Any]:
+    """The module screen's Log section (H6 WP4, V-7, V-8): the newest audit records about the module and the
+    newest lines of its own log, each newest first, with the commands that show more."""
+    section: dict[str, Any] = {
+        "available": True,
+        "commands": [
+            {"what": "More audit records about this module",
+             "command": PREFIX + f"audit tail --module {module_id}"},
+            {"what": "The module's own log", "command": PREFIX + f"module log {module_id}"},
+        ],
+    }  # fmt: skip
+    if isinstance(audit, BaseException):
+        section["audit_error"] = _error_text(audit)
+        section["records"] = []
+    else:
+        records = [r for r in _list(audit) if isinstance(r, Mapping)]
+        records.sort(key=lambda r: r["seq"] if isinstance(r.get("seq"), int) else 0, reverse=True)
+        section["records"] = [
+            {
+                "when": present._when(str(r.get("ts", "")), None),
+                "text": labels.sentence(r),
+                "who": labels.actor(str(r.get("actor", ""))),
+            }
+            for r in records
+        ]
+    if isinstance(log, BaseException):
+        section["log_error"] = _error_text(log)
+        section["lines"] = []
+    else:
+        lines = [x for x in _list(_map(log).get("records")) if isinstance(x, Mapping)]
+        section["lines"] = [
+            {
+                "when": present._when(str(x.get("ts", "")), None),
+                "event": str(x.get("event", "")),
+                "text": present.log_fields(x.get("fields"), None),
+            }
+            for x in reversed(lines)
+        ]
+    return section
+
+
 @_cleaned
 def module_screen(
-    module_id: str, show: object, settings: object, actions: object, health: object, panels: object
+    module_id: str,
+    show: object,
+    settings: object,
+    actions: object,
+    health: object,
+    panels: object,
+    audit: object = None,
+    log: object = None,
 ) -> dict[str, Any]:
     """The module screen (H6 WP3): a summary line and the five ADR-0016 sections, from ``module show``,
-    ``config show --module``, ``module actions``, a probing ``module health`` and the module's panels. Any
-    input may be an error or the wrong shape; the screen is still built and says what it could not read."""
+    ``config show --module``, ``module actions``, a probing ``module health`` and the module's panels; H6 WP4
+    adds the Log section from ``audit tail --module`` and ``module log``. Any input may be an error or the
+    wrong shape; the screen is still built and says what it could not read."""
     shown, conf, acts, panel_data = _map(show), _map(settings), _map(actions), _map(panels)
     running = shown.get("status") == "active"
     version = str(shown.get("version") or "")
@@ -564,11 +613,7 @@ def module_screen(
             "available": False,
             "text": "This version does not yet measure what the module achieved over a period.",
         },
-        "log": {
-            "available": False,
-            "text": "This version does not yet show the module's own log here; its "
-            "audit records are on the Signalbox core screen.",
-        },
+        "log": _log_section(module_id, audit, log),
     }
     return {
         "id": module_id,

@@ -73,7 +73,7 @@ def test_h5_wp2_glossary_is_plain_data_and_module_actions_fall_back_readably() -
 def test_h5_wp2_audit_records_read_as_sentences() -> None:
     granted = _rec(1, "policy.granted", capability="hermes.hooks")
     assert labels.sentence(granted) == "CLI granted router the permission to watch and steer Hermes requests"
-    mode = _rec(2, "module.mode_changed", actor="api", mode="manual")
+    mode = _rec(2, "module.mode_changed", actor="dashboard", mode="manual")
     assert labels.sentence(mode) == "Dashboard set router to manual start"
     assert labels.sentence(_rec(3, "module.activated", actor="hermes-user")) == "You (chat) started router"
 
@@ -169,7 +169,10 @@ def test_h5_wp2_security_summary_intact_and_tampered() -> None:
 
 
 def test_h5_wp2_changes_summary_lists_the_latest_as_sentences() -> None:
-    changes = [_rec(1, "policy.granted", capability="ui.panel"), _rec(2, "module.activated", actor="api")]
+    changes = [
+        _rec(1, "policy.granted", capability="ui.panel"),
+        _rec(2, "module.activated", actor="dashboard"),
+    ]
     summary = reports.summarize({"kind": "changes", "changes": changes})
     assert summary["headline"] == "2 changes recorded; latest: Dashboard started router"
     assert summary["lines"] == [

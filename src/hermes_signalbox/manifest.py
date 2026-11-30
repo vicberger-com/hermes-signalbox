@@ -425,17 +425,19 @@ ARG_TYPES = ("integer", "boolean", "string")
 _ACTION_KEY = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z")
 _ARG_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 _ACTION_FIELDS = frozenset({"meaning", "changes_state", "model", "args"})
-_ARG_FIELDS = frozenset({"type", "meaning", "required"})
+_ARG_FIELDS = frozenset({"type", "meaning", "required", "audit"})
 
 
 @dataclass(frozen=True)
 class ActionArg:
-    """One declared argument of an action (ADR-0017)."""
+    """One declared argument of an action (ADR-0017). ``audit``: its value is named in the audit record of
+    each run (H6 WP4, #242 A-4), for an identifier such as a notice id; never for free text or a secret."""
 
     name: str
     type: str
     meaning: str
     required: bool = False
+    audit: bool = False
 
 
 @dataclass(frozen=True)
@@ -466,6 +468,8 @@ def _check_arg(where: str, spec: Any) -> list[str]:
     errors += _check_meaning(where, spec.get("meaning"))
     if "required" in spec and not isinstance(spec["required"], bool):
         errors.append(f"{where}.required: must be true or false")
+    if "audit" in spec and not isinstance(spec["audit"], bool):
+        errors.append(f"{where}.audit: must be true or false")
     return errors
 
 
@@ -516,7 +520,9 @@ def _actions(doc: Mapping[str, Any]) -> Mapping[str, ActionSpec]:
     out: dict[str, ActionSpec] = {}
     for name, spec in _section(doc, "actions").items():
         args = {
-            arg: ActionArg(arg, a["type"], a["meaning"], bool(a.get("required", False)))
+            arg: ActionArg(
+                arg, a["type"], a["meaning"], bool(a.get("required", False)), bool(a.get("audit", False))
+            )
             for arg, a in spec.get("args", {}).items()
         }
         out[name] = ActionSpec(

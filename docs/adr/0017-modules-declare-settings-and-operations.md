@@ -78,6 +78,21 @@ backlog), that with `secrets` stopped every lookup fails (the core starts with n
 and that with `workers` stopped Hermes refuses `delegate_task` when `delegation.backend` is `signalbox` (the
 delegation provider reports itself unavailable).
 
+### Arguments named in the audit record (H6 WP4, #242 A-4)
+
+A declared argument may carry `audit = true`. Its value (redacted, cut to 200 characters) is then named in the
+audit record of every run of the action, so "Dashboard ran ack on inbox (id: 3f2a...)" says which notice was
+acknowledged. It is meant for identifiers. Free text and anything that could hold a secret stay unmarked; the
+default is `false`, and an argument named `action` is never recorded under that key. The Inbox's `ack` marks
+its `id`.
+
+In the same change, a read-only action the dashboard runs to fill a page (the Inbox list on every load) is no
+longer recorded: it is a read, not a change. Everything else is recorded as before: every command an operator
+types in a terminal or chat, every call by the model, a call refused at argument binding (1.1 S3-5), and
+cross-module reads once per window (1.1 #124). The dashboard's requests are recorded under their own actor,
+`dashboard`; `api` now names only the control API that the command line uses while Hermes hosts the modules.
+Records written before 1.2 under `api` can be either, and the label says so.
+
 ## Consequences
 
 - All twelve bundled modules declare their settings (activation declares none: it accepts no settings) and
