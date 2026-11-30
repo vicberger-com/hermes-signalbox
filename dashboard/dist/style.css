@@ -61,3 +61,17 @@
 .sy-about:hover > .sy-about-panel, .sy-about:focus-within > .sy-about-panel, .sy-about-panel.sy-about-open { display: block; }
 .sy-about > .sy-about-panel.sy-about-off { display: none; }
 .sy-about-line { display: block; margin-bottom: .2rem; }
+/* H6 WP3: module screen and core screen */
+.sy-screen { display: grid; gap: .5rem; justify-items: start; }
+.sy-screen > * { max-width: 100%; min-width: 0; }
+.sy-section { justify-self: stretch; display: grid; gap: .4rem; justify-items: start; border-top: 1px solid currentColor; padding-top: .5rem; margin-top: .25rem; }
+.sy-section h3, .sy-section h4 { margin: .25rem 0 0; }
+.sy-commands, .sy-actions { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; max-width: 100%; }
+.sy-actions > li, .sy-commands > li { display: grid; gap: .2rem; justify-items: start; max-width: 100%; }
+.sy-cmdrow { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; max-width: 100%; }
+.sy-cmd { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; user-select: all; padding: .1rem .35rem; border: 1px solid currentColor; border-radius: .2rem; }
+.sy-copy { font-size: .85em; padding: .1rem .5rem; }
+.sy-confirm { border: 2px solid currentColor; border-radius: .25rem; padding: .5rem .75rem; max-width: 44rem; }
+.sy-confirm-text { margin: 0 0 .5rem; }
+.sy-panel-box { display: grid; gap: .25rem; justify-items: start; max-width: 100%; }
+.sy-open { font-size: .85em; padding: .1rem .5rem; }

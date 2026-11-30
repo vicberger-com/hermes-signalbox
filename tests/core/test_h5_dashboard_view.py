@@ -89,20 +89,35 @@ def test_h5_wp3_a_module_that_lacks_grants_has_a_disabled_button_with_the_reason
     assert out["clicks"][0]["fetches"] == []  # a disabled button sends nothing
 
 
+def _confirmed(target: str, **scenario: Any) -> dict[str, Any]:
+    """Click ``target``, then confirm the question it asks (H6 WP3: Start and Stop ask first)."""
+    asked = _run(clicks=[{"target": target}])
+    assert asked["clicks"][0]["fetches"] == []  # nothing is sent before the operator says yes
+    [[_index, pending]] = asked["clicks"][0]["sets"]
+    state = [
+        {"loading": False, "data": ROWS, "error": None},
+        {"loading": False, "data": labels.glossary(), "error": None},
+        {},
+        pending,
+    ]
+    return _run(state=state, clicks=[{"target": "confirm-yes"}], **scenario)
+
+
 def test_h5_wp3_a_disabled_module_says_how_to_enable_it_and_running_ones_can_be_stopped() -> None:
-    out = _run(clicks=[{"target": "action-meter"}])
+    out = _run()
     assert _by(out["tree"], "action-scanner")["props"]["aria-disabled"] == "true"
     assert "start mode" in _text(_by(out["tree"], "reason-scanner")).lower()
     stop = _by(out["tree"], "action-meter")
     assert stop["props"].get("aria-disabled") != "true" and _text(stop) == "Stop"
     assert stop["props"]["aria-label"] == "Stop meter"
-    assert out["clicks"][0]["fetches"] == [[MODULES + "/meter/deactivate", {"method": "POST"}]]
-    assert out["refreshed"] == 1
+    done = _confirmed("action-meter")
+    assert done["clicks"][0]["fetches"] == [[MODULES + "/meter/deactivate", {"method": "POST"}]]
+    assert done["refreshed"] == 1
 
 
 def test_h5_wp3_a_refused_action_shows_the_cores_message_on_the_row() -> None:
     message = "Can't start: not granted schedule"
-    out = _run(clicks=[{"target": "action-ext"}], failures={MODULES + "/ext/activate": message})
+    out = _confirmed("action-ext", failures={MODULES + "/ext/activate": message})
     [click] = out["clicks"]
     assert click["fetches"] == [[MODULES + "/ext/activate", {"method": "POST"}]]
     assert any(isinstance(value, dict) and value.get("ext") == message for _index, value in click["sets"])

@@ -18,10 +18,20 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   explicit `module health` still fails the module closed.
 - A dashboard Start, Stop or start-mode change whose outcome is unknown (sent, but no answer came back) was
   reported like a refusal. The backend now answers 504 "Outcome unknown: ... it may have been applied" (#242
-  A-6); the page shows it as such with part 2 of WP3.
+  A-6), and the page says "Outcome unknown: ... Refresh to see whether it was applied." for that answer and
+  for a network failure. "Refused:" is shown only when the core refused.
 
 ### Added
 
+- The dashboard shows each module on its own screen (H6 WP3, ADR-0016; V-1, V-2, V-6, V-10): **Details** on
+  its row opens a summary line and five sections. **Configuration** lists every setting with its value, default,
+  source and meaning, and says which file to edit and that a change takes effect on restart. **Controls** has
+  Start and Stop, a **Run** button for each action that changes nothing and needs no values, and for everything
+  else the exact command for a terminal and for chat, each with a **Copy** button. **Status** shows the module's
+  state, health and each of its panels as fields and tables. **Results** and **Log and report** say where that
+  information is. The address names the screen (`#module=router`), so it can be bookmarked.
+- A **Signalbox core** tab shows Signalbox itself the same way: the settings in effect and the file they come
+  from, the audit chain check, where it runs, the report headlines and the newest audit records.
 - `config show --module <id>` shows every setting a module reads: the value in effect, its default, where the
   value came from (`config.toml` or `default`) and what it means (H6 WP1, ADR-0017). A setting marked
   `sensitive` shows only `set` or `not set`. Modules declare their settings in `module.toml` under
@@ -39,11 +49,10 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 - `module action` takes `--arg KEY=VALUE` (repeatable) as well as `--args JSON`, so a command works in any shell
   without JSON quoting. Text values are converted by the action's declared types: `--arg n=5` is a number
   where a number is declared, and stays text where text is declared.
-- The data behind the dashboard's module screen and core screen (H6 WP3, part 1 of 2; ADR-0016): read routes
+- The data behind the dashboard's module screen and core screen (H6 WP3; ADR-0016): read routes
   `GET /screen/<id>` and `GET /core` with a summary line and five sections (configuration, controls, status,
   results, log and report), and `GET /modules/<id>/actions/<action>` for actions that change nothing and need no
-  values. Privileged changes appear as commands for a terminal and for chat. The dashboard view that shows them
-  is part 2; nothing changes on screen yet.
+  values. Privileged changes appear as commands for a terminal and for chat.
 - Modules can state what starting and stopping changes (`[lifecycle] start_effect`, `stop_effect`); all twelve
   bundled modules do, and `module show` returns them as `effects`. The dashboard shows the sentence before Start
   or Stop is confirmed.
@@ -52,6 +61,10 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ### Changed
 
+- Dashboard **Start**, **Stop**, and choosing **Disabled** for a running module now ask first and say what the
+  change does in the module's own words (for router: "Stopping router: Requests go out with the model Hermes
+  chose, unrouted: ..."). Nothing is sent until the operator confirms (H6 WP3, V-6). **Manual start** and
+  **Starts with Hermes** still apply at once.
 - `module panel` output is readable: a summary line, labelled fields, local times, yes or no, and a table for
   each list of records, instead of keys with Python values such as `recent: [{'at': ...` (H6 WP2, V-3).
   `--json` is unchanged.
