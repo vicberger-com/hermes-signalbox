@@ -68,7 +68,7 @@ class SecretsModule:
         for backend in self.backends:
             ctx.provide_secret_backend(backend)
             if backend.name == "env":
-                ctx.log("secrets", "env backend enabled (development only)")
+                ctx.log("secrets", "env_backend_enabled", note="development only")
         ctx.register_action("status", self.status, read_only=True)
         ctx.register_action("rotate", self.rotate, params={"name": str, "backend": str})
         ctx.register_action("expire", self.expire, params={"name": str, "date": str})
@@ -191,6 +191,6 @@ class SecretsModule:
         except ValueError:
             raise SignalboxError("date must be a real calendar date") from None
         self._upsert(name, expires_at=date)
-        self.ctx.log("secrets", "expiry set", secret=name, expires=date)
+        self.ctx.log("secrets", "expiry_set", secret=name, expires=date)
         self.ctx.audit("expiry_set", secret=name, expires=date)
         return {"name": name, "expires_at": date}

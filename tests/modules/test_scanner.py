@@ -278,3 +278,14 @@ def test_process_broker_bounds(core: Core, tmp_path: Path, fakes: Path) -> None:
     assert time.monotonic() - started < 15  # a grandchild holding output no longer blocks the timeout
     done = spawn.run(["bandit", "0"], timeout=20, max_output=100)
     assert done.stdout.startswith("caf\ufffd") and len(done.stdout) == 100 and done.truncated
+
+
+def test_h6_wp4b_each_scan_and_each_full_run_is_logged(core: Core) -> None:
+    from sy_testing import log_events
+
+    out = sc(core, "run_now")
+    events = log_events(core, "scanner")
+    scans = [f for e, f in events if e == "scan"]
+    assert len(scans) == out["runs"] == 6
+    assert {"scanner", "outcome", "findings", "new"} <= set(scans[0])
+    assert events[-1] == ("scan_finished", {"runs": 6, "failures": out["failures"], "new": out["new"]})

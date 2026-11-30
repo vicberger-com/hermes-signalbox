@@ -16,6 +16,16 @@ Collects operator notifications for the Signalbox dashboard tab. Q&A:
 Notifications below `min_severity` (default `low`) are dropped. Nothing leaves the machine. Grant `core.read`
 (needed to receive `core.notify`, which carries every module's notifications) and `ui.panel`, then activate.
 
+## Log (`module log inbox`)
+
+Stream `inbox`. A notice's title and detail are never logged; they are in the Inbox.
+
+| Event | When | Fields |
+|---|---|---|
+| `notice` | A notice was kept (one below `min_severity` is dropped and not logged) | `type`, `severity`, `module` |
+| `acked` | One notice was acknowledged | `id` |
+| `acked_all` | Every open notice was acknowledged | `count` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

@@ -30,6 +30,18 @@ Changes to skills take effect on the next turn. Only the global `skills.disabled
 cannot be handled (`not_listed`). Plugins are not switched (they need a restart, are code, and their list is a
 deny-list); that needs its own capability.
 
+## Log (`module log activation`)
+
+Stream `activation`. Skill names and prompt text are never logged; the full change is in `history` and the
+Hermes config backups.
+
+| Event | When | Fields |
+|---|---|---|
+| `preset_applied` | A preset was applied | `preset`, `disabled` (skills disabled after it), `refused` (essential skills it could not disable), `ttl_minutes` (0: until restored) |
+| `preset_restored` | The active preset was ended with `restore` | `preset`, `disabled` |
+| `preset_expired` | A preset's time ran out and the previous state came back | `preset` |
+| `undone` | One change was reverted with `undo` | `backup` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

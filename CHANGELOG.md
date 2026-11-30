@@ -40,6 +40,13 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   the newest lines of its log, with both commands.
 - A declared action argument can be marked `audit = true` (ADR-0017): its value is then named in the audit
   record of each run. The Inbox's `ack` marks the notice id.
+- Every bundled module now writes a log line for its main work (H6 WP4b, V-8), so `module log <id>` and the
+  module screen's **Log and report** section show what it did: activation (preset applied, restored, expired,
+  undone), inbox (notice kept, acknowledged), meter (quota threshold, API error), offload (each run with its
+  outcome and duration), scanner (each scan, each full run, a skipped run), trimmer (what was trimmed per
+  tool), updates (each check, each new commit) and workers (each route or refusal, start, stop, stuck worker).
+  Each module's README lists its events and their fields under **Log**, and a guard test keeps that list equal
+  to what the code writes. No prompt, task, notice, finding or payload text is logged.
 - The dashboard shows each module on its own screen (H6 WP3, ADR-0016; V-1, V-2, V-6, V-10): **Details** on
   its row opens a summary line and five sections. **Configuration** lists every setting with its value, default,
   source and meaning, and says which file to edit and that a change takes effect on restart. **Controls** has
@@ -83,6 +90,9 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   change does in the module's own words (for router: "Stopping router: Requests go out with the model Hermes
   chose, unrouted: ..."). Nothing is sent until the operator confirms (H6 WP3, V-6). **Manual start** and
   **Starts with Hermes** still apply at once.
+- The secrets module's log events are named like every other module's: `env backend enabled (development
+  only)` is now `env_backend_enabled` and `expiry set` is `expiry_set` (H6 WP4b). Lines written before keep
+  their old names.
 - `module panel` output is readable: a summary line, labelled fields, local times, yes or no, and a table for
   each list of records, instead of keys with Python values such as `recent: [{'at': ...` (H6 WP2, V-3).
   `--json` is unchanged.

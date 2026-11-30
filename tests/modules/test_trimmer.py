@@ -225,3 +225,17 @@ def test_hung_transform_is_paused(core: Core) -> None:
     assert calls["n"] <= 3  # three failures pause it; later calls never reach the module
     assert "module.transform_paused" in [r["action"] for r in core.run("audit", "tail", {"n": 20}, actor="t")]
     release.set()
+
+
+def test_h6_wp4b_what_was_trimmed_is_logged_per_tool_when_counts_are_written(core: Core) -> None:
+    from sy_testing import log_events
+
+    long_text = "\n".join(f"line {i % 3}" for i in range(5000))
+    assert core.bridge.dispatch_transform("tool_result", long_text, {"tool_name": "web_extract"}) is not None
+    assert log_events(core, "trimmer") == []  # counted in memory: no write on the tool path
+    tr(core, "report")  # writes the counts, and logs them
+    [(event, fields)] = log_events(core, "trimmer")
+    assert event == "trimmed" and fields["tool"] == "web_extract" and fields["calls"] == 1
+    assert fields["chars_in"] > fields["chars_out"] > 0
+    tr(core, "report")
+    assert len(log_events(core, "trimmer")) == 1  # nothing new: nothing logged

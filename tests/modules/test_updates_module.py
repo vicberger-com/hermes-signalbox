@@ -86,6 +86,25 @@ def test_announces_each_available_commit_once(
     assert core.run("module", "show", {"id": "ext"}, actor="t")["version"] == "0.1.0"  # never applied
 
 
+def test_h6_wp4b_each_check_and_each_new_update_is_logged(
+    setup: tuple[Core, Heads], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sy_testing import log_events
+
+    core, heads = setup
+    monkeypatch.setattr("hermes_signalbox.updates.CHECK_MIN_SECONDS", 0.0)
+    act(core, "check_now")
+    heads.heads[(URL, "stable")] = NEW
+    act(core, "check_now")
+    act(core, "check_now")
+    assert log_events(core, "updates") == [
+        ("checked", {"modules": 1, "available": 0, "errors": 1}),
+        ("update_available", {"module": "ext", "channel": "stable", "commit": NEW[:12]}),
+        ("checked", {"modules": 1, "available": 1, "errors": 0}),
+        ("checked", {"modules": 1, "available": 1, "errors": 0}),
+    ]
+
+
 def test_rights_and_settings(setup: tuple[Core, Heads], tmp_path: Path) -> None:
     core, _ = setup
     with pytest.raises(SignalboxError, match="read-only"):

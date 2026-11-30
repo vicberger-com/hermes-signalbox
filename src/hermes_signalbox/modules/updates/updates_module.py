@@ -77,9 +77,12 @@ class UpdatesModule:
             if key in self._announced:
                 continue
             self._announced.add(key)
+            ctx.log("updates", "update_available", module=str(row["id"]), channel=str(row.get("channel", "")),
+                    commit=key[1][:12])  # fmt: skip
             if ctx.has("notify"):
                 ctx.notify.send("info", f"update available: {row['id']} ({row['channel']} {key[1][:12]})")
         with self._lock:
             self._last = {"checked_at": int(time.time()), "modules": rows}
         ctx.audit("checked", modules=str(len(rows)), available=str(available), errors=str(errors))
+        ctx.log("updates", "checked", modules=len(rows), available=available, errors=errors)
         return {"modules": len(rows), "available": available, "errors": errors}

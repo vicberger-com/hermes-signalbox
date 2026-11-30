@@ -91,6 +91,16 @@ model the registry does not know, or a registry that is not running, never leads
 blocks the one turn after a slow route let a paid model through with no free fallback (`route timeout`,
 ADR-0013).
 
+## Log (`module log router`)
+
+Stream `router`. No prompt or message text is logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `route` | A request was sent to a different model than Hermes chose | `tier`, `chosen` (resource id), `reason` |
+| `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
+| `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

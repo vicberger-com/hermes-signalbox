@@ -321,3 +321,18 @@ def test_writer_reads_and_essential_fallback(tmp_path: Path) -> None:
     assert w.read("skills.platform_disabled") == {}
     port.values["skills.disabled"] = None
     assert w.get("skills.disabled") == []
+
+
+def test_h6_wp4b_applying_restoring_and_undoing_a_preset_is_logged(
+    core: Core, port: FakeHermesConfig
+) -> None:
+    from sy_testing import log_events
+
+    act(core, "preset_add", name="coding", disable="manim-video")
+    out = act(core, "apply", name="coding", ttl_minutes=5)
+    act(core, "restore")
+    act(core, "undo", backup=out["backup"])
+    events = log_events(core, "activation")
+    assert [e for e, _ in events] == ["preset_applied", "preset_restored", "undone"]
+    assert events[0][1] == {"preset": "coding", "disabled": out["disabled"], "refused": 0, "ttl_minutes": 5}
+    assert events[1][1]["preset"] == "coding" and events[2][1] == {"backup": out["backup"]}

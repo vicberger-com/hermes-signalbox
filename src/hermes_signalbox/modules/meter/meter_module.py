@@ -270,6 +270,10 @@ class MeterModule(StateTables):
         key = self._model_key(kw.get("provider"), sent or kw.get("model"))
         if key is not None:
             self._record(*key, {"errors": 1})
+            status = kw.get("status_code")
+            if not isinstance(status, int) or isinstance(status, bool):
+                status = None
+            self.ctx.log("meter", "api_error", provider=key[0], model=key[1], status=status)
 
     def on_subagent(self, kw: dict[str, Any]) -> None:
         if self.ctx is None:
@@ -364,6 +368,8 @@ class MeterModule(StateTables):
                     "period_end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }
                 self.ctx.audit("threshold", quota=quota["name"], percent=str(percent), period=key)
+                self.ctx.log("meter", "threshold", quota=quota["name"], percent=percent, used=data["used"],
+                             limit=quota["limit"], period=key, exhausted=percent >= 100)  # fmt: skip
                 self.ctx.emit("meter.threshold", data)
                 if percent >= 100:
                     self.ctx.emit("meter.exhausted", data)

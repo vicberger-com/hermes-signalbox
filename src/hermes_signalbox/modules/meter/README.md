@@ -37,6 +37,18 @@ within 30 seconds.
 `summary` totals cover every row (the model list is capped at 200, with `truncated`). `forecast {name}` projects the period total and the exhaustion time from the average rate over the last 24
 hours (or since the period start).
 
+## Log (`module log meter`)
+
+Stream `meter`. Each counted response is a row in the usage tables, not a log line; the log holds what needs a
+person's attention. No request or response text is logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `threshold` | A quota crossed one of its thresholds (once per period) | `quota`, `percent`, `used`, `limit`, `period`, `exhausted` |
+| `api_error` | Hermes reported a failed API request | `provider`, `model`, `status` (HTTP status, when known) |
+| `bad_usage` | A response's usage numbers could not be read; the request is counted, its tokens are not | `provider`, `model` |
+| `prices_unavailable` | The price list could not be loaded; costs are left out until it can | `error` (class) |
+
 ## Control surface
 
 | Kind | Name | Model may run |

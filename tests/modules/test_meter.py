@@ -490,3 +490,25 @@ def test_h1_c14_a_quota_added_in_another_process_is_seen_within_the_ttl(core: Co
     clock.now += inst.QUOTA_CACHE_SECONDS + 1
     response(core, "paid/big", usage())
     assert [e.type for e in events] == ["meter.threshold", "meter.exhausted"]
+
+
+def test_h6_wp4b_thresholds_and_api_errors_are_logged(core: Core) -> None:
+    from sy_testing import log_events
+
+    mt(core, "quota_add", name="or-day", scope=f"provider:{OR}", metric="requests", period="day", limit="2",
+       thresholds="50,100")  # fmt: skip
+    for _ in range(2):
+        response(core, "paid/big", usage())
+    error = {"type": "RateLimit", "message": "m"}
+    core.bridge.dispatch_hook(
+        "api_request_error",
+        {"provider": OR, "model": "configured/default", "status_code": 429,
+         "request": {"method": "POST", "body": {"model": "paid/big"}}, "error": error},
+    )  # fmt: skip
+    events = log_events(core, "meter")
+    thresholds = [f for e, f in events if e == "threshold"]
+    assert [(f["quota"], f["percent"], f["exhausted"]) for f in thresholds] == [
+        ("or-day", 50, False),
+        ("or-day", 100, True),
+    ]
+    assert ("api_error", {"provider": OR, "model": "paid/big", "status": 429}) in events
