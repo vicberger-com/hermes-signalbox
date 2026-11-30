@@ -115,10 +115,11 @@ new code).
 ## Consequences
 
 - **The risk accepted:** a process that can reach the dashboard's API can change configuration, as it already
-  could through a chat. Mitigations: critical changes are refused everywhere; high ones need an explicit
-  override that is audited and noticed; every change is audited with its surface and can be undone; a change
-  that arrives through the dashboard while a model turn is running a tool is flagged in its audit record and
-  raises an Inbox notice.
+  could through a chat. Signalbox cannot tell such a change from the operator's own; nothing on this machine
+  proves who clicked. What limits the damage: critical changes are refused everywhere; high ones need an
+  explicit override with a reason; every change is audited with its surface, appears in the session recap and
+  can be undone. Containing the model itself is Hermes's job (command approval, sandbox), as DESIGN section 4
+  states for the same-user boundary.
 - ADR-0016's rule "a change is made on a surface trusted to make it" is replaced by "a change is made through
   the one change path"; its other parts stand (complete visibility, module text as text, every change audited).
 - The CLI keeps every operation; some (install, update, rollback, host commands) remain CLI-only.

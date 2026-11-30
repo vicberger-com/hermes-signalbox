@@ -155,6 +155,9 @@ mockup first), WP8 (model-requested changes), WP5b, WP7, WP6.
       overrides with reasons, the before and after of grants, paid routing and models in use, and an Undo per
       change and per session; a session that widened a module's rights or used "apply anyway" raises an Inbox
       notice (tests on known fixtures).
+- [ ] Secure defaults (WP9, DESIGN section 4 principle 1): every setting and capability default of the core and
+      the 12 bundled modules is listed with whether it is the safe choice; each that is not is either changed
+      or kept by a recorded operator decision with the reason.
 - [ ] Dashboard configuration (WP10): settings, grants, start mode, the resources registry and module change
       actions can be changed in the dashboard, with check results before apply and Undo after; the layout
       matches the mockup the operator approved (`docs/qa/h6-config-mockup.html`, 2026-11-30); the live router fix of 2026-11-30 can be done in the dashboard

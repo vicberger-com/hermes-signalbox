@@ -126,16 +126,31 @@ restricted account.
 tool output, secret exfiltration through logs or model context, runaway spend, quota exhaustion, local privilege
 misuse through the control API, tampered audit trail, dependency confusion.
 
+### Security principles (operator, 2026-11-30)
+
+These govern every design and every change, and are checked in review:
+
+1. **Start secure and turn down,** never start insecure and turn up. A default is the safe choice; loosening it
+   is an informed, recorded decision by the operator.
+2. **No security theater.** A control that does not work is worse than none: it earns trust and stops other
+   checking. Ship only controls that work, state their limits plainly (as the same-user boundary above does),
+   and do not claim or report more than they do. Each is one part of the operator's wider security, not the
+   whole of it.
+3. **Informed consent.** The operator knows what a control does, why and how, and consents to it. Security
+   that is uninformed, forced or rigid gets bypassed or turned off; the best security is the one that is used.
+4. **Consistent and continual.** The same mechanism, applied the same way, for as long as it applies, on every
+   surface, and reported the same way.
+
 ### Trust but validate
 
 Being trusted to do something does not remove the duty to show that it was done and done right
 ([ADR-0016](adr/0016-trust-but-validate.md)). For every function the operator can answer, without reading
 code or raw data: is it safe and secure, was it done, was it done right, and what should improve. Every
 module therefore has its own screen with its configuration in effect, its controls, its status, its results
-and its log, and the same at the command line and in chat. Visibility is complete on every surface; a change
-is made only on a surface trusted to make it, and where the dashboard may not perform an operation it shows
-the command that does. Where this is not yet true is recorded in
-[qa/20-validation-gap.md](qa/20-validation-gap.md).
+and its log, and the same at the command line and in chat. Visibility is complete on every surface. Every
+change, from any surface, goes through one change path that checks it, applies it only with the operator's
+informed consent, verifies it, audits it and keeps an undo ([ADR-0019](adr/0019-one-change-path-checked-on-apply.md)).
+Where this is not yet true is recorded in [qa/20-validation-gap.md](qa/20-validation-gap.md).
 
 ## 5. Module contract
 
