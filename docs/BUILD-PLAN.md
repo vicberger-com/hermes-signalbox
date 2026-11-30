@@ -50,6 +50,10 @@ A maintenance phase (H1, H2, ...) fixes or verifies what exists; it adds no modu
    behaviour. Each is listed under `### Changed` in the changelog with the step an operator must take.
 7. **Phase close** is the same as a module phase: acceptance tests, a fresh security review of the fix diff,
    retro, release pull request, tag.
+8. **Release channel.** The release workflow publishes a GitHub pre-release while the `Development Status`
+   classifier in `pyproject.toml` is below `5 - Production/Stable` (`tools/release_channel.py`, #243). Leaving
+   Beta is one change to that classifier, the README status line and `SECURITY.md`; the tests in
+   `tests/core/test_release_channel.py` and `tests/test_project_metadata.py` hold them together.
 
 ## Per-phase loop
 
