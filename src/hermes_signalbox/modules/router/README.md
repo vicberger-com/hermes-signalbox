@@ -57,6 +57,10 @@ consumer (up to 10 minutes old, cool-downs applied):
 
 A route result that arrives after the deadline never charges and never changes the failover map.
 
+One exception: a route that had already claimed its result before the deadline (it was committing) but finished
+only after the bridge's second wait. Then the fallback sends what that route chose and charges nothing itself,
+because the route charges the request (`module.router.timeout_committed`). Each request is counted once (H6-D1).
+
 ## Failover
 
 The router remembers which resource it sent for each Hermes request id. `api_request_error` counts the failure
