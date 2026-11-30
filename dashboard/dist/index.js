@@ -564,6 +564,7 @@
     var life = useState(null);    // the last Start or Stop that failed: { unknown, text }
     var results = useState({});   // action name -> { view } or { error }
     var copied = useState("");    // the command last put on the clipboard
+    var picked = useState(null);  // H6 WP5: the Results section for a period the operator chose
     var back = h("button", { type: "button", className: "sy-button", "data-sy": "back", onClick: props.back }, "\u2190 All modules");
     if (st.loading && !st.data) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Loading " + id }));
     if (st.error) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Could not load " + id + ": " + st.error }));
@@ -575,6 +576,44 @@
       api(base + p.path, "POST").then(function () { life[1](null); props.refresh(); },
         function (e) { life[1](failure(e)); });
     }
+    function pickPeriod(key) {
+      // H6 WP5: only the Results section is fetched again; the rest of the screen stays as it is
+      picked[1]({ key: key, loading: true });
+      api("/screen/" + encodeURIComponent(id) + "/results?period=" + encodeURIComponent(key)).then(function (d) {
+        picked[1]({ key: key, section: d || {} });
+      }, function (e) {
+        picked[1]({ key: key, error: failure(e).text });
+      });
+    }
+
+    function resultsBody(x) {
+      var p = picked[0];
+      var rs = p && p.section ? p.section : x;
+      var current = p ? p.key : null;
+      var periods = (x.periods || []).length && x.available !== false ? h("div", { key: "p", className: "sy-cmdrow", role: "group",
+        "aria-label": "Period", "data-sy": "results-periods" }, x.periods.map(function (q) {
+          var on = current ? q.key === current : !!q.current;
+          return h("button", { type: "button", key: q.key, className: "sy-button", "aria-pressed": on ? "true" : "false",
+            "data-sy": "results-period-" + q.key, onClick: function () { if (!on) pickPeriod(q.key); } }, String(q.label));
+        })) : null;
+      var standard = rs.standard ? h("p", { key: "st", className: "sy-help", "data-sy": "results-standard" }, "Standard: " + String(rs.standard)) : null;
+      if (p && p.loading) return [periods, h(Status, { key: "l", text: "Loading results" })];
+      if (p && p.error) return [periods, h("p", { key: "e", role: "alert", className: "sy-error" }, "Could not read the results: " + p.error)];
+      if (rs.available === false) return [standard, h("p", { key: "t", className: "sy-empty", "data-sy": "results-text" }, String(rs.text || ""))];
+      return [
+        h("p", { key: "s", className: "sy-desc", "data-sy": "results-summary" }, String(rs.summary || "")),
+        standard,
+        periods,
+        h(Fields, { key: "f", fields: rs.fields }),
+        (rs.tables || []).map(function (t, i) {
+          var rows = (t.rows || []).map(function (r) { return r.map(String); });
+          return rows.length ? h("div", { key: "t" + i, "data-sy": "results-table-" + i }, h(Table, { caption: String(t.title || ""), columns: (t.columns || []).map(String), rows: rows })) :
+            h("p", { key: "t" + i, className: "sy-empty" }, String(t.title || "") + ": none.");
+        }),
+        rs.note ? h("p", { key: "n", className: "sy-help", "data-sy": "results-note" }, String(rs.note)) : null,
+        rs.command ? h(Commands, { key: "c", list: [{ what: "The same in a terminal", command: rs.command }], prefix: "results", copied: copied[1] }) : null];
+    }
+
     function runAction(name) {
       api(base + "/actions/" + encodeURIComponent(name)).then(function (d) {
         var next = Object.assign({}, results[0]);
@@ -601,6 +640,7 @@
     }
 
     function body(x) {
+      if (x.key === "results") return resultsBody(x);
       if (x.key === "configuration") {
         return [h("p", { key: "n", className: "sy-help" }, String(x.note || "")), h("div", { key: "t" }, settingsTable(x)),
           (x.undeclared || []).length ? h("p", { key: "u", className: "sy-desc" }, "Set in config.toml but not declared by the module: " + x.undeclared.join(", ")) : null,

@@ -19,7 +19,8 @@ request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 
 [contributes]
 hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
-commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear"]
+commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
+            "readiness"]
 panels = ["router.status"]
 log_streams = ["router"]
 
@@ -105,3 +106,18 @@ meaning = "Seconds a model that just failed is skipped before the router tries i
 type = "boolean"
 default = false
 meaning = "When true, a turn that would go out on a paid model after the free ones are used up is blocked instead."
+
+[actions.results]
+meaning = "Requests routed and not routed over a period, with the reason for each one not routed."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[actions.readiness]
+meaning = "Whether the router can do its work now, and if not, why: with no model to choose, every request goes out unrouted."
+changes_state = false
+model = true
+
+[results]
+standard = "Every request Hermes sends is routed to a model from the registry; each one that is not says why."

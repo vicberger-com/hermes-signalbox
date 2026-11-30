@@ -19,7 +19,7 @@ request = ["hermes.hooks", "ui.panel", "fs.read"]
 
 [contributes]
 hooks = ["post_api_request", "api_request_error", "subagent_stop"]
-commands = ["summary", "usage", "quotas", "forecast", "quota_add", "quota_remove", "prices_reload"]
+commands = ["summary", "usage", "quotas", "forecast", "quota_add", "quota_remove", "prices_reload", "results"]
 panels = ["meter.status"]
 log_streams = ["meter"]
 
@@ -85,3 +85,13 @@ meaning = "Days of daily usage rows kept; hourly rows are always kept 7 days."
 type = "string"
 default_text = "models_dev_cache.json in the Hermes home folder"
 meaning = "Absolute path of the models.dev price file the meter reads prices from."
+
+[actions.results]
+meaning = "Responses, tokens and cost over a period, and cache use per model and day."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every response is counted with its tokens and, where the model's price is known, its cost; cache use is shown per model and day."

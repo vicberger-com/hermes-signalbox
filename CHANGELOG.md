@@ -47,12 +47,25 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   tool), updates (each check, each new commit) and workers (each route or refusal, start, stop, stuck worker).
   Each module's README lists its events and their fields under **Log**, and a guard test keeps that list equal
   to what the code writes. No prompt, task, notice, finding or payload text is logged.
+- `module results <id> --period 7d` (H6 WP5, V-9; ADR-0018): what a module did over a period (1 hour to 90
+  days), measured against the standard it states in its manifest (`[results] standard`). One sentence comes
+  first and says whether the standard is met; then the standard, the numbers and any tables. The module
+  screen's **Results** section shows the same, with 24 hours, 7 days or 30 days to choose. The router reports
+  requests routed and not routed, with the reason for each one not routed; the meter reports responses, tokens
+  and estimated cost, and cache use per model and day: the share of prompt tokens read from the cache and the
+  cache-write cost (#223 idea 1a). The other modules say "does not report results yet" until WP5b.
+- A module that runs but cannot do its work now says so (H6 WP5, V-11; ADR-0018). Modules can declare a
+  read-only `readiness` action; the supervisor asks each running one on every pass and raises a high finding,
+  `module:<id>:cannot_work`, which reaches the Inbox, and resolves it once the module can work again. The
+  router answers "not ok" when no model can be chosen (empty registry, nothing it is granted, or the resources
+  module not running), the state the 1.1 install ran in for four days without anyone being told.
 - The dashboard shows each module on its own screen (H6 WP3, ADR-0016; V-1, V-2, V-6, V-10): **Details** on
   its row opens a summary line and five sections. **Configuration** lists every setting with its value, default,
   source and meaning, and says which file to edit and that a change takes effect on restart. **Controls** has
   Start and Stop, a **Run** button for each action that changes nothing and needs no values, and for everything
   else the exact command for a terminal and for chat, each with a **Copy** button. **Status** shows the module's
-  state, health and each of its panels as fields and tables. **Results** says what is not measured yet, and
+  state, health and each of its panels as fields and tables. **Results** shows what the module did over a
+  period against its standard (WP5), and
   **Log and report** shows the module's audit records and log (WP4). The address names the screen
   (`#module=router`), so it can be bookmarked.
 - A **Signalbox core** tab shows Signalbox itself the same way: the settings in effect and the file they come
@@ -64,7 +77,7 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   module's code accepts. Manifests without `[settings]` keep loading.
 - Modules declare each action in `module.toml` under `[actions.<name>]`: what it does, its arguments (type,
   meaning, required), whether it changes state, and whether the Hermes model may run it (H6 WP1, ADR-0017).
-  All 70 actions of the twelve bundled modules are declared. A module that declares its actions cannot register
+  Every action of the twelve bundled modules is declared. A module that declares its actions cannot register
   one that differs from its declaration: it does not start, and the error names the difference. Manifests
   without `[actions]` keep loading. `module actions` and the dashboard's Controls part show these next (WP2,
   WP3).

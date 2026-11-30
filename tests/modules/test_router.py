@@ -723,3 +723,91 @@ def test_h1_c14_decision_log_is_pruned_in_batches(core: Core, monkeypatch: pytes
     assert statements.count("DELETE") <= 2  # pruned in batches, not row by row
     t = inst._t("decisions")
     assert real(f"SELECT count(*) FROM {t}")[0][0] <= 10 + module.PRUNE_SLACK  # noqa: S608
+
+
+# --- H6 WP5 (V-9, V-11): results against the stated standard, and health that says it cannot route ----------
+
+
+def _period(clock: Clock) -> dict[str, int]:
+    return {"since": int(clock.now - 3600), "until": int(clock.now + 3600)}
+
+
+def _no_candidates(core: Core, clock: Clock) -> None:
+    res(core, "unbind", consumer="main")
+    clock.now += 60  # past the router's short resolve cache
+
+
+def test_h6_wp5_results_count_routed_and_not_routed_with_the_reason(core: Core, clock: Clock) -> None:
+    route(core, request())
+    route(core, request())
+    _no_candidates(core, clock)
+    assert route(core, request()) == "x/default"
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == "Routed 2 of 3 requests (67 %). 1 went out with the model Hermes chose."
+    assert out["met"] is True
+    assert out["measures"] == [
+        {"label": "Requests seen", "value": 3},
+        {"label": "Routed", "value": 2},
+        {"label": "Not routed", "value": 1},
+    ]
+    by_reason = next(t for t in out["tables"] if t["title"] == "Not routed, by reason")
+    assert by_reason == {"title": "Not routed, by reason", "columns": ["Reason", "Requests"],
+                         "rows": [["no candidate", 1]]}  # fmt: skip
+    by_model = next(t for t in out["tables"] if t["title"] == "Routed, by model")
+    assert sum(r[1] for r in by_model["rows"]) == 2 and "note" not in out
+
+
+def test_h6_wp5_results_say_plainly_when_nothing_was_routed_or_seen(core: Core, clock: Clock) -> None:
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == "No requests went through the router in this period." and out["met"] is None
+    _no_candidates(core, clock)
+    for _ in range(3):
+        route(core, request())
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == (
+        "Routed 0 of 3 requests (0 %). 3 went out with the model Hermes chose. "
+        "Most common reason: no candidate."
+    )
+    assert out["met"] is False
+
+
+def test_h6_wp5_results_say_when_the_period_reaches_past_the_kept_decisions(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = sys.modules[type(_router(core)).__module__]
+    monkeypatch.setattr(module, "KEEP_DECISIONS", 2)
+    route(core, request())
+    clock.now += 10
+    route(core, request())
+    out = rt(core, "results", since=int(clock.now - 86400), until=int(clock.now + 1))
+    first = rt(core, "status")["recent"][-1]["at"]
+    assert (
+        out["note"] == f"Only the newest 2 decisions are kept; the oldest is from {first}, "
+        "so this period is counted from then."
+    )
+
+
+def test_h6_wp5_results_refuse_a_reversed_period(core: Core, clock: Clock) -> None:
+    with pytest.raises(SignalboxError, match="until"):
+        rt(core, "results", since=int(clock.now), until=int(clock.now - 1))
+
+
+def test_h6_wp5_v11_readiness_says_when_no_model_can_be_chosen(core: Core, clock: Clock) -> None:
+    assert rt(core, "readiness") == {"ok": True, "reason": ""}
+    _no_candidates(core, clock)
+    assert rt(core, "readiness") == {
+        "ok": False,
+        "reason": "no model can be chosen for main: the resource registry offers none for openrouter, "
+        "so every request goes out with the model Hermes chose",
+    }
+    assert core.manager.health("router", fail_closed=False)[0] is True  # health is about the module itself
+    res(core, "bind", consumer="main", pool="main")
+    clock.now += 60
+    assert rt(core, "readiness")["ok"] is True
+    core.run("module", "deactivate", {"id": "resources"}, actor="t")
+    assert rt(core, "readiness") == {
+        "ok": False,
+        "reason": "the resources module is not running, "
+        "so every request goes out with the model Hermes chose",
+    }
+    assert core.manager._entry("router").status.value == "active"

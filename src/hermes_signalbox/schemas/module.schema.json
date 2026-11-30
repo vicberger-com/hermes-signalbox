@@ -112,6 +112,14 @@
     "actions": {
       "type": "object",
       "description": "ADR-0017: one [actions.<name>] table per name in contributes.commands. Each entry is checked by hermes_signalbox.manifest.check_actions: meaning, changes_state, optional model (the Hermes model and other modules may run it; never with changes_state), and args.<name> = {type, meaning, required, audit}. audit = true names the argument's value in the audit record of each run (an identifier such as a notice id; never free text or a secret). When present, register_action refuses a registration that differs."
+    },
+    "results": {
+      "type": "object",
+      "description": "ADR-0018: the standard the module's results are measured against, one plain line. The results themselves come from a declared read-only action named results (args since and until, seconds since 1970); module results <id> shows both.",
+      "additionalProperties": false,
+      "properties": {
+        "standard": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"}
+      }
     }
   }
 }

@@ -494,6 +494,74 @@ def _log_section(module_id: str, audit: object, log: object) -> dict[str, Any]:
     return section
 
 
+# H6 WP5 (ADR-0018): the periods the module screen offers; ``module results --period`` takes any up to 90d.
+RESULT_PERIODS = (("24h", "24 hours"), ("7d", "7 days"), ("30d", "30 days"))
+_PERIOD_SECONDS = {86400: "24h", 7 * 86400: "7d", 30 * 86400: "30d"}
+
+
+def _period_key(results: object) -> str:
+    """The period the results cover, as one of the screen's choices (7 days when it is none of them)."""
+    period = _map(_map(results).get("period"))
+    since, until = period.get("since"), period.get("until")
+    if isinstance(since, int) and isinstance(until, int):
+        return _PERIOD_SECONDS.get(until - since, "7d")
+    return "7d"
+
+
+def _results_section(module_id: str, results: object, period: str) -> dict[str, Any]:
+    """The module screen's Results section (H6 WP5, V-9): the standard, one sentence measuring the period
+    against it, the numbers as labelled fields, any tables, and the period choice."""
+    section: dict[str, Any] = {
+        "periods": [{"key": k, "label": label, "current": k == period} for k, label in RESULT_PERIODS],
+        "command": PREFIX + f"module results {module_id} --period {period}",
+    }
+    if isinstance(results, BaseException):
+        return {**section, "available": False, "text": f"Could not read the results: {_error_text(results)}"}
+    r = _map(results)
+    section["standard"] = str(r.get("standard") or "")
+    if not r.get("available"):
+        return {**section, "available": False, "text": str(r.get("reason") or "No results were read.")}
+    verdict = r.get("met")
+    met = (
+        " The standard is met."
+        if verdict is True
+        else " The standard is not met."
+        if verdict is False
+        else ""
+    )
+    label = str(_map(r.get("period")).get("label") or "this period")
+    section.update(
+        available=True,
+        summary=f"{label[:1].upper()}{label[1:]}: {r.get('summary', '')}{met}",
+        fields=[
+            {"label": str(m.get("label", "")), "value": present._results_value(m.get("value"), m.get("unit"))}
+            for m in _list(r.get("measures"))
+            if isinstance(m, Mapping)
+        ],
+        tables=[
+            {
+                "title": str(t.get("title", "")),
+                "columns": [str(c) for c in _list(t.get("columns"))],
+                "rows": [
+                    [present._results_value(c, None) for c in _list(row)] for row in _list(t.get("rows"))
+                ],
+            }
+            for t in _list(r.get("tables"))
+            if isinstance(t, Mapping)
+        ],
+    )
+    if r.get("note"):
+        section["note"] = str(r["note"])
+    return section
+
+
+@_cleaned
+def results_view(module_id: str, results: object) -> dict[str, Any]:
+    """The Results section alone, for a period the operator picks on the module screen (H6 WP5)."""
+    return {"key": "results", "title": "Results",
+            **_results_section(module_id, results, _period_key(results))}  # fmt: skip
+
+
 @_cleaned
 def module_screen(
     module_id: str,
@@ -504,6 +572,7 @@ def module_screen(
     panels: object,
     audit: object = None,
     log: object = None,
+    results: object = None,
 ) -> dict[str, Any]:
     """The module screen (H6 WP3): a summary line and the five ADR-0016 sections, from ``module show``,
     ``config show --module``, ``module actions``, a probing ``module health`` and the module's panels; H6 WP4
@@ -609,10 +678,7 @@ def module_screen(
         "configuration": configuration,
         "controls": controls,
         "status": {"fields": fields, "panels": shown_panels},
-        "results": {
-            "available": False,
-            "text": "This version does not yet measure what the module achieved over a period.",
-        },
+        "results": _results_section(module_id, results, _period_key(results)),
         "log": _log_section(module_id, audit, log),
     }
     return {

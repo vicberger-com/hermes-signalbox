@@ -335,6 +335,53 @@ def _list_of(value: Any) -> list[Any]:
     return list(value) if isinstance(value, list | tuple) else []
 
 
+def _results_value(value: Any, unit: Any) -> str:
+    text = _yes_no(value) if isinstance(value, bool) else "-" if value is None else str(value)
+    return f"{text} {unit}" if isinstance(unit, str) and unit and value is not None else text
+
+
+def _yes_no(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def _module_results(doc: _Doc, r: Mapping[str, Any], subject: str) -> None:
+    """``module results``: one sentence against the standard first, then the standard, the numbers and any
+    tables (H6 WP5, V-9; ADR-0018)."""
+    standard = str(r.get("standard") or "")
+    if not r.get("available"):
+        doc.para(doc.bold(str(r.get("reason") or f"{subject} has no results to show.")))
+        if standard:
+            doc.para(f"Standard: {standard}")
+        return
+    raw_period = r.get("period")
+    period: Mapping[str, Any] = raw_period if isinstance(raw_period, Mapping) else {}
+    verdict = r.get("met")
+    met = (
+        " The standard is met."
+        if verdict is True
+        else " The standard is not met."
+        if verdict is False
+        else ""
+    )
+    doc.para(doc.bold(f"{subject}, {period.get('label', 'this period')}: {r.get('summary', '')}{met}"))
+    if standard:
+        doc.para(f"Standard: {standard}")
+    for m in _list_of(r.get("measures")):
+        if isinstance(m, Mapping):
+            doc.para(f"{m.get('label', '')}: {_results_value(m.get('value'), m.get('unit'))}")
+    for t in _list_of(r.get("tables")):
+        if isinstance(t, Mapping):
+            doc.para(doc.bold(str(t.get("title", ""))))
+            columns = [str(c) for c in _list_of(t.get("columns"))]
+            rows = [[_results_value(c, None) for c in _list_of(row)] for row in _list_of(t.get("rows"))]
+            if rows:
+                doc.table(columns, rows)
+            else:
+                doc.para("None.")
+    if r.get("note"):
+        doc.para(str(r["note"]))
+
+
 def _audit_verify(doc: _Doc, r: Mapping[str, Any]) -> str:
     if r.get("ok"):
         return f"{doc.bold('Audit log intact')}: {r.get('records')} records, chain verified."
@@ -702,14 +749,15 @@ def render(
         _panel(doc, result, subject or "The module", tz)
     elif op == ("module", "log") and isinstance(result, Mapping) and "records" in result:
         _module_log(doc, result, subject or str(result.get("module") or "The module"), tz)
+    elif op == ("module", "results") and isinstance(result, Mapping) and "available" in result:
+        _module_results(doc, result, str(result.get("module") or subject or "The module"))
     elif _is_module_row(result):
         _module_show(
             doc, {**result, "summary": result.get("summary") or names.get(str(result["id"]), "")}, prog
         )
     else:
         _generic(doc, result)
-    if op in (("module", "list"), ("audit", "tail"), ("report", "show"), ("module", "log")) or _is_module_row(
-        result
-    ):
+    if op in (("module", "list"), ("audit", "tail"), ("report", "show"), ("module", "log"),
+              ("module", "results")) or _is_module_row(result):  # fmt: skip
         doc.para(f"Raw data: add {doc.code('json=true' if doc.md else '--json')}.")
     return doc.text()

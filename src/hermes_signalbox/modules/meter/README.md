@@ -49,11 +49,24 @@ person's attention. No request or response text is logged.
 | `bad_usage` | A response's usage numbers could not be read; the request is counted, its tokens are not | `provider`, `model` |
 | `prices_unavailable` | The price list could not be loaded; costs are left out until it can | `error` (class) |
 
+## Results (`module results meter`)
+
+Standard: Every response is counted with its tokens and, where the model's price is known, its cost; cache use
+is shown per model and day.
+
+`results` gives, over the period, the responses counted, their tokens and estimated cost, how many had no
+known price or no usage numbers, and API errors. Cache use is a table per model and day: responses, the share
+of prompt tokens read from the cache, tokens read from and written to the cache, and the cache-write cost
+(#223 idea 1a). Hermes reports input tokens without the cached ones, so the share is cache read / (input +
+cache read + cache write). Days are whole UTC days. Cache writes are priced at the model's listed cache-write
+rate, or its input rate when none is listed; a one-hour cache write can cost more. The standard is met when
+every response in the period had usage numbers and a known price.
+
 ## Control surface
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `summary {days}`, `usage {day, provider}`, `quotas`, `forecast {name}` | yes |
+| Action | `summary {days}`, `usage {day, provider}`, `quotas`, `forecast {name}`, `results {since, until}` | yes |
 | Action | `quota_add`, `quota_remove {name}`, `prices_reload` | no |
 | Panel | `meter.status` | |
 | Config | `[modules.meter]` `retention_days` (90, 7-3650), `models_dev_cache` (Hermes home) | |
