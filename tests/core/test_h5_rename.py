@@ -27,6 +27,7 @@ ALLOWED = (
     "docs/qa/",
     "docs/adr/",
     "docs/UPGRADING-1.1.md",
+    "docs/wiki/",
     "src/hermes_signalbox/legacy.py",
     "tests/core/test_h5_rename.py",
 )
