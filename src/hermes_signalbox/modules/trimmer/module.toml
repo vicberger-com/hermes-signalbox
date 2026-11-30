@@ -27,3 +27,36 @@ activation = "manual"
 
 [update]
 source = "bundled"
+
+[settings.min_chars]
+type = "integer"
+default = 4000
+minimum = 500
+maximum = 1000000
+meaning = "Output shorter than this many characters is left as it is."
+
+[settings.max_lines]
+type = "integer"
+default = 200
+minimum = 20
+maximum = 100000
+meaning = "Output with more lines than this keeps only its first head and last tail lines."
+
+[settings.head]
+type = "integer"
+default = 60
+minimum = 1
+maximum = 10000
+meaning = "Lines kept from the start of a long output."
+
+[settings.tail]
+type = "integer"
+default = 80
+minimum = 1
+maximum = 10000
+meaning = "Lines kept from the end of a long output."
+
+[settings.tools]
+type = "list"
+default = []
+meaning = "Tools whose results may be trimmed besides terminal output; file-writing tools cannot be listed."

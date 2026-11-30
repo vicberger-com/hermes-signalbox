@@ -39,3 +39,15 @@ idle_stop_seconds = 0             # > 0 only with activation = "auto"
 
 [update]
 source = "bundled"                # bundled | git (git needs url and a 40-character commit SHA in ref)
+
+# Settings this module reads from [modules.example] in config.toml (ADR-0017). Declare every key the code
+# accepts, and no other; `config show --module example` shows each one with its value, default and meaning.
+# type: integer | boolean | string | list (of strings). Give `default`, or `default_text` when the default is
+# computed at run time. Optional: minimum/maximum (integers), choices (strings and lists), sensitive = true
+# (shown only as set or not set). The template reads no settings, so this stays commented out.
+# [settings.interval_minutes]
+# type = "integer"
+# default = 15
+# minimum = 1
+# maximum = 1440
+# meaning = "Minutes between checks."

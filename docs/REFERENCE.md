@@ -68,7 +68,7 @@ payload alone, so the same data always gives the same text.
 | `audit ack` |  | Acknowledge a recorded audit-chain failure after investigating it (operator only). |  |  |
 | `audit tail` | `--n` (optional) | Show the most recent audit records. | yes | yes |
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
-| `config show` |  | Show the effective core configuration (no secret values exist in it). | yes |  |
+| `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes |  |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
 | `module action` | `id`, `--action`, `--args` (optional) | Run an action a running module registered (ADR-0002). | yes | yes |
 | `module activate` | `id` | Start a module (needs the hosting process: daemon or Hermes session). | yes | yes |

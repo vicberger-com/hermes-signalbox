@@ -28,3 +28,33 @@ activation = "manual"
 
 [update]
 source = "bundled"
+
+[settings.targets]
+type = "list"
+default = []
+meaning = "Absolute paths of the folders to scan (at most 32); add Hermes skill folders here to audit skills."
+
+[settings.scanners]
+type = "list"
+default = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
+choices = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
+meaning = "Scanners to run; each must be installed separately, nothing is bundled."
+
+[settings.interval_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between scheduled scans."
+
+[settings.timeout_seconds]
+type = "integer"
+default = 300
+minimum = 10
+maximum = 600
+meaning = "Seconds one scanner may run on one target before it is stopped."
+
+[settings.semgrep_config]
+type = "string"
+default = "p/security-audit"
+meaning = "Semgrep rule set name or path."

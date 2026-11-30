@@ -29,3 +29,27 @@ activation = "manual"
 
 [update]
 source = "bundled"
+
+[settings.allow]
+type = "list"
+default = []
+choices = ["claude-code", "codex", "jevk5", "n8n"]
+meaning = "Connectors that need to be allowed by name before the offload module may use them."
+
+[settings.jevk5_url]
+type = "string"
+default = "http://127.0.0.1:8090/v1/systemone"
+meaning = "Address of the local jevk5 service; only http://127.0.0.1 or http://localhost addresses are accepted."
+
+[settings.n8n_webhook]
+type = "string"
+default = ""
+sensitive = true
+meaning = "Address of the local n8n workflow webhook; shown only as set or not set, because a webhook path works like a password."
+
+[settings.timeout_seconds]
+type = "integer"
+default = 60
+minimum = 5
+maximum = 600
+meaning = "Seconds one offloaded job may run before it is stopped."

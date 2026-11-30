@@ -28,3 +28,15 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[settings.retention_days]
+type = "integer"
+default = 90
+minimum = 7
+maximum = 3650
+meaning = "Days of daily usage rows kept; hourly rows are always kept 7 days."
+
+[settings.models_dev_cache]
+type = "string"
+default_text = "models_dev_cache.json in the Hermes home folder"
+meaning = "Absolute path of the models.dev price file the meter reads prices from."

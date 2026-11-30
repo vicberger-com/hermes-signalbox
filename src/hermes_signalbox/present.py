@@ -389,6 +389,47 @@ def _plain_lines(result: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _setting_value(value: Any) -> str:
+    if value is None:
+        return "(none)"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value) or "(empty list)"
+    return str(value) if value != "" else "(empty)"
+
+
+def _module_settings(doc: _Doc, r: Mapping[str, Any]) -> None:
+    """H6 WP1 (ADR-0017): ``config show --module``. Summary first, then one row per declared setting."""
+    module, rows = str(r.get("module", "The module")), list(r.get("settings") or [])
+    undeclared = list(r.get("undeclared") or [])
+    if not rows:
+        doc.para(doc.bold(f"{module} declares no settings."))
+    else:
+        set_here = sum(1 for row in rows if row.get("source") == "config.toml")
+        noun = "setting" if len(rows) == 1 else "settings"
+        counts = f"{set_here} set in config.toml, {len(rows) - set_here} at its default."
+        doc.para(doc.bold(f"{module} has {len(rows)} {noun}: {counts}"))
+        table = []
+        for row in rows:
+            limits = row.get("range") or ", ".join(row.get("choices") or [])
+            meaning = str(row.get("meaning", "")) + (f" ({limits})" if limits else "")
+            table.append(
+                [str(row.get("key")), _setting_value(row.get("value")), _setting_value(row.get("default")),
+                 str(row.get("source")), meaning]
+            )  # fmt: skip
+        doc.table(["Setting", "Value", "Default", "Source", "Meaning"], table)
+    if undeclared:
+        doc.para(
+            f"Not declared by {module}, so it refuses to start: {', '.join(undeclared)}. "
+            f"Remove them from [modules.{module}]."
+        )
+    if rows or undeclared:
+        doc.para(
+            f"To change a setting, edit [modules.{module}] in {r.get('config_file')} and restart the module."
+        )
+
+
 def render(
     noun: str,
     verb: str,
@@ -436,6 +477,8 @@ def render(
                 "Bundled modules update together with Signalbox."
             )
         _generic(doc, result)
+    elif op == ("config", "show") and isinstance(result, Mapping) and "settings" in result:
+        _module_settings(doc, result)
     elif _is_module_row(result):
         _module_show(
             doc, {**result, "summary": result.get("summary") or names.get(str(result["id"]), "")}, prog

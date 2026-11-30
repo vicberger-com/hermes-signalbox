@@ -26,3 +26,9 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[settings.min_severity]
+type = "string"
+default = "low"
+choices = ["info", "low", "medium", "high", "critical"]
+meaning = "Notices below this severity are dropped instead of kept in the Inbox."

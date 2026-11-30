@@ -21,7 +21,7 @@ from hermes_signalbox.errors import (
     UsageError as UsageError,  # re-exported: older imports use hermes_signalbox.ops
 )
 from hermes_signalbox.hostinfo import profile
-from hermes_signalbox.manifest import core_compatibility
+from hermes_signalbox.manifest import core_compatibility, settings_in_effect
 
 if TYPE_CHECKING:
     from hermes_signalbox.core import Core
@@ -449,8 +449,17 @@ def _host_profile(core: Core, p: dict[str, Any], actor: str) -> Any:
     return profile(data_dir=core.data_dir, override=core.config.host_profile).to_dict()
 
 
-@op("config", "show", "Show the effective core configuration (no secret values exist in it).", offline=True)
+@op(
+    "config",
+    "show",
+    "Show the effective core configuration (no secret values exist in it); with --module, that module's "
+    "declared settings: value in effect, default, source and meaning.",
+    offline=True,
+    module=Param(str, required=False, help="module id: show its declared settings instead (ADR-0017)"),
+)
 def _config_show(core: Core, p: dict[str, Any], actor: str) -> Any:
+    if p.get("module"):
+        return _module_settings(core, str(p["module"]))
     c = core.config
     return {
         "data_dir": str(core.data_dir),
@@ -462,6 +471,19 @@ def _config_show(core: Core, p: dict[str, Any], actor: str) -> Any:
         "hosting": {"here": core.hosting, "pid": core.host_pid()},
         # H1 D-2: which git the update operations run, and whether it was configured
         "tools": {"git_configured": c.git, "git": _git_in_use(core)},
+    }
+
+
+def _module_settings(core: Core, module_id: str) -> dict[str, Any]:
+    """H6 WP1 (ADR-0017): a module's declared settings as they are in effect now. Values come from
+    ``[modules.<id>]`` in config.toml; a setting marked sensitive shows only whether it is set."""
+    manifest = core.manager.manifest(module_id)
+    rows, undeclared = settings_in_effect(manifest.settings, core.config.modules.get(module_id, {}))
+    return {
+        "module": module_id,
+        "config_file": str(core.config_file),
+        "settings": rows,
+        "undeclared": undeclared,
     }
 
 
