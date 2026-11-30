@@ -156,6 +156,8 @@ class TrimmerModule:
                 "chars_out = chars_out + excluded.chars_out",
                 (tool, calls, chars_in, chars_out),
             )
+            # H6 WP4b: what was trimmed since the last write, per tool; counts only, never the text
+            self.ctx.log("trimmer", "trimmed", tool=tool, calls=calls, chars_in=chars_in, chars_out=chars_out)
 
     def report(self) -> dict[str, Any]:
         self.flush()

@@ -43,6 +43,22 @@ kept; API URLs and environment variable names are dropped.
 
 Own catalog format: `{"resources": [{"id", "kind", "provider", "name", "cost_class", "tags", "limits"}]}`.
 
+## Log (`module log resources`)
+
+Stream `resources`. Every catalog change is logged and audited with the same fields.
+
+| Event | When | Fields |
+|---|---|---|
+| `state_set` | A resource's state was set | `resource`, `state` |
+| `priority_set` | A resource's priority was set | `resource`, `priority` |
+| `pool_created` | A pool was created | `pool` |
+| `pool_deleted` | A pool was deleted | `pool` |
+| `pool_member_added` | A resource was added to a pool | `pool`, `resource` |
+| `pool_member_removed` | A resource was removed from a pool | `pool`, `resource` |
+| `bound` | A consumer was bound to a pool | `consumer`, `pool` |
+| `unbound` | A consumer's binding was removed | `consumer` |
+| `import_applied` | A previewed catalog import was applied | `import_id`, `source`, `added`, `changed`, `removed` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

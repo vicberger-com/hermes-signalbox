@@ -41,6 +41,17 @@ Refusals reach the model as a core-written sentence with a code: `worker_role_re
   model to be able to use.
 - Loop detection ignores case, spacing and punctuation; a reworded goal is a new task.
 
+## Log (`module log workers`)
+
+Stream `workers`. The task text and the worker's answer are never logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `route` | A `delegate_task` was routed or refused | `role`, `outcome` (`routed`, or why it was refused), `target` |
+| `started` | A worker started | `child`, `role` (empty when the start matched no route) |
+| `stopped` | A worker ended | `child`, `status` (`done` or `failed`), `duration_ms` |
+| `stuck` | A worker ran past its role's limit | `child`, `role`, `minutes` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

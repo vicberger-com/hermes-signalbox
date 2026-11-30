@@ -171,6 +171,7 @@ class ActivationModule(StateTables):
         if active and active["until"] and self.clock() >= active["until"]:
             self._undo_preset(active, actor="activation:ttl")
             self.ctx.audit("expired", preset=active["preset"])
+            self.ctx.log("activation", "preset_expired", preset=active["preset"])
 
     def _expire(self) -> None:
         with self._lock:
@@ -287,6 +288,8 @@ class ActivationModule(StateTables):
             state = json.dumps({"backup": first_backup, "before": before, "applied": result["stored"]})
             sql = f"INSERT OR REPLACE INTO {self._t('active')} VALUES ('skills', ?, ?, ?, ?)"  # nosec B608
             self._q(sql, (name, state, until, now))
+        self.ctx.log("activation", "preset_applied", preset=name, disabled=len(result["stored"]),
+                     refused=len(result["refused"]), ttl_minutes=ttl_minutes)  # fmt: skip
         return {
             "preset": name,
             "backup": result["backup"],
@@ -303,9 +306,11 @@ class ActivationModule(StateTables):
             if not active:
                 raise SignalboxError("no preset is active")
             result = self._undo_preset(active, actor="activation")
+        self.ctx.log("activation", "preset_restored", preset=active["preset"], disabled=len(result["stored"]))
         return {"restored": active["preset"], "backup": result["backup"], "disabled": result["stored"]}
 
     def undo(self, backup: str) -> dict[str, Any]:
         """Restore the value recorded before any single change (itself backed up)."""
         result: dict[str, Any] = self.ctx.hermes_config.revert(backup, actor="activation")
+        self.ctx.log("activation", "undone", backup=backup)
         return result

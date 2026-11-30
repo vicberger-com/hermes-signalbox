@@ -31,6 +31,16 @@ scanner runs cleanly again.
 
 Grant `process.spawn`, `schedule`, `ui.panel` (and `notify` for inbox alerts), set `targets`, then activate.
 
+## Log (`module log scanner`)
+
+Stream `scanner`. Finding text from the repositories is never logged; the findings are in `findings`.
+
+| Event | When | Fields |
+|---|---|---|
+| `scan` | One scanner ran against one target | `scanner`, `target`, `outcome` (`ok` or `failed`), `findings`, `new` |
+| `scan_finished` | A full run (every scanner, every target) ended | `runs`, `failures`, `new` |
+| `scan_skipped` | A run was asked for while one was still going | `reason` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

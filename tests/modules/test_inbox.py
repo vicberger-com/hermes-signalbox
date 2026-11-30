@@ -298,3 +298,22 @@ def test_h5_r10_a_notice_is_from_whoever_published_it(core: Core) -> None:
     newest = ib(core, "list", state="all")["items"]
     assert "supervisor" not in {i["module"] for i in newest}
     assert "evil" in {i["module"] for i in newest}
+
+
+def test_h6_wp4b_notices_and_acknowledgements_are_logged_without_their_text(core: Core) -> None:
+    from sy_testing import log_events
+
+    from hermes_signalbox.notify import NotifyBroker
+
+    notify = NotifyBroker(core.bus.publish, core.audit, core.redactor.redact).for_module("tester")
+    notify.send("high", "Disk full on the build box", "detail text")
+    item = ib(core, "list")["items"][0]
+    ib(core, "ack", id=item["id"])
+    ib(core, "ack_all")
+    events = log_events(core, "inbox")
+    assert events == [
+        ("notice", {"type": "core.notify", "severity": "high", "module": "tester"}),
+        ("acked", {"id": item["id"]}),
+        ("acked_all", {"count": 0}),
+    ]
+    assert "Disk" not in json.dumps(events) and "detail text" not in json.dumps(events)

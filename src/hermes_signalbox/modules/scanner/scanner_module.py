@@ -135,6 +135,7 @@ class ScannerModule(StateTables):
         if self.ctx is None:
             return {}
         if not self._scanning.acquire(blocking=False):
+            self.ctx.log("scanner", "scan_skipped", reason="a scan is already running")
             return {"skipped": "a scan is already running"}
         try:
             self._forget_unconfigured()
@@ -147,6 +148,7 @@ class ScannerModule(StateTables):
                     summary["runs"] += 1
                     summary["failures"] += 0 if ok else 1
                     summary["new"] += new
+            self.ctx.log("scanner", "scan_finished", **summary)
             return summary
         finally:
             self._scanning.release()
@@ -271,6 +273,9 @@ class ScannerModule(StateTables):
         self.ctx.audit(
             "scan", scanner=name, outcome="ok" if outcome == "ok" else "failed", findings=str(len(findings))
         )
+        result = "ok" if outcome == "ok" else "failed"
+        self.ctx.log("scanner", "scan", scanner=name, target=target, outcome=result,
+                     findings=len(findings), new=len(new_alerts))  # fmt: skip
         for severity, title in new_alerts[:20]:
             self._announce(severity, title)
         if len(new_alerts) > 20:

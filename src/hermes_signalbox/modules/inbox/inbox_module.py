@@ -134,6 +134,8 @@ class InboxModule:
                     f"ORDER BY state = 'open', {rank}, at LIMIT ?)"
                 )
                 self.ctx.state.execute(sql, (count - KEEP,))
+        # H6 WP4b: what arrived, never its title or detail (the notice itself is in the Inbox)
+        self.ctx.log("inbox", "notice", type=event_type[:64], severity=severity, module=module)
 
     def list(self, state: str = "open", limit: int = 50) -> dict[str, Any]:
         if state not in STATES:
@@ -153,6 +155,7 @@ class InboxModule:
             if not found:
                 raise SignalboxError("no such notification")
             self.ctx.state.execute(f"UPDATE {self._t()} SET state = 'acked' WHERE id = ?", (id[:32],))  # nosec B608
+        self.ctx.log("inbox", "acked", id=id[:32])
         return {"acked": id[:32]}
 
     def ack_all(self) -> dict[str, Any]:
@@ -160,6 +163,7 @@ class InboxModule:
             n = self._count("open")
             self.ctx.state.execute(f"UPDATE {self._t()} SET state = 'acked' WHERE state = 'open'")  # nosec B608
         self.ctx.audit("ack_all", count=str(n))
+        self.ctx.log("inbox", "acked_all", count=n)
         return {"acked": n}
 
     def status(self) -> dict[str, Any]:

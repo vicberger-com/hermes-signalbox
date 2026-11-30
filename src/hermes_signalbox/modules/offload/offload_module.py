@@ -213,15 +213,24 @@ class OffloadModule:
             raise SignalboxError("payload too large")
         self.ctx.audit("offload", connector=connector, fields=",".join(sorted(data)))
         ok = False
+        error = ""
+        started = time.monotonic()
         try:
             result = self._send(spec, data)
             ok = True
             return {"connector": connector, "result": result}
+        except Exception as exc:
+            error = type(exc).__name__
+            raise
         finally:
             with self._lock:
                 row = self._stats.setdefault(connector, [0, 0])
                 row[0] += 1
                 row[1] += 0 if ok else 1
+            # H6 WP4b: the run, its outcome and how long it took; field names only, never the data or answer
+            self.ctx.log("offload", "run", connector=connector, fields=",".join(sorted(data)),
+                         outcome="ok" if ok else "failed", error=error or None,
+                         duration_ms=int((time.monotonic() - started) * 1000))  # fmt: skip
 
     def _send(self, spec: Connector, data: dict[str, Any]) -> Any:
         timeout = self.settings["timeout_seconds"]

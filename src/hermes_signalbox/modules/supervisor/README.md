@@ -22,6 +22,14 @@ notifications (M9): injecting alerts as model input would be a prompt-injection 
 No model is called. Every check is deterministic, so the supervisor makes zero LLM calls; it does not request
 `llm.*`, so paid use cannot even be granted.
 
+## Log (`module log supervisor`)
+
+Stream `supervisor`.
+
+| Event | When | Fields |
+|---|---|---|
+| `finding` | A check opened a new finding | `key`, `severity` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

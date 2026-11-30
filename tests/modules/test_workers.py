@@ -394,3 +394,31 @@ def test_hermes_provider(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RouteError, match="unknown role"):
         provider.route_task(task("ghost"), {})
     assert not make_provider(core.bridge, lambda: False).is_available()
+
+
+def test_h6_wp4b_routes_runs_and_stuck_workers_are_logged(core: Core, clock: Clock) -> None:
+    from sy_testing import log_events
+
+    pool(core, "coder", f"{OR}/free/coder:free")
+    wk(core, "role_set", name="coder", max_minutes=5)
+    assert core.bridge.dispatch_delegation(task("coder", goal="fix the parser"))[0] is not None
+    assert core.bridge.dispatch_delegation(task("ghost"))[0] is None
+    core.bridge.dispatch_hook(
+        "subagent_start", {"child_session_id": "child-1", "child_goal": "fix the parser"}
+    )
+    core.bridge.dispatch_hook("subagent_start", {"child_session_id": "child-2", "child_goal": "unrouted"})
+    core.bridge.dispatch_hook(
+        "subagent_stop", {"child_session_id": "child-1", "child_status": "completed", "duration_ms": 1200}
+    )
+    clock.now += 61 * 60
+    assert core.manager._entry("workers").instance.check_stuck() == 1
+    events = log_events(core, "workers")
+    assert events == [
+        ("route", {"role": "coder", "outcome": "routed", "target": f"{OR}/free/coder:free"}),
+        ("route", {"role": "ghost", "outcome": "unknown_role", "target": ""}),
+        ("started", {"child": "child-1", "role": "coder"}),
+        ("started", {"child": "child-2", "role": ""}),
+        ("stopped", {"child": "child-1", "status": "done", "duration_ms": 1200}),
+        ("stuck", {"child": "child-2", "role": "", "minutes": 61}),
+    ]
+    assert "fix the parser" not in json.dumps(events)  # no task text

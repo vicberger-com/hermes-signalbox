@@ -343,3 +343,13 @@ def test_h1_1_stale_empty_workdirs_are_swept(tmp_path: Path, monkeypatch: pytest
     mod.OffloadModule._sweep_stale_workdirs(now)
     assert not old_empty.exists()
     assert old_full.exists() and fresh.exists() and other.exists()
+
+
+def test_h6_wp4b_each_run_is_logged_with_its_outcome_and_never_its_data(core: Core) -> None:
+    from sy_testing import log_events
+
+    off(core, "run", connector="jevk5", payload=json.dumps({"state": "doc", "questions": {"q": {}}}))
+    [(event, fields)] = log_events(core, "offload")
+    assert event == "run" and fields["connector"] == "jevk5" and fields["outcome"] == "ok"
+    assert fields["fields"] == "questions,state" and isinstance(fields["duration_ms"], int)
+    assert "doc" not in json.dumps(fields)

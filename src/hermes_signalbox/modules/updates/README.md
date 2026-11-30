@@ -18,6 +18,15 @@ Updates containing compiled Python files (`__pycache__`, `.pyc`, `.pyo`) or `.pt
 would run without appearing in the reviewed source. Checks run at most one at a time, and modules with
 `core.read` get a cached result (at most one fresh check a minute).
 
+## Log (`module log updates`)
+
+Stream `updates`.
+
+| Event | When | Fields |
+|---|---|---|
+| `checked` | A check ran (on its schedule or with `check_now`) | `modules`, `available`, `errors` |
+| `update_available` | A new commit was found for a module (once per commit) | `module`, `channel`, `commit` (first 12 characters) |
+
 ## Control surface
 
 | Kind | Name | Model may run |

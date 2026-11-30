@@ -157,6 +157,12 @@ activation = "{activation}"
     return d
 
 
+def log_events(core: Any, module_id: str) -> list[tuple[str, dict[str, Any]]]:
+    """A module's own log as (event, fields), oldest first, read through ``module log`` (H6 WP4b)."""
+    result = core.run("module", "log", {"id": module_id, "n": 1000}, actor="t")
+    return [(str(r["event"]), dict(r["fields"])) for r in result["records"]]
+
+
 class FakeHermesCtx:
     """A recording stand-in for Hermes's ``PluginContext`` (the registrations the adapter makes)."""
 
