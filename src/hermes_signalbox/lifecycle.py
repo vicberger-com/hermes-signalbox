@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import sys
 import threading
 import time
@@ -42,7 +43,7 @@ from hermes_signalbox.discovery import (
     ModuleInfo as ModuleInfo,  # re-exported: callers import it from lifecycle
 )
 from hermes_signalbox.discovery import ModuleStatus as ModuleStatus  # re-exported likewise
-from hermes_signalbox.errors import CapabilityDenied, SignalboxError, UsageError
+from hermes_signalbox.errors import CapabilityDenied, DeclarationMismatch, SignalboxError, UsageError
 from hermes_signalbox.events import EventBus
 from hermes_signalbox.host_t2 import T2Module
 from hermes_signalbox.manifest import Manifest, core_compatibility, load_manifest, loaded_inside
@@ -55,10 +56,22 @@ REQUIRED_METHODS = ("activate", "deactivate", "health")
 _MAX_HEALTH_DETAIL = 200
 
 
+# ADR-0017: the one activation error whose text is shown, and only in the exact form the core writes it
+# (validated action, module and argument names; type names; no module-supplied free text).
+_DECLARATION_MISMATCH = re.compile(
+    r"action '[a-z][a-z0-9_-]{0,63}' of '[a-z][a-z0-9_-]{0,63}' [a-z0-9_ '\[\],=:]{1,300}\Z"
+)
+
+
 def _error_name(exc: BaseException) -> str:
-    """Exception class name; for errors raised inside a T2 child, the child's original class."""
+    """Exception class name; for errors raised inside a T2 child, the child's original class. A declaration
+    mismatch (ADR-0017) also says which action and what differs, so the operator can fix it."""
     remote = getattr(exc, "remote_type", None)
-    return remote if isinstance(remote, str) else type(exc).__name__
+    if isinstance(remote, str):
+        return remote
+    if type(exc) is DeclarationMismatch and _DECLARATION_MISMATCH.match(str(exc)):
+        return f"DeclarationMismatch: {exc}"
+    return type(exc).__name__
 
 
 class ModuleManager(ModuleDirectory):

@@ -27,3 +27,54 @@ activation = "auto"
 
 [update]
 source = "bundled"
+
+[actions.inventory]
+meaning = "List the Hermes skills with whether each is on and how many system-prompt tokens it costs."
+changes_state = false
+model = true
+args.category = { type = "string", meaning = "Only skills in this category (default: all)." }
+
+[actions.presets]
+meaning = "List the saved presets and which ones are active."
+changes_state = false
+model = true
+
+[actions.benchmark]
+meaning = "Show the skill index size now and with a preset applied; nothing is changed."
+changes_state = false
+model = true
+args.name = { type = "string", meaning = "The preset to measure.", required = true }
+
+[actions.history]
+meaning = "List recent skill changes with the backup each one can be undone from."
+changes_state = false
+model = true
+args.n = { type = "integer", meaning = "How many changes, 1 to 200 (default 20)." }
+
+[actions.preset_add]
+meaning = "Save a preset: skills to switch on and off together."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the preset.", required = true }
+args.enable = { type = "string", meaning = "Comma-separated skill names, category:<name> entries or * to switch on." }
+args.disable = { type = "string", meaning = "Comma-separated skill names, category:<name> entries or * to switch off." }
+args.description = { type = "string", meaning = "What the preset is for." }
+
+[actions.preset_remove]
+meaning = "Delete a saved preset; skills it switched stay as they are."
+changes_state = true
+args.name = { type = "string", meaning = "The preset to delete.", required = true }
+
+[actions.apply]
+meaning = "Apply a preset: switch its skills on and off in Hermes's configuration, backed up and audited."
+changes_state = true
+args.name = { type = "string", meaning = "The preset to apply.", required = true }
+args.ttl_minutes = { type = "integer", meaning = "End the preset after this many minutes; 0 keeps it until restored (default 0)." }
+
+[actions.restore]
+meaning = "End the active presets: undo exactly what they changed and keep skills switched by hand since."
+changes_state = true
+
+[actions.undo]
+meaning = "Restore the value from before one recorded change; the undo itself is backed up."
+changes_state = true
+args.backup = { type = "string", meaning = "The backup to restore, as listed by history.", required = true }

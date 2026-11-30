@@ -242,7 +242,7 @@ def cross_field(doc: Mapping[str, Any]) -> list[str]:
 
 def validate_document(doc: Mapping[str, Any]) -> list[str]:
     """Validate a parsed manifest. Returns all errors."""
-    return check(doc, load_schema()) + cross_field(doc) + check_settings(doc)
+    return check(doc, load_schema()) + cross_field(doc) + check_settings(doc) + check_actions(doc)
 
 
 # ADR-0017: settings a module declares, so the operator can see each one in effect without reading code.
@@ -418,6 +418,113 @@ def settings_in_effect(
     return rows, sorted(k for k in configured if k not in declared)
 
 
+# ADR-0017, second part: each action a module registers is declared with what it does, its arguments, whether
+# it changes state and whether the Hermes model (and other modules) may run it. ``context.register_action``
+# refuses a registration that differs from its declaration.
+ARG_TYPES = ("integer", "boolean", "string")
+_ACTION_KEY = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z")
+_ARG_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
+_ACTION_FIELDS = frozenset({"meaning", "changes_state", "model", "args"})
+_ARG_FIELDS = frozenset({"type", "meaning", "required"})
+
+
+@dataclass(frozen=True)
+class ActionArg:
+    """One declared argument of an action (ADR-0017)."""
+
+    name: str
+    type: str
+    meaning: str
+    required: bool = False
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """One declared action (ADR-0017). ``model``: the Hermes model and other modules may run it; it never
+    changes state."""
+
+    name: str
+    meaning: str
+    changes_state: bool
+    model: bool
+    args: Mapping[str, ActionArg]
+
+
+def _check_meaning(where: str, value: Any) -> list[str]:
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_MEANING:
+        return [f"{where}.meaning: required, one plain sentence of at most {MAX_MEANING} characters"]
+    return []
+
+
+def _check_arg(where: str, spec: Any) -> list[str]:
+    if not isinstance(spec, Mapping):
+        return [f"{where}: expected a table"]
+    unknown = sorted(set(spec) - _ARG_FIELDS)
+    errors = [f"{where}: unknown field(s) {unknown}"] if unknown else []
+    if spec.get("type") not in ARG_TYPES:
+        errors.append(f"{where}.type: must be one of {list(ARG_TYPES)}")
+    errors += _check_meaning(where, spec.get("meaning"))
+    if "required" in spec and not isinstance(spec["required"], bool):
+        errors.append(f"{where}.required: must be true or false")
+    return errors
+
+
+def _check_action(where: str, spec: Mapping[str, Any]) -> list[str]:
+    unknown = sorted(set(spec) - _ACTION_FIELDS)
+    errors = [f"{where}: unknown field(s) {unknown}"] if unknown else []
+    errors += _check_meaning(where, spec.get("meaning"))
+    changes = spec.get("changes_state")
+    if not isinstance(changes, bool):
+        errors.append(f"{where}.changes_state: required, true or false")
+    model = spec.get("model", False)
+    if not isinstance(model, bool):
+        errors.append(f"{where}.model: must be true or false")
+    elif model and changes is True:
+        errors.append(f"{where}: the model may not run an action that changes state (ADR-0002)")
+    args = spec.get("args", {})
+    if not isinstance(args, Mapping):
+        return [*errors, f"{where}.args: expected a table"]
+    for name, arg in args.items():
+        if not isinstance(name, str) or not _ARG_KEY.match(name):
+            errors.append(f"{where}.args.{name}: not a valid argument name (lower case, digits and _)")
+        else:
+            errors.extend(_check_arg(f"{where}.args.{name}", arg))
+    return errors
+
+
+def check_actions(doc: Mapping[str, Any]) -> list[str]:
+    """Errors in a manifest's ``[actions]`` declarations (ADR-0017). A manifest without them is valid."""
+    if "actions" not in doc:
+        return []
+    table = doc["actions"]
+    if not isinstance(table, Mapping):
+        return ["actions: expected a table of [actions.<name>] tables"]
+    commands = set(_section(doc, "contributes").get("commands", ()))
+    errors: list[str] = []
+    for name, spec in table.items():
+        where = f"actions.{name}"
+        if not isinstance(name, str) or not _ACTION_KEY.match(name) or name not in commands:
+            errors.append(f"{where}: not in contributes.commands")
+        elif not isinstance(spec, Mapping):
+            errors.append(f"{where}: expected a table")
+        else:
+            errors.extend(_check_action(where, spec))
+    return errors
+
+
+def _actions(doc: Mapping[str, Any]) -> Mapping[str, ActionSpec]:
+    out: dict[str, ActionSpec] = {}
+    for name, spec in _section(doc, "actions").items():
+        args = {
+            arg: ActionArg(arg, a["type"], a["meaning"], bool(a.get("required", False)))
+            for arg, a in spec.get("args", {}).items()
+        }
+        out[name] = ActionSpec(
+            name, spec["meaning"], spec["changes_state"], spec.get("model", False), MappingProxyType(args)
+        )
+    return MappingProxyType(out)
+
+
 def _read(path: Path) -> dict[str, Any]:
     return _read_raw(path)[0]
 
@@ -539,6 +646,8 @@ class Manifest:
     based_on: tuple[Mapping[str, str], ...] = ()
     # H6 WP1 (ADR-0017): declared settings; empty for a manifest that declares none
     settings: Mapping[str, Setting] = dataclass_field(default_factory=lambda: MappingProxyType({}))
+    # H6 WP1 (ADR-0017): declared actions; empty for a manifest that declares none (no registration check)
+    actions: Mapping[str, ActionSpec] = dataclass_field(default_factory=lambda: MappingProxyType({}))
 
 
 def _entry_file(directory: Path, entry_module: str) -> Path:
@@ -628,4 +737,5 @@ def load_manifest(path: Path) -> Manifest:
         docs=module.get("docs"),
         based_on=tuple(MappingProxyType(dict(entry)) for entry in module.get("based_on", ())),
         settings=_settings(doc),
+        actions=_actions(doc),
     )

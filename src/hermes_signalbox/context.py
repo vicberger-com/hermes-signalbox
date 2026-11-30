@@ -14,15 +14,22 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hermes_signalbox.capabilities import AuditSink, PolicyEngine
-from hermes_signalbox.errors import NotAvailable, PolicyRefused, SignalboxError, UsageError
-from hermes_signalbox.manifest import Manifest
+from hermes_signalbox.errors import (
+    DeclarationMismatch,
+    NotAvailable,
+    PolicyRefused,
+    SignalboxError,
+    UsageError,
+)
+from hermes_signalbox.manifest import ActionSpec, Manifest
 
 _EVENT_SUFFIX = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\Z")
 
@@ -89,6 +96,41 @@ class EventBusPort(Protocol):
 
 _ACTION_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
 ACTION_PARAM_KINDS = (bool, int, str)
+_DECLARED_KIND = {bool: "boolean", int: "integer", str: "string"}
+
+
+def _required_by(handler: Callable[..., Any], names: Iterable[str]) -> set[str] | None:
+    """Arguments among ``names`` the handler has no default for; ``None`` when it cannot be told."""
+    try:
+        parameters = inspect.signature(handler).parameters
+    except (TypeError, ValueError):
+        return None
+    return {n for n in names if n in parameters and parameters[n].default is inspect.Parameter.empty}
+
+
+def _declaration_mismatch(
+    declared: ActionSpec | None, handler: Callable[..., Any], params: Mapping[str, type], read_only: bool
+) -> str:
+    """How a registration differs from its ``[actions.<name>]`` declaration (ADR-0017); empty if it fits."""
+    if declared is None:
+        return "is not declared in [actions]"
+    missing, extra = sorted(set(declared.args) - set(params)), sorted(set(params) - set(declared.args))
+    if missing or extra:
+        return f"arguments differ from the declaration: missing {missing}, not declared {extra}"
+    for arg, kind in params.items():
+        if declared.args[arg].type != _DECLARED_KIND[kind]:
+            return f"argument {arg!r} is declared {declared.args[arg].type}, registered {kind.__name__}"
+    if declared.model != read_only:
+        return (
+            f"declared model = {str(declared.model).lower()}, registered read_only = {str(read_only).lower()}"
+        )
+    required = _required_by(handler, params)
+    for arg in sorted(params) if required is not None else ():
+        if declared.args[arg].required and arg not in (required or set()):
+            return f"argument {arg!r} is declared required, the handler has a default"
+        if not declared.args[arg].required and arg in (required or set()):
+            return f"argument {arg!r} is declared optional, the handler requires it"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -408,6 +450,10 @@ class ModuleContext:
         for key, kind in spec.items():
             if not _ACTION_NAME.match(key) or kind not in ACTION_PARAM_KINDS:
                 raise UsageError(f"action {name!r}: parameter {key!r} must be bool, int or str")
+        if self._manifest.actions:  # ADR-0017: a module that declares its actions registers exactly those
+            problem = _declaration_mismatch(self._manifest.actions.get(name), handler, spec, bool(read_only))
+            if problem:
+                raise DeclarationMismatch(f"action {name!r} of {self.module_id!r} {problem}")
         if self._services.actions is None:
             raise NotAvailable("module actions are not available in this host")
         self._services.actions.add(Action(self.module_id, name, handler, spec, bool(read_only)))

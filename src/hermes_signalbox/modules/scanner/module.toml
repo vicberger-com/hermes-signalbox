@@ -29,6 +29,21 @@ activation = "manual"
 [update]
 source = "bundled"
 
+[actions.report]
+meaning = "Open findings by scanner and severity, recent runs, targets and scanners."
+changes_state = false
+model = true
+
+[actions.findings]
+meaning = "List findings; operator only."
+changes_state = false
+args.state = { type = "string", meaning = "open, acked, resolved or all (default open)." }
+args.limit = { type = "integer", meaning = "Most findings returned, 1 to 1000 (default 100)." }
+
+[actions.run_now]
+meaning = "Run every configured scanner on every target now."
+changes_state = true
+
 [settings.targets]
 type = "list"
 default = []

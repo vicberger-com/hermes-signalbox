@@ -27,6 +27,27 @@ activation = "auto"
 [update]
 source = "bundled"
 
+[actions.report]
+meaning = "Open findings, the last check and its duration, and errors."
+changes_state = false
+model = true
+
+[actions.findings]
+meaning = "List findings from the health checks."
+changes_state = false
+model = true
+args.state = { type = "string", meaning = "open, acked, resolved or all (default open)." }
+args.limit = { type = "integer", meaning = "Most findings returned, 1 to 500 (default 50)." }
+
+[actions.ack]
+meaning = "Acknowledge an open finding: it stays listed but no longer counts as new until it gets worse."
+changes_state = true
+args.key = { type = "string", meaning = "The finding, as listed.", required = true }
+
+[actions.run_now]
+meaning = "Run all health checks now."
+changes_state = true
+
 [settings.interval_seconds]
 type = "integer"
 default = 300

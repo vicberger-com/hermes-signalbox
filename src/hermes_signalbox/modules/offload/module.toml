@@ -30,6 +30,22 @@ activation = "manual"
 [update]
 source = "bundled"
 
+[actions.connectors]
+meaning = "List the connectors: where each sends to (never a webhook path), what it may send, and whether it is allowed."
+changes_state = false
+model = true
+
+[actions.report]
+meaning = "Runs and failures per connector since the module started, and which connectors are allowed."
+changes_state = false
+model = true
+
+[actions.run]
+meaning = "Send a job to a connector; only the operator may, and fields the connector does not declare are refused."
+changes_state = true
+args.connector = { type = "string", meaning = "claude-code, codex, jevk5 or n8n; it must be allowed.", required = true }
+args.payload = { type = "string", meaning = "The job as a JSON object.", required = true }
+
 [settings.allow]
 type = "list"
 default = []

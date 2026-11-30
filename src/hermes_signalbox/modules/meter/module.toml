@@ -29,6 +29,49 @@ activation = "auto"
 [update]
 source = "bundled"
 
+[actions.summary]
+meaning = "Requests, tokens and cost per day over the last days."
+changes_state = false
+model = true
+args.days = { type = "integer", meaning = "Days back, 1 to 366 (default 7)." }
+
+[actions.usage]
+meaning = "Usage for one day, per model."
+changes_state = false
+model = true
+args.day = { type = "string", meaning = "The day as YYYY-MM-DD (default today)." }
+args.provider = { type = "string", meaning = "Only this provider (default all)." }
+
+[actions.quotas]
+meaning = "List the quotas and how much of each is used."
+changes_state = false
+model = true
+
+[actions.forecast]
+meaning = "When a quota runs out at the current rate."
+changes_state = false
+model = true
+args.name = { type = "string", meaning = "The quota.", required = true }
+
+[actions.quota_add]
+meaning = "Add or replace a quota: a limit on requests, tokens or cost per day or month, with notice thresholds."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the quota.", required = true }
+args.scope = { type = "string", meaning = "all, provider:<id>, or one model as <provider>/<model>.", required = true }
+args.metric = { type = "string", meaning = "requests, tokens or cost_usd.", required = true }
+args.period = { type = "string", meaning = "day or month.", required = true }
+args.limit = { type = "string", meaning = "A positive decimal number in the metric's unit: requests, tokens or USD.", required = true }
+args.thresholds = { type = "string", meaning = "Comma-separated percentages that raise a notice, 1 to 10 values from 1 to 100 (default 80,100)." }
+
+[actions.quota_remove]
+meaning = "Delete a quota."
+changes_state = true
+args.name = { type = "string", meaning = "The quota.", required = true }
+
+[actions.prices_reload]
+meaning = "Read the models.dev price file again."
+changes_state = true
+
 [settings.retention_days]
 type = "integer"
 default = 90

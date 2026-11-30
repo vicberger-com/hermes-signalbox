@@ -28,6 +28,16 @@ activation = "manual"
 [update]
 source = "bundled"
 
+[actions.report]
+meaning = "Calls and characters saved per tool."
+changes_state = false
+model = true
+
+[actions.preview]
+meaning = "Show how a text would be shortened; operator only, nothing is kept."
+changes_state = false
+args.text = { type = "string", meaning = "The text to shorten.", required = true }
+
 [settings.min_chars]
 type = "integer"
 default = 4000

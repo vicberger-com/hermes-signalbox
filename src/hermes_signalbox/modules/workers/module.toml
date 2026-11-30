@@ -29,6 +29,55 @@ activation = "auto"
 [update]
 source = "bundled"
 
+[actions.report]
+meaning = "Number of roles, delegated runs by state, routing outcomes of the last 24 hours, and whether paid use is allowed."
+changes_state = false
+model = true
+
+[actions.roles]
+meaning = "List the roles."
+changes_state = false
+model = true
+
+[actions.teams]
+meaning = "List the teams and their roles."
+changes_state = false
+model = true
+
+[actions.ledger]
+meaning = "List delegated runs with their state."
+changes_state = false
+model = true
+args.state = { type = "string", meaning = "running, stuck, done, failed or all (default all)." }
+args.limit = { type = "integer", meaning = "Most runs returned, 1 to 500 (default 50)." }
+
+[actions.role_set]
+meaning = "Add or change a role that delegated tasks can name."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the role.", required = true }
+args.description = { type = "string", meaning = "What the role does." }
+args.profile = { type = "string", meaning = "Hermes profile the role runs as (default: none)." }
+args.tier = { type = "string", meaning = "Size class T1 to T5 (default T2)." }
+args.max_minutes = { type = "integer", meaning = "Minutes after which a run counts as stuck, 1 to 1440 (default 30)." }
+args.paid = { type = "boolean", meaning = "The role's profile model is paid (default false)." }
+
+[actions.role_remove]
+meaning = "Delete a role."
+changes_state = true
+args.name = { type = "string", meaning = "The role.", required = true }
+
+[actions.team_set]
+meaning = "Add or change a team: a named group of roles."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the team.", required = true }
+args.roles = { type = "string", meaning = "Comma-separated role names; at least one, each must exist.", required = true }
+args.description = { type = "string", meaning = "What the team is for." }
+
+[actions.team_remove]
+meaning = "Delete a team; its roles stay."
+changes_state = true
+args.name = { type = "string", meaning = "The team.", required = true }
+
 [settings.default_role]
 type = "string"
 default = ""

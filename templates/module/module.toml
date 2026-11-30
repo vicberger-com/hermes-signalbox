@@ -51,3 +51,13 @@ source = "bundled"                # bundled | git (git needs url and a 40-charac
 # minimum = 1
 # maximum = 1440
 # meaning = "Minutes between checks."
+
+# Actions this module registers (ADR-0017): one table per name in contributes.commands. When [actions] is
+# present, register_action refuses a registration that differs (arguments, their types, `model`, `required`).
+# model = true: the Hermes model and other modules may run it; never together with changes_state = true.
+# The template registers no actions, so this stays commented out.
+# [actions.report]
+# meaning = "What the module did today."
+# changes_state = false
+# model = true
+# args.days = { type = "integer", meaning = "Days back (default 1).", required = false }
