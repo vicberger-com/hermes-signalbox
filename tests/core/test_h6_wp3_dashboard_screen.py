@@ -315,7 +315,8 @@ def test_h6_wp3_v_j_status_shows_fields_and_each_panel_as_fields_and_tables() ->
 
 def test_h6_wp3_v_k_results_say_what_is_not_there_yet_and_log_has_its_commands() -> None:
     tree = _module_screen(_screen())["tree"]
-    assert _text(_by(tree, "section-results")).endswith("over a period.")
+    # H6 WP5: a screen built without reading results says so (the plugin always reads them)
+    assert _text(_by(tree, "section-results")).endswith("No results were read.")
     assert "hermes signalbox module log router" in _text(_by(tree, "section-log"))  # H6 WP4
 
 

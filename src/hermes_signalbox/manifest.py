@@ -658,6 +658,8 @@ class Manifest:
     # one plain line each, empty when not declared (the dashboard then says it in general terms)
     start_effect: str = ""
     stop_effect: str = ""
+    # H6 WP5 (ADR-0018): the standard the module's results are measured against; empty when not declared
+    results_standard: str = ""
 
 
 def _entry_file(directory: Path, entry_module: str) -> Path:
@@ -750,4 +752,5 @@ def load_manifest(path: Path) -> Manifest:
         actions=_actions(doc),
         start_effect=life.get("start_effect", ""),
         stop_effect=life.get("stop_effect", ""),
+        results_standard=dict(doc.get("results") or {}).get("standard", ""),
     )

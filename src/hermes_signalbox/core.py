@@ -98,6 +98,8 @@ class CoreView:
                 "mode": i.mode,
                 "error": i.error,
                 "stop_reason": i.stop_reason,
+                # H6 WP5 (V-11; ADR-0018): it declares a ``readiness`` action the supervisor may ask
+                "readiness": "readiness" in self._core.manager.manifest(i.id).actions,
             }
             for i in self._core.manager.modules()
         ]

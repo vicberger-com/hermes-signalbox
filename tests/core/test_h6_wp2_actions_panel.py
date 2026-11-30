@@ -163,7 +163,7 @@ def test_h6_wp2_f_every_printed_bundled_command_parses_as_written(tmp_path: Path
     with Core(data_dir=tmp_path / "data", hosting=False) as c:
         ids = c.manager.ids()
         listed = [a for m in ids for a in c.run("module", "actions", {"id": m}, actor="t")["actions"]]
-    assert len(listed) == 70
+    assert len(listed) == 73  # H6 WP5 added router results and readiness, meter results
     parser = cli._parser(prog)
     for action in listed:
         text = render("module", "actions", {"module": "x", "declared": True, "actions": [action]},

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -129,6 +129,8 @@ class SupervisorModule(StateTables):
         for m in self.ctx.core.modules():
             if m["status"] == "active":
                 active.add(m["id"])
+                if m.get("readiness"):
+                    out.extend(self._cannot_work(m["id"]))
             elif (m["status"] != "failed" and m["id"] in self._was_active
                   and str(m.get("stop_reason", "")).startswith("revoked")):  # fmt: skip
                 # A module that ran at the last pass was stopped by a revoked grant: that can switch off a
@@ -146,6 +148,19 @@ class SupervisorModule(StateTables):
                 )
         self._was_active = active
         return out
+
+    def _cannot_work(self, module_id: str) -> list[tuple[str, str, str]]:
+        """H6 WP5 (V-11; ADR-0018): a module that runs but says it cannot do its work (the router with nothing
+        to route to) is a finding the operator sees in the Inbox. The module's declared read-only
+        ``readiness`` action says why; asking changes nothing, and the finding resolves at the first pass
+        after the cause is gone. A module that stopped between the reads, or answered in another form, raises
+        nothing."""
+        answer = self._call(module_id, "readiness")
+        if not isinstance(answer, Mapping) or answer.get("ok") is not False:
+            return []
+        reason = " ".join(str(answer.get("reason") or "no reason given").split())[:300]
+        return [(f"module:{module_id}:cannot_work", "high",
+                 f"module {module_id} is running but cannot do its work: {reason}")]  # fmt: skip
 
     def _check_audit(self, now: float) -> list[tuple[str, str, str]]:
         due = now - self._last_audit_check >= self.settings["audit_check_hours"] * 3600

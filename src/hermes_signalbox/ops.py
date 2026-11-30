@@ -610,6 +610,101 @@ def _module_log(core: Core, p: dict[str, Any], actor: str) -> Any:
     return {"module": module_id, "streams": streams, "records": records, "skipped": skipped}
 
 
+# H6 WP5 (ADR-0018): what a module did over a period, against the standard it states in its manifest.
+_PERIOD = re.compile(r"(\d{1,4})([hd])\Z")
+MAX_PERIOD_DAYS = 90
+_RESULT_LIMITS = {
+    "measures": 30,
+    "tables": 5,
+    "rows": 200,
+    "columns": 12,
+    "text": 400,
+    "label": 80,
+    "value": 200,
+}
+_NOT_RESULTS = "The module answered, but not in the results form."
+
+
+def parse_period(text: str) -> tuple[int, str]:
+    """``--period``: a length back from now, ``1h`` to ``90d``; returns seconds and a label such as
+    "last 7 days"."""
+    raw = str(text).strip()
+    m = _PERIOD.match(raw)
+    count = int(m.group(1)) if m else 0
+    seconds = count * (3600 if m and m.group(2) == "h" else 86400)
+    if not m or not 3600 <= seconds <= MAX_PERIOD_DAYS * 86400:
+        raise UsageError(
+            f"period must be a length from 1h to {MAX_PERIOD_DAYS}d, such as 24h, 7d or 30d; got {raw[:40]!r}"
+        )
+    word = "hour" if m.group(2) == "h" else "day"
+    return seconds, f"last {count} {word}{'' if count == 1 else 's'}"
+
+
+def _cell(value: Any) -> Any:
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return " ".join(str(value).split())[: _RESULT_LIMITS["value"]]
+
+
+def _results_form(raw: Any) -> dict[str, Any]:
+    """A module's ``results`` answer in the one shape every surface shows; anything else is said plainly.
+    Module text is third-party text: lengths and counts are capped here, and the views render it as text."""
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("summary"), str):
+        return {"summary": _NOT_RESULTS, "met": None, "measures": [], "tables": []}
+    lim = _RESULT_LIMITS
+    met = raw.get("met")
+    measures = []
+    for m in list(raw.get("measures") or [])[: lim["measures"]]:
+        if isinstance(m, Mapping) and isinstance(m.get("label"), str):
+            row = {"label": " ".join(m["label"].split())[: lim["label"]], "value": _cell(m.get("value"))}
+            if isinstance(m.get("unit"), str) and m["unit"]:
+                row["unit"] = m["unit"][:20]
+            measures.append(row)
+    tables = []
+    for t in list(raw.get("tables") or [])[: lim["tables"]]:
+        if isinstance(t, Mapping) and isinstance(t.get("title"), str) and isinstance(t.get("columns"), list):
+            columns = [_cell(c) for c in t["columns"][: lim["columns"]]]
+            rows = [[_cell(c) for c in r[: len(columns)]] for r in list(t.get("rows") or [])[: lim["rows"]]
+                    if isinstance(r, list)]  # fmt: skip
+            tables.append({"title": t["title"][: lim["label"]], "columns": columns, "rows": rows})
+    out: dict[str, Any] = {
+        "summary": " ".join(raw["summary"].split())[: lim["text"]],
+        "met": met if isinstance(met, bool) else None,
+        "measures": measures,
+        "tables": tables,
+    }
+    if isinstance(raw.get("note"), str) and raw["note"].strip():
+        out["note"] = " ".join(raw["note"].split())[: lim["text"]]
+    return out
+
+
+@op("module", "results", "What a module did over a period, measured against the standard it states.",
+    id=ID, period=Param(str, required=False, default="7d",
+                        help="how far back: 24h, 7d, 30d (up to 90d)"))  # fmt: skip
+def _module_results(core: Core, p: dict[str, Any], actor: str) -> Any:
+    module_id = p["id"]
+    manifest = core.manager.manifest(module_id)  # an unknown module is refused here
+    seconds, label = parse_period(p["period"])
+    until = int(datetime.now(UTC).timestamp())
+    out: dict[str, Any] = {
+        "module": module_id,
+        "standard": manifest.results_standard,
+        "period": {"since": until - seconds, "until": until, "label": label},
+    }
+    if "results" not in manifest.actions:
+        return {**out, "available": False, "reason": f"{module_id} does not report results yet."}
+    if core.manager.info(module_id).status.value != "active":
+        return {
+            **out,
+            "available": False,
+            "reason": f"{module_id} is not running; its results are read while it runs.",
+        }
+    _require_host(core)
+    raw = run_action(core, module_id, "results", {"since": until - seconds, "until": until}, actor=actor,
+                     read_only_only=True)  # fmt: skip
+    return {**out, "available": True, **_results_form(raw)}
+
+
 @op("report", "show", "Operator report: health, usage, security or changes (redacted; M9).",
     kind=Param(str, required=True))  # fmt: skip
 def _report_show(core: Core, p: dict[str, Any], actor: str) -> Any:

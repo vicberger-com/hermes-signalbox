@@ -101,11 +101,25 @@ Stream `router`. No prompt or message text is logged.
 | `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
 | `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
 
+## Results (`module results router`)
+
+Standard: Every request Hermes sends is routed to a model from the registry; each one that is not says why.
+
+`results` counts, over the period, the requests the router saw, how many it routed (by model) and how many
+went out with the model Hermes chose (by reason). The standard is met when it routed at least one; the shares
+say how much. The router keeps its newest 1000 decisions; when the period reaches further back, the answer says
+from when it is counted.
+
+`readiness` answers whether the router can do its work now. It is not ok when no model can be chosen: the
+registry offers none for its providers (or none it is granted: free and self-hosted models need `llm.free`),
+or the resources module is not running. The supervisor turns a "not ok" into the finding
+`module:router:cannot_work` in the Inbox, and resolves it once a model can be chosen again (ADR-0018).
+
 ## Control surface
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `status`, `explain {tokens, tools, vision}` | yes |
+| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness` | yes |
 | Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}` | no |
 | Panel | `router.status` | |
 | Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `hard_stop` (false) | |

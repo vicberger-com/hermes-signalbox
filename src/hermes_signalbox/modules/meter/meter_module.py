@@ -53,6 +53,13 @@ def _count(value: Any) -> tuple[int, bool]:
     return value, False
 
 
+def _share(v: Mapping[str, int]) -> int:
+    """Whole percent of prompt tokens read from the cache (H6 WP5). Hermes's input count excludes cached
+    tokens, so the prompt is input + cache read + cache write."""
+    prompt = v["input_tokens"] + v["cache_read_tokens"] + v["cache_write_tokens"]
+    return round(100 * v["cache_read_tokens"] / prompt) if prompt else 0
+
+
 def _price(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 10_000:
         return None
@@ -140,12 +147,13 @@ class MeterModule(StateTables):
             [("name", text), ("period_key", text), ("percent", num), ("at", text)],
             primary_key=["name", "period_key", "percent"],
         )
-        read_only = {"summary", "usage", "quotas", "forecast"}
+        read_only = {"summary", "usage", "quotas", "forecast", "results"}
         params: dict[str, dict[str, type]] = {
             "summary": {"days": int},
             "usage": {"day": str, "provider": str},
             "quotas": {},
             "forecast": {"name": str},
+            "results": {"since": int, "until": int},
             "quota_add": {
                 "name": str,
                 "scope": str,
@@ -396,6 +404,69 @@ class MeterModule(StateTables):
             "truncated": len(rows) > 200,
             "cost_note": "estimate from models.dev prices; 'unpriced' responses add no cost",
         }
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5 (V-9; #223 idea 1a; ADR-0018): responses, tokens and cost over a period, and cache use per
+        model and day. Hermes reports input tokens without the cached ones (agent/usage_pricing.py
+        normalize_usage), so
+        the share read from the cache is cache_read / (input + cache_read + cache_write). The standard is met
+        when every response in the period came with usage numbers and a known price."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        lo, hi = (datetime.fromtimestamp(x, UTC).strftime("%Y-%m-%d") for x in (since, until))
+        sql = (f"SELECT day, provider, model, {', '.join(_COLS)} FROM {self._t('daily')} "  # nosec B608
+               "WHERE day >= ? AND day <= ? ORDER BY day, provider, model")  # fmt: skip
+        rows = self._q(sql, (lo, hi))
+        total = dict.fromkeys(_COLS, 0)
+        table = []
+        for day, provider, model, *values in rows:
+            v = dict(zip(_COLS, (int(x or 0) for x in values), strict=True))
+            for c in _COLS:
+                total[c] += v[c]
+            price = self.prices.get(f"{provider}/{model}")
+            rate = None if price is None else price.get("cache_write_tokens", price["input_tokens"])
+            write_cost = None if rate is None else round(v["cache_write_tokens"] * rate / 1_000_000, 4)
+            table.append([day, provider, model, v["requests"], f"{_share(v)} %", v["cache_read_tokens"],
+                          v["cache_write_tokens"], write_cost])  # fmt: skip
+        n, unpriced, missing = total["requests"], total["unpriced"], total["usage_missing"]
+        tokens = sum(total[b] for b in BUCKETS if b != "reasoning_tokens")
+        cost = round(total["cost_micro"] / 1_000_000, 4)
+        if not n:
+            summary: str = "No responses were counted in this period."
+        else:
+            summary = (f"Counted {n} response{'s' if n != 1 else ''}: {tokens:,} tokens, about ${cost:.4f}. "
+                       f"{_share(total)} % of prompt tokens were read from the cache.")  # fmt: skip
+            if missing:
+                summary += (f" {missing} response{'s' if missing != 1 else ''} had no usage numbers, so "
+                            f"{'their' if missing != 1 else 'its'} tokens are not counted.")  # fmt: skip
+            if unpriced:
+                summary += (f" {unpriced} response{'s' if unpriced != 1 else ''} had no known price, so the "
+                            "cost is incomplete.")  # fmt: skip
+        out: dict[str, Any] = {
+            "summary": summary,
+            "met": None if not n else not (unpriced or missing),
+            "measures": [
+                {"label": "Responses", "value": n},
+                {"label": "Tokens", "value": tokens},
+                {"label": "Estimated cost", "value": cost, "unit": "USD"},
+                {"label": "Prompt tokens read from the cache", "value": _share(total), "unit": "%"},
+                {"label": "Without a known price", "value": unpriced},
+                {"label": "Without usage numbers", "value": missing},
+                {"label": "API errors", "value": total["errors"]},
+            ],
+            "tables": [{
+                "title": "Cache use by model and day",
+                "columns": ["Day", "Provider", "Model", "Responses", "From cache", "Cache read",
+                            "Cache written", "Cache-write cost (USD)"],
+                "rows": table[:200],
+            }],
+            "note": ("Counted by whole days in UTC. Cache writes are priced at the model's listed "
+                     "cache-write rate, or its input rate when none is listed; a one-hour cache write can "
+                     "cost more."),
+        }  # fmt: skip
+        if len(table) > 200:
+            out["note"] += f" The table shows the first 200 of {len(table)} rows."
+        return out
 
     @staticmethod
     def _usage_row(provider: str, model: str, values: tuple[Any, ...]) -> dict[str, Any]:

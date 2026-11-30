@@ -337,8 +337,10 @@ DASHBOARD_OPS = frozenset({
     ("module", "list"), ("module", "show"), ("module", "panel"), ("module", "activate"),
     ("module", "deactivate"), ("module", "action"), ("report", "show"), ("audit", "tail"),
     ("audit", "verify"), ("host", "profile"), ("module", "health"), ("module", "mode"),
-    ("config", "show"), ("module", "actions"), ("module", "log"),
+    ("config", "show"), ("module", "actions"), ("module", "log"), ("module", "results"),
 })  # fmt: skip
+# H6 WP5 (ADR-0018): ``module results`` runs only the module's own declared ``results`` action, and only as a
+# read (run_action with read_only_only=True), so serving it to the dashboard widens no module's rights.
 NOT_SERVED = "not_served"
 DASHBOARD_ACTIONS = frozenset({("inbox", "list"), ("inbox", "ack"), ("inbox", "ack_all")})
 

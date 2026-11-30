@@ -25,6 +25,7 @@ _ID = re.compile(r"[a-z][a-z0-9_]{1,31}\Z")
 _PANEL = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
 _ACTION = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")  # as the core checks action names (context._ACTION_NAME)
 _ITEM = re.compile(r"[0-9a-f]{16}\Z")
+_PERIOD = re.compile(r"(24h|7d|30d)\Z")  # H6 WP5: the module screen's Results periods
 _KINDS = ("health", "usage", "security", "changes")
 _MODES = ("auto", "manual", "disabled")
 _MAX_BODY = 64 * 1024  # the page sends {"mode": "..."}
@@ -111,11 +112,13 @@ async def core_screen() -> Any:
 
 
 @router.get("/screen/{module_id}")
-async def module_screen(module_id: str) -> Any:
-    """H6 WP3: one module's screen, its five sections (ADR-0016). Reads only; the health check is a probe."""
+async def module_screen(module_id: str, period: str = "7d") -> Any:
+    """H6 WP3: one module's screen, its five sections (ADR-0016). Reads only; the health check is a probe.
+    H6 WP5: ``period`` (24h, 7d or 30d) is the span the Results section covers."""
     from hermes_signalbox.hermes.dashboard import module_screen
 
     target = _check(_ID, module_id)
+    span = _check(_PERIOD, period)
     show = _call("module", "show", {"id": target})  # an unknown module is refused here, with the reason
     running = isinstance(show, dict) and show.get("status") == "active"
     declared = (show.get("contributes") or {}).get("panels") or [] if isinstance(show, dict) else []
@@ -133,7 +136,18 @@ async def module_screen(module_id: str) -> Any:
         panels=panels,
         audit=_read("audit", "tail", {"module": target, "n": 20}),  # H6 WP4: the Log section
         log=_read("module", "log", {"id": target, "n": 20}),
+        results=_read("module", "results", {"id": target, "period": span}),  # H6 WP5: the Results section
     )
+
+
+@router.get("/screen/{module_id}/results")
+async def module_results(module_id: str, period: str = "7d") -> Any:
+    """H6 WP5: the module screen's Results section for another period (24h, 7d or 30d). Reads only."""
+    from hermes_signalbox.hermes.dashboard import results_view
+
+    target = _check(_ID, module_id)
+    span = _check(_PERIOD, period)
+    return results_view(target, _read("module", "results", {"id": target, "period": span}))
 
 
 @router.get("/modules/{module_id}/actions/{action}")

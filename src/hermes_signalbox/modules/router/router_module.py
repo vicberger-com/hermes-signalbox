@@ -25,7 +25,7 @@ import re
 import secrets as _random
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -126,7 +126,7 @@ class RouterModule(StateTables):
              ("chosen", text), ("cost_class", text), ("reason", text)],
             primary_key=["id"],
         )  # fmt: skip
-        read_only = {"status", "explain"}
+        read_only = {"status", "explain", "results", "readiness"}
         params: dict[str, dict[str, type]] = {
             "status": {},
             "explain": {"tokens": int, "tools": bool, "vision": bool, "consumer": str},
@@ -136,6 +136,8 @@ class RouterModule(StateTables):
             "rule_remove": {"consumer": str},
             "budget": {"paid_requests_per_day": int},
             "cooldown_clear": {"id": str},
+            "results": {"since": int, "until": int},
+            "readiness": {},
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
@@ -159,6 +161,24 @@ class RouterModule(StateTables):
         if self.ctx is None:
             return False, "stopped"
         return True, f"routing {self.settings['consumer']} on {', '.join(self.settings['providers'])}"
+
+    def readiness(self) -> dict[str, Any]:
+        """H6 WP5 (V-11; ADR-0018): can the router do its work now? Running is not working: with nothing to
+        choose from, every request goes out unrouted, which on the 1.1 install went unnoticed for days. The
+        supervisor raises a "not ok" answer to the Inbox; health stays about the module itself."""
+        unchanged = "every request goes out with the model Hermes chose"
+        try:
+            choosable = any(self._candidates(p, strict=True) for p in self.settings["providers"])
+        except SignalboxError:
+            return {"ok": False, "reason": f"the resources module is not running, so {unchanged}"}
+        if not choosable:
+            providers = ", ".join(self.settings["providers"])
+            free = "free and self-hosted models need the llm.free grant"
+            granted = "" if self.ctx.has("llm.free") else f" that this module may use ({free})"
+            return {"ok": False, "reason": (
+                f"no model can be chosen for {self.settings['consumer']}: the resource registry offers none "
+                f"for {providers}{granted}, so {unchanged}")}  # fmt: skip
+        return {"ok": True, "reason": ""}
 
     # storage helpers ----------------------------------------------------------------------------------
 
@@ -672,6 +692,48 @@ class RouterModule(StateTables):
             "cooling": self._cooling(),
             "recent": [dict(zip(keys, r, strict=True)) for r in recent],
         }
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5 (V-9, V-11; ADR-0018): requests routed and not routed over a period, and why not. The
+        standard is met when the router routed at least one request it saw; the shares say how much."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        stamp = "%Y-%m-%dT%H:%M:%SZ"
+        lo, hi = (datetime.fromtimestamp(x, UTC).strftime(stamp) for x in (since, until))
+        t = self._t("decisions")
+        rows = self._q(f"SELECT chosen, reason FROM {t} WHERE at >= ? AND at <= ?", (lo, hi))  # nosec B608
+        oldest, kept = self._q(f"SELECT min(at), count(*) FROM {t}")[0]  # nosec B608
+        routed = Counter(str(chosen) for chosen, _ in rows if chosen)
+        missed = Counter(" ".join(str(reason).split())[:120] for chosen, reason in rows if not chosen)
+        seen, n_routed = len(rows), sum(routed.values())
+        if not seen:
+            summary, met = "No requests went through the router in this period.", None
+        else:
+            summary = f"Routed {n_routed} of {seen} requests ({round(100 * n_routed / seen)} %)."
+            if seen > n_routed:
+                summary += f" {seen - n_routed} went out with the model Hermes chose."
+                if not n_routed:
+                    summary += f" Most common reason: {missed.most_common(1)[0][0]}."
+            met = n_routed > 0
+        out: dict[str, Any] = {
+            "summary": summary,
+            "met": met,
+            "measures": [
+                {"label": "Requests seen", "value": seen},
+                {"label": "Routed", "value": n_routed},
+                {"label": "Not routed", "value": seen - n_routed},
+            ],
+            "tables": [
+                {"title": "Routed, by model", "columns": ["Model", "Requests"],
+                 "rows": [[k, v] for k, v in routed.most_common(20)]},
+                {"title": "Not routed, by reason", "columns": ["Reason", "Requests"],
+                 "rows": [[k, v] for k, v in missed.most_common(20)]},
+            ],
+        }  # fmt: skip
+        if kept >= KEEP_DECISIONS and oldest and oldest > lo:
+            out["note"] = (f"Only the newest {KEEP_DECISIONS} decisions are kept; the oldest is from "
+                           f"{oldest}, so this period is counted from then.")  # fmt: skip
+        return out
 
     def explain(
         self, tokens: int = 1000, tools: bool = False, vision: bool = False, consumer: str = ""
