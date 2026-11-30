@@ -57,16 +57,49 @@ never as passed.
 
 ### Two ways to make a change
 
-- **Direct.** The dashboard form or the typed command applies at once. No approval wait.
+- **Direct.** The dashboard form or the typed command, checked and applied without waiting on anyone else.
 - **Guided.** The same change walked through step by step, with the meaning of each value and the check
   results before apply. Optional, on the same path.
+
+### Informed consent: Check, then Apply
+
+The person sees the check results before anything changes. On the dashboard the button reads **Check**; it
+becomes **Apply** only when the check has finished and either found nothing above a warning (warnings are
+shown above the button) or a high finding has an "Apply anyway" with a reason. A critical finding leaves no
+Apply. Any edit after the check turns the button back into Check.
+
+Apply carries the id of the check it consents to. The core refuses the apply, and asks for a new check, when the
+planned change or the state it was checked against has changed since (no check-then-swap).
+
+The typed command follows the same rule: it checks first and applies at once only when nothing above info is
+found. Otherwise it prints the findings and stops; `--apply` (warnings) or `--apply-anyway --reason "<why>"`
+(high) consents to that same check.
+
+### Security recap after a configuration session
+
+A run of changes is one configuration session: it starts with the first change and ends when the person
+chooses **Finish and review**, or after 30 minutes without a change. Its recap is written then and kept in
+Reports; it can also be opened at any time for any period ("changes since ...").
+
+The recap is written for someone who does not remember each step:
+
+- every change in plain words, with when, from where and by whom;
+- what it does to security: what each module can now do that it could not before, or no longer can (grants,
+  paid models, network, files, hooks), and what routing or counting now does differently;
+- every finding the checks raised and every "apply anyway", with its reason;
+- the before and after of the security-relevant state (grants, paid allowed and budget, models in use,
+  modules running);
+- an Undo for each change and one for the whole session.
+
+When the session widened what a module may do, or included an "apply anyway", the recap also raises an Inbox
+notice that links to it.
 
 ### Who may start a change
 
 | Surface | Starts a change | "Apply" means | Recorded as |
 |---|---|---|---|
-| Dashboard | yes | the form's Apply button; a high finding needs "Apply anyway" | `dashboard` |
-| Terminal and chat | yes | the typed command; a high finding needs `--apply-anyway` | `cli` / `hermes-user` |
+| Dashboard | yes | Check, then the Apply it becomes; a high finding needs "Apply anyway" with a reason | `dashboard` |
+| Terminal and chat | yes | the typed command, as above; `--apply` or `--apply-anyway --reason` when the check finds more than info | `cli` / `hermes-user` |
 | The model's tool | only with WP8 | Hermes's own approval prompt for that one call; refused when Hermes approvals are bypassed | requested by `hermes`, approved by the user |
 
 The model's own tool otherwise stays limited to reads (`MODEL_OPS`), enforced in the core as today.
