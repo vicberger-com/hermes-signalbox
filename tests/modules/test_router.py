@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -338,14 +339,29 @@ def _router(core: Core) -> Any:
 
 
 def _slow_registry(monkeypatch: pytest.MonkeyPatch, core: Core, seconds: float) -> None:
+    """Make the router's registry read slower than the bridge deadline.
+
+    The read takes at least ``seconds`` and is held until ``_settle`` releases it, so the bridge's
+    timeout fallback always runs before a late route can refresh the candidates the router remembers.
+    With a plain sleep, a busy CI runner started the fallback thread late, the late route had already
+    remembered fresh candidates, and the fallback chose a free model where the test expected none
+    (ubuntu / Python 3.13, PR #244, run 46340256665).
+    """
     inst = _router(core)
     real = inst._candidates
+    release = threading.Event()
 
     def slow(*args: Any, **kwargs: Any) -> Any:
-        time.sleep(seconds)
+        started = time.monotonic()
+        release.wait(_HOLD_LIMIT)
+        time.sleep(max(0.0, seconds - (time.monotonic() - started)))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(inst, "_candidates", slow)
+    monkeypatch.setattr(inst, "_test_release", release, raising=False)
+
+
+_HOLD_LIMIT = 10.0  # a held registry read gives up after this long, so a forgotten _settle cannot hang
 
 
 def _audits(core: Core, action: str) -> list[dict[str, Any]]:
@@ -353,8 +369,12 @@ def _audits(core: Core, action: str) -> list[dict[str, Any]]:
 
 
 def _settle(core: Core, seconds: float = 5.0) -> None:
-    """Wait until the router is idle again (the late route has finished)."""
+    """Release a held registry read (``_slow_registry``), wait until the router is idle again (the late
+    route has finished), then hold the registry again for the next request."""
     inst = _router(core)
+    release = getattr(inst, "_test_release", None)
+    if release is not None:
+        release.set()
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if inst._lock.acquire(timeout=0.05):
@@ -362,6 +382,8 @@ def _settle(core: Core, seconds: float = 5.0) -> None:
             time.sleep(0.05)
             if inst._lock.acquire(blocking=False):
                 inst._lock.release()
+                if release is not None:
+                    release.clear()
                 return
     raise AssertionError("router still busy")
 
