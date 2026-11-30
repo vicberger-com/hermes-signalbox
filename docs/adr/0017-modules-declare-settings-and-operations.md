@@ -45,14 +45,29 @@ code accepts, and each declared default and range equals the one in code.
 
 ### Operations (second change, same work package)
 
-Each action a module registers is declared too: its meaning, its arguments, and whether it changes state. A
-registration that does not match its declaration is refused, so the declaration cannot drift from the code.
-This lands in a separate pull request under this ADR; until then the action list comes from
-`contributes.commands` and the registry as before.
+One `[actions.<name>]` table per name in `contributes.commands`:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `meaning` | yes | One plain sentence: what the action does |
+| `changes_state` | yes | `true` when running it changes anything: stored data, Hermes's configuration, a file, or a message sent out |
+| `model` | no, default `false` | The Hermes model, and other modules through `ctx.call`, may run it. Never `true` together with `changes_state`. This is the `read_only` flag the action is registered with; some actions that change nothing stay operator-only on purpose (the Inbox list, whose text is for the operator; scanner findings; the trimmer preview) |
+| `args.<name>` | per argument | `{ type = "integer" \| "boolean" \| "string", meaning = "...", required = true \| false }` |
+
+`hermes_signalbox.manifest.check_actions` validates the declarations when a manifest is loaded. When a manifest
+declares `[actions]`, `ModuleContext.register_action` refuses a registration that differs from its declaration:
+an undeclared action, an argument missing or extra, a different argument type, a different `model` flag, or a
+`required` flag that does not match the handler's signature (an argument the handler has no default for). The
+refusal names the action and the difference, and the module does not start. A manifest without `[actions]`
+registers as before, so third-party modules written for 1.1 keep working.
+
+All twelve bundled modules declare all 70 of their actions. Showing them to the operator (`module actions`, the
+dashboard's Controls part) is H6 WP2 and WP3; both read these declarations.
 
 ## Consequences
 
-- All twelve bundled modules declare their settings (activation declares none: it accepts no settings).
+- All twelve bundled modules declare their settings (activation declares none: it accepts no settings) and
+  all their actions.
 - The dashboard's per-module Configuration part (ADR-0016, H6 WP3) reads the same data; no screen needs to
   know a module's code.
 - `sensitive` is a display rule, not storage protection. Secret values still never belong in `config.toml`;

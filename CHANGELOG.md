@@ -19,6 +19,12 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `sensitive` shows only `set` or `not set`. Modules declare their settings in `module.toml` under
   `[settings.<key>]`; all twelve bundled modules do, and a guard test keeps each declaration equal to what the
   module's code accepts. Manifests without `[settings]` keep loading.
+- Modules declare each action in `module.toml` under `[actions.<name>]`: what it does, its arguments (type,
+  meaning, required), whether it changes state, and whether the Hermes model may run it (H6 WP1, ADR-0017).
+  All 70 actions of the twelve bundled modules are declared. A module that declares its actions cannot register
+  one that differs from its declaration: it does not start, and the error names the difference. Manifests
+  without `[actions]` keep loading. `module actions` and the dashboard's Controls part show these next (WP2,
+  WP3).
 
 ### Changed
 

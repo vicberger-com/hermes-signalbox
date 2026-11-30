@@ -32,6 +32,116 @@ activation = "auto"
 [update]
 source = "bundled"
 
+[actions.list]
+meaning = "List models in the registry, filtered and paged."
+changes_state = false
+model = true
+args.state = { type = "string", meaning = "manual, auto or disabled (default any)." }
+args.cost_class = { type = "string", meaning = "free, paid or self-hosted (default any)." }
+args.tag = { type = "string", meaning = "Only models with this tag." }
+args.pool = { type = "string", meaning = "Only models in this pool." }
+args.provider = { type = "string", meaning = "Only models of this provider." }
+args.query = { type = "string", meaning = "Text the model id must contain." }
+args.limit = { type = "integer", meaning = "Most rows returned, 1 to 1000 (default 100)." }
+args.offset = { type = "integer", meaning = "Rows to skip, for paging (default 0)." }
+
+[actions.show]
+meaning = "One model with all its details."
+changes_state = false
+model = true
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.pools]
+meaning = "List the pools, their members and which consumers are bound to each."
+changes_state = false
+model = true
+
+[actions.resolve]
+meaning = "The models a consumer may use, in the order they are tried."
+changes_state = false
+model = true
+args.consumer = { type = "string", meaning = "main, or subagent:, function: or agent: followed by a name.", required = true }
+
+[actions.import_preview]
+meaning = "Stage an import from the configured models.dev file for review; it replaces any staged import."
+changes_state = true
+args.providers = { type = "string", meaning = "Comma-separated providers to include (default all)." }
+args.free_only = { type = "boolean", meaning = "Only free models (default false)." }
+
+[actions.import_file]
+meaning = "Stage an import from a catalog file the operator chooses, for review."
+changes_state = true
+args.path = { type = "string", meaning = "Absolute path of the catalog file.", required = true }
+
+[actions.import_apply]
+meaning = "Apply a staged import; state, priority and user tags of existing models stay."
+changes_state = true
+args.import_id = { type = "string", meaning = "The staged import, as shown by the preview.", required = true }
+
+[actions.import_discard]
+meaning = "Drop a staged import without applying it."
+changes_state = true
+args.import_id = { type = "string", meaning = "The staged import.", required = true }
+
+[actions.set_state]
+meaning = "Set whether a model is chosen automatically, only when pinned, or never."
+changes_state = true
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+args.state = { type = "string", meaning = "auto, manual or disabled.", required = true }
+
+[actions.set_priority]
+meaning = "Set a model's priority; lower is preferred."
+changes_state = true
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+args.priority = { type = "integer", meaning = "From -1000000 to 1000000.", required = true }
+
+[actions.tag]
+meaning = "Add a user tag to a model."
+changes_state = true
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+args.tag = { type = "string", meaning = "The tag.", required = true }
+
+[actions.untag]
+meaning = "Remove a user tag from a model."
+changes_state = true
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+args.tag = { type = "string", meaning = "The tag.", required = true }
+
+[actions.pool_create]
+meaning = "Create an empty pool."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the pool.", required = true }
+args.description = { type = "string", meaning = "What the pool is for." }
+
+[actions.pool_delete]
+meaning = "Delete a pool."
+changes_state = true
+args.name = { type = "string", meaning = "The pool.", required = true }
+
+[actions.pool_add]
+meaning = "Add a model to a pool."
+changes_state = true
+args.pool = { type = "string", meaning = "The pool.", required = true }
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+args.priority = { type = "integer", meaning = "Its priority in this pool; lower is tried first (default 100)." }
+
+[actions.pool_remove]
+meaning = "Remove a model from a pool."
+changes_state = true
+args.pool = { type = "string", meaning = "The pool.", required = true }
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.bind]
+meaning = "Make a consumer use a pool."
+changes_state = true
+args.consumer = { type = "string", meaning = "main, or subagent:, function: or agent: followed by a name.", required = true }
+args.pool = { type = "string", meaning = "The pool.", required = true }
+
+[actions.unbind]
+meaning = "Remove a consumer's pool binding."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+
 [settings.models_dev_cache]
 type = "string"
 default_text = "models_dev_cache.json in the Hermes home folder"

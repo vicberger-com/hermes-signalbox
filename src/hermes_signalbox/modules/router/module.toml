@@ -29,6 +29,52 @@ activation = "auto"
 [update]
 source = "bundled"
 
+[actions.status]
+meaning = "Pins, paid rules, the paid budget and today's paid use, models cooling down, and recent decisions."
+changes_state = false
+model = true
+
+[actions.explain]
+meaning = "What the router would choose now for a request of the given size and needs; nothing is sent."
+changes_state = false
+model = true
+args.tokens = { type = "integer", meaning = "Estimated request size in tokens (default 1000)." }
+args.tools = { type = "boolean", meaning = "The request uses tools (default false)." }
+args.vision = { type = "boolean", meaning = "The request contains images (default false)." }
+args.consumer = { type = "string", meaning = "Whose pool to use (default: the configured consumer)." }
+
+[actions.pin]
+meaning = "Always use one model for a consumer while it is usable."
+changes_state = true
+args.consumer = { type = "string", meaning = "main, or subagent:, function: or agent: followed by a name.", required = true }
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.auto]
+meaning = "Remove a consumer's pin, so the router chooses again."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+
+[actions.rule_add]
+meaning = "Allow paid models for a consumer's requests of this size class and above."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+args.min_tier = { type = "string", meaning = "T1 to T5, the smallest size class that may go out paid.", required = true }
+
+[actions.rule_remove]
+meaning = "Remove a consumer's paid rule, so none of its requests go out paid."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+
+[actions.budget]
+meaning = "Set how many paid requests are allowed per day."
+changes_state = true
+args.paid_requests_per_day = { type = "integer", meaning = "From 0 to 1000000; 0 allows none.", required = true }
+
+[actions.cooldown_clear]
+meaning = "End a cool-down early, so the model or scope is tried again."
+changes_state = true
+args.id = { type = "string", meaning = "The model or scope that is cooling down, as status shows it.", required = true }
+
 [settings.consumer]
 type = "string"
 default = "main"

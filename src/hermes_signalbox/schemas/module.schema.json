@@ -106,6 +106,10 @@
     "settings": {
       "type": "object",
       "description": "ADR-0017: one [settings.<name>] table per setting the module reads from [modules.<id>] in config.toml. Each entry is checked by hermes_signalbox.manifest.check_settings: type (integer, boolean, string, list), meaning, and default or default_text, with optional minimum, maximum, choices and sensitive."
+    },
+    "actions": {
+      "type": "object",
+      "description": "ADR-0017: one [actions.<name>] table per name in contributes.commands. Each entry is checked by hermes_signalbox.manifest.check_actions: meaning, changes_state, optional model (the Hermes model and other modules may run it; never with changes_state), and args.<name> = {type, meaning, required}. When present, register_action refuses a registration that differs."
     }
   }
 }

@@ -28,6 +28,15 @@ activation = "manual"
 [update]
 source = "bundled"
 
+[actions.report]
+meaning = "When modules were last checked for updates, and the newer commits found per module."
+changes_state = false
+model = true
+
+[actions.check_now]
+meaning = "Check git-installed modules for updates now; nothing is applied."
+changes_state = true
+
 [settings.interval_hours]
 type = "integer"
 default = 24
