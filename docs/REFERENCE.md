@@ -70,7 +70,7 @@ payload alone, so the same data always gives the same text.
 | Command | Parameters | What it does | Model | Dashboard |
 |---|---|---|---|---|
 | `audit ack` |  | Acknowledge a recorded audit-chain failure after investigating it (operator only). |  |  |
-| `audit tail` | `--n` (optional) | Show the most recent audit records. | yes | yes |
+| `audit tail` | `--n` (optional), `--module` (optional), `--action` (optional), `--since` (optional) | Show the most recent audit records, newest first. Filters (1.2): `--module <id>` only records about that module; `--action` one action (`module.activated`) or every action under a prefix ending in `.` (`module.`); `--since` a duration back from now (`30m`, `6h`, `2d`) or a date or time (`2026-11-29`, local time unless an offset is given). `--n` counts matching records. | yes | yes |
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
 | `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes | yes |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
@@ -82,6 +82,7 @@ payload alone, so the same data always gives the same text.
 | `module grant` | `id`, `--capability` | Grant a requested capability to a module. |  |  |
 | `module health` | `id`, `--probe` (optional) | Run a module's health check. A check that raises stops the module (fails closed); with `--probe` it is only reported, which is how the dashboard reads health (#242 A-7). | yes | yes |
 | `module list` |  | List every discovered module with status, mode and capabilities. | yes | yes |
+| `module log` | `id`, `--stream` (optional), `--n` (optional), `--since` (optional) | Show a module's own log records, oldest first, with the time, the event and its fields as labelled words (1.2). Reads only the log streams the module declares (`<stream>.jsonl` and the rotated `<stream>.1.jsonl` in the data directory's `logs` folder) and only records Signalbox wrote for that module; anything there that is not a regular file is refused. `--n` (default 50) keeps the newest. No running module needed. |  | yes |
 | `module mode` | `id`, `--mode` | Set activation mode: manual, auto or disabled. |  | yes |
 | `module panel` | `id`, `--panel` | Show one of a running module's panels: a summary line, labelled fields (times in local time, yes or no, lists as words) and a table for each list of records. `--json` gives the data as the module returned it. | yes | yes |
 | `module preview` | `id`, `--ref` | Stage a commit without applying it: SBOM delta, patch notes and tree digest. |  |  |

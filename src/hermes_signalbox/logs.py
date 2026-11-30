@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from hermes_signalbox.errors import UsageError
+from hermes_signalbox.errors import SignalboxError, UsageError
 
 MAX_LINE_BYTES = 16 * 1024
 MAX_HEADER_CHARS = 256  # module, stream and event are cut to this before serialising (H1 B-4)
@@ -96,3 +97,92 @@ class JsonlLogSink:
                 os.write(fd, line)
             finally:
                 os.close(fd)
+
+
+# reading (H6 WP4, V-8) ------------------------------------------------------------------------------------
+
+_READ_LIMIT = MAX_STREAM_BYTES + MAX_LINE_BYTES  # a file the sink wrote is never larger
+
+
+def _read_tail(path: Path) -> bytes | None:
+    """The file's bytes, at most the last ``_READ_LIMIT``; ``None`` when there is no such file. Anything there
+    that is not a regular file (a folder, a link, a device) is refused, not followed."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise SignalboxError(f"{path.name} in the logs folder is not a regular file; not read")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        size = os.fstat(fd).st_size
+        if size > _READ_LIMIT:
+            os.lseek(fd, size - _READ_LIMIT, os.SEEK_SET)
+        chunks, left = [], min(size, _READ_LIMIT)
+        while left > 0:
+            chunk = os.read(fd, min(left, 1 << 20))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        data = b"".join(chunks)
+    finally:
+        os.close(fd)
+    if size > _READ_LIMIT:
+        data = data.split(b"\n", 1)[1] if b"\n" in data else b""  # the first line was cut: drop it
+    return data
+
+
+def _when(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def read_module_log(
+    directory: Path, module_id: str, streams: list[str], n: int, since: datetime | None = None
+) -> tuple[list[dict[str, Any]], int]:
+    """The last ``n`` records ``module_id`` wrote to ``streams`` (its declared ones), oldest first, and the
+    number of lines that could not be read. Only ``<stream>.1.jsonl`` and ``<stream>.jsonl`` in ``directory``
+    are opened, and only records the core stamped with ``module_id`` are kept: stream names are not owned, so
+    another module may write to a file of the same name."""
+    found: list[tuple[datetime, int, dict[str, Any]]] = []
+    skipped = 0
+    order = 0
+    for stream in streams:
+        if not _STREAM.match(stream) or ".." in stream:
+            raise UsageError(f"invalid log stream name {stream!r}")
+        for name in (f"{stream}.1.jsonl", f"{stream}.jsonl"):  # the rotated file holds the older records
+            data = _read_tail(directory / name)
+            if data is None:
+                continue
+            for raw in data.split(b"\n"):
+                if not raw.strip():
+                    continue
+                try:
+                    rec = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    skipped += 1
+                    continue
+                if not isinstance(rec, dict) or rec.get("module") != module_id:
+                    continue
+                when = _when(rec.get("ts"))
+                if when is None:
+                    skipped += 1
+                    continue
+                if since is not None and when < since:
+                    continue
+                fields = rec.get("fields")
+                order += 1
+                found.append((when, order, {
+                    "ts": rec["ts"], "stream": str(rec.get("stream", stream)),
+                    "event": str(rec.get("event", "")),
+                    "fields": fields if isinstance(fields, dict) else {},
+                }))  # fmt: skip
+    found.sort(key=lambda item: (item[0], item[1]))
+    return [rec for _, _, rec in found[-n:]], skipped

@@ -131,6 +131,8 @@ async def module_screen(module_id: str) -> Any:
         actions=_read("module", "actions", {"id": target}),
         health=_read("module", "health", {"id": target, "probe": True}) if running else None,
         panels=panels,
+        audit=_read("audit", "tail", {"module": target, "n": 20}),  # H6 WP4: the Log section
+        log=_read("module", "log", {"id": target, "n": 20}),
     )
 
 

@@ -293,4 +293,4 @@ def test_h5_r11_a_list_where_a_module_id_belongs_is_not_served(tmp_path: Path) -
         server = ControlServer(core, profile="dashboard")
         assert server.actor_for("module", "action", {"id": ["inbox"], "action": "list"}) == "hermes"
         assert server.actor_for("module", "action", {"id": "inbox", "action": ["ack"]}) == "hermes"
-        assert server.actor_for("module", "action", {"id": "inbox", "action": "list"}) == "api"
+        assert server.actor_for("module", "action", {"id": "inbox", "action": "list"}) == "dashboard"

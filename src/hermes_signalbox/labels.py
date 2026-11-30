@@ -62,7 +62,12 @@ SEVERITIES = _table({
 
 ACTORS = _table({
     "cli": ("CLI", "A command typed in a terminal."),
-    "api": ("Dashboard", "A click in the Signalbox dashboard tab."),
+    "api": (
+        "Control API",
+        "A request through Signalbox's local control API, such as the command line while Hermes runs the "
+        "modules. Before 1.2 the dashboard's clicks were recorded under this name too.",
+    ),
+    "dashboard": ("Dashboard", "A click in the Signalbox dashboard tab."),
     "hermes-user": ("You (chat)", "A /signalbox command typed in a Hermes chat."),
     "hermes": ("The model", "The Hermes model, through its Signalbox tools."),
     "core": ("Signalbox", "Signalbox itself, enforcing a rule or running a scheduled step."),
@@ -180,6 +185,10 @@ def sentence(record: Mapping[str, Any]) -> str:
         return f"{who} revoked {module}'s permission to {means}"
     if name == "module.mode_changed" and isinstance(detail, Mapping) and detail.get("mode") in MODES:
         return f"{who} set {module} to {_lower_first(MODES[str(detail['mode'])].label)}"
+    if name == "module.action" and isinstance(detail, Mapping) and detail.get("action"):
+        # H6 WP4 (#242 A-4): which command, and the arguments the module declares worth recording
+        extra = ", ".join(f"{k}: {v}" for k, v in detail.items() if k != "action")
+        return f"{who} ran {detail['action']} on {module}" + (f" ({extra})" if extra else "")
     if name in _VERBS:
         return f"{who} {_VERBS[name].format(module=module)}"
     return f"{action(name)} ({module})" if record.get("module") else action(name)

@@ -46,7 +46,10 @@ def _report(kind: str, **payload: Any) -> dict[str, Any]:
 
 
 def test_h5_wp4_changes_become_a_timeline_of_sentences_newest_first() -> None:
-    changes = [_rec(1, "policy.granted", capability="ui.panel"), _rec(2, "module.activated", actor="api")]
+    changes = [
+        _rec(1, "policy.granted", capability="ui.panel"),
+        _rec(2, "module.activated", actor="dashboard"),
+    ]
     view = report_view(_report("changes", changes=changes))
     assert view["rows"] == [
         {"when": changes[1]["ts"], "who": "Dashboard", "what": "Dashboard started router", "count": 1},

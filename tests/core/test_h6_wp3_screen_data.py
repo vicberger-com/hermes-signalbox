@@ -517,11 +517,11 @@ def test_h6_wp3_g_status_fields_and_panels_read_as_labelled_fields() -> None:
     assert broken["panels"] == [{"name": "router.status", "error": "panel failed"}]
 
 
-def test_h6_wp3_h_results_and_log_say_plainly_what_is_not_there_yet() -> None:
+def test_h6_wp3_h_results_say_plainly_what_is_not_there_yet() -> None:
     screen = _screen()
-    for key in ("results", "log"):
-        section = _section(screen, key)
-        assert section["available"] is False and section["text"].endswith(".")
+    section = _section(screen, "results")
+    assert section["available"] is False and section["text"].endswith(".")
+    assert _section(screen, "log")["available"] is True  # H6 WP4 fills the Log section
 
 
 def test_h6_wp3_i_module_written_text_leaves_without_control_characters() -> None:
@@ -573,7 +573,7 @@ TAIL = [
     {
         "seq": 91,
         "ts": "2026-11-30T17:05:00+00:00",
-        "actor": "api",
+        "actor": "dashboard",
         "action": "module.activated",
         "module": "router",
         "detail": {},

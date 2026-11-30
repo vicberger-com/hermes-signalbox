@@ -46,6 +46,17 @@ def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _parse_ts(value: Any) -> datetime | None:
+    """A record's ``ts`` as an aware time, or ``None`` when it cannot be read (H6 WP4)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
 def _canonical(obj: Mapping[str, Any]) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -286,18 +297,46 @@ class AuditLog:
 
     # reading ------------------------------------------------------------------------------------------
 
-    def tail(self, n: int) -> list[dict[str, Any]]:
-        """The last ``n`` records, oldest first."""
+    def tail(
+        self,
+        n: int,
+        *,
+        module: str | None = None,
+        action: str | None = None,
+        since: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """The last ``n`` records, oldest first; with filters, the last ``n`` that match (H6 WP4, V-7).
+        ``action`` matches exactly, or as a prefix when it ends in ``.``. ``since`` is an aware time; a record
+        whose time cannot be read is left out of a ``since`` query."""
         if n <= 0:
             return []
+
+        def keep(rec: Any) -> bool:
+            if not isinstance(rec, dict):
+                return False
+            if module is not None and rec.get("module") != module:
+                return False
+            name = str(rec.get("action", ""))
+            prefix = action is not None and action.endswith(".")
+            return action is None or name == action or (prefix and name.startswith(str(action)))
+
         out: list[dict[str, Any]] = []
         with self._lock:
             for path in reversed(_files(self._dir)):
                 text = path.read_text(encoding="utf-8", errors="replace")
                 lines = [ln for ln in text.split("\n") if ln.strip()]  # "\n" only (H1 A-8)
-                out[:0] = [json.loads(ln) for ln in lines[-(n - len(out)) :]]
-                if len(out) >= n:
-                    break
+                for line in reversed(lines):
+                    rec = json.loads(line)
+                    if since is not None:
+                        when = _parse_ts(rec.get("ts") if isinstance(rec, dict) else None)
+                        if when is not None and when < since:
+                            return out  # records are in time order: nothing older can match
+                        if when is None:
+                            continue
+                    if keep(rec):
+                        out.insert(0, rec)
+                        if len(out) >= n:
+                            return out
         return out
 
     def verify(self, expected_head: tuple[int, str] | None = None) -> VerifyResult:

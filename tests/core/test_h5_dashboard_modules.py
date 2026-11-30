@@ -122,7 +122,7 @@ def test_h5_wp3_mode_is_set_from_the_dashboard_and_audited_as_the_dashboard(api:
     assert reply == {"mode": "disabled"}
     assert core.manager.info("aaa").mode == "disabled"
     last = core.audit_log.tail(1)[0]
-    assert (last["action"], last["actor"], last["module"]) == ("module.mode_changed", "api", "aaa")
+    assert (last["action"], last["actor"], last["module"]) == ("module.mode_changed", "dashboard", "aaa")
     assert last["detail"]["mode"] == "disabled"
 
 
@@ -162,7 +162,7 @@ def test_h5_wp3_a_bad_mode_request_is_refused_and_changes_nothing(
 def test_h5_wp3_the_dashboard_profile_serves_mode_but_still_not_grants_or_removal(
     server: ControlServer,
 ) -> None:
-    assert server.actor_for("module", "mode", {"id": "aaa", "mode": "manual"}) == "api"
+    assert server.actor_for("module", "mode", {"id": "aaa", "mode": "manual"}) == "dashboard"  # H6 WP4 (A-4)
     for verb in ("grant", "revoke", "remove", "update", "rollback", "reload"):
         assert ("module", verb) not in DASHBOARD_OPS
         assert server.actor_for("module", verb, {"id": "aaa"}) is None

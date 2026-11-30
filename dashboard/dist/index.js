@@ -641,6 +641,22 @@
               p.text ? h("p", { className: "sy-empty" }, String(p.text)) : h(PanelView, { view: p }));
         })];
       }
+      if (x.key === "log") {
+        // H6 WP4 (V-7, V-8): the module's audit records and its own log, newest first, then where to read more
+        var records = x.records || [], lines = x.lines || [];
+        return [
+          x.audit_error ? h("p", { key: "ae", role: "alert", className: "sy-error" }, "Could not read the audit records: " + x.audit_error) :
+            records.length ? h("div", { key: "a", "data-sy": "log-audit" }, h(Table, { caption: "Audit records about this module, newest first",
+              columns: ["When", "What happened", "By"],
+              rows: records.map(function (r) { return [String(r.when || ""), String(r.text || ""), String(r.who || "")]; }) })) :
+            h("p", { key: "a", className: "sy-empty" }, "No audit records about this module yet."),
+          x.log_error ? h("p", { key: "le", role: "alert", className: "sy-error" }, "Could not read the module's log: " + x.log_error) :
+            lines.length ? h("div", { key: "l", "data-sy": "log-lines" }, h(Table, { caption: "The module's own log, newest first",
+              columns: ["When", "Event", "Details"],
+              rows: lines.map(function (r) { return [String(r.when || ""), String(r.event || ""), String(r.text || "")]; }) })) :
+            h("p", { key: "l", className: "sy-empty" }, "The module has written no log records yet."),
+          h(Commands, { key: "c", list: x.commands, prefix: "log", copied: copied[1] })];
+      }
       return h("p", { className: x.available === false ? "sy-empty" : "sy-help" }, String(x.text || ""));
     }
 

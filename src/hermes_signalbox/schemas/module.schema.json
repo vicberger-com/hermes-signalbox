@@ -111,7 +111,7 @@
     },
     "actions": {
       "type": "object",
-      "description": "ADR-0017: one [actions.<name>] table per name in contributes.commands. Each entry is checked by hermes_signalbox.manifest.check_actions: meaning, changes_state, optional model (the Hermes model and other modules may run it; never with changes_state), and args.<name> = {type, meaning, required}. When present, register_action refuses a registration that differs."
+      "description": "ADR-0017: one [actions.<name>] table per name in contributes.commands. Each entry is checked by hermes_signalbox.manifest.check_actions: meaning, changes_state, optional model (the Hermes model and other modules may run it; never with changes_state), and args.<name> = {type, meaning, required, audit}. audit = true names the argument's value in the audit record of each run (an identifier such as a notice id; never free text or a secret). When present, register_action refuses a registration that differs."
     }
   }
 }

@@ -298,6 +298,43 @@ def _audit_table(doc: _Doc, records: Sequence[Mapping[str, Any]], tz: tzinfo | N
     doc.table(["When", "Who", "What happened"], rows)
 
 
+def log_fields(fields: Any, tz: tzinfo | None) -> str:
+    """A module log record's fields as ``Label: value`` pairs (H6 WP4); never braces or Python values."""
+    if not isinstance(fields, Mapping) or not fields:
+        return ""
+    return ", ".join(f"{_label(k)}: {_inline(k, v, tz)}" for k, v in fields.items())
+
+
+def _module_log(doc: _Doc, r: Mapping[str, Any], subject: str, tz: tzinfo | None) -> None:
+    """``module log``: a summary line, then one row per record, oldest first (H6 WP4, V-8)."""
+    streams = [str(s) for s in _list_of(r.get("streams"))]
+    named = " and ".join(streams) if len(streams) < 3 else ", ".join(streams[:-1]) + " and " + streams[-1]
+    plural = "streams" if len(streams) != 1 else "stream"
+    records = [x for x in _list_of(r.get("records")) if isinstance(x, Mapping)]
+    if not records:
+        doc.para(doc.bold(f"{subject} has written no log records ({named} {plural})."))
+    else:
+        count = f"{len(records)} record{'s' if len(records) != 1 else ''}"
+        doc.para(doc.bold(f"{subject} log: {count} from the {named} {plural}, oldest first."))
+        doc.table(
+            ["When", "Event", "Details"],
+            [
+                [_when(x.get("ts"), tz), str(x.get("event", "")), log_fields(x.get("fields"), tz)]
+                for x in records
+            ],
+        )
+    skipped = r.get("skipped")
+    if isinstance(skipped, int) and skipped:
+        doc.para(
+            f"{skipped} line{'s' if skipped != 1 else ''} could not be read and "
+            f"{'were' if skipped != 1 else 'was'} left out."
+        )
+
+
+def _list_of(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else []
+
+
 def _audit_verify(doc: _Doc, r: Mapping[str, Any]) -> str:
     if r.get("ok"):
         return f"{doc.bold('Audit log intact')}: {r.get('records')} records, chain verified."
@@ -663,12 +700,16 @@ def render(
         _module_actions(doc, result, prog)
     elif op == ("module", "panel"):
         _panel(doc, result, subject or "The module", tz)
+    elif op == ("module", "log") and isinstance(result, Mapping) and "records" in result:
+        _module_log(doc, result, subject or str(result.get("module") or "The module"), tz)
     elif _is_module_row(result):
         _module_show(
             doc, {**result, "summary": result.get("summary") or names.get(str(result["id"]), "")}, prog
         )
     else:
         _generic(doc, result)
-    if op in (("module", "list"), ("audit", "tail"), ("report", "show")) or _is_module_row(result):
+    if op in (("module", "list"), ("audit", "tail"), ("report", "show"), ("module", "log")) or _is_module_row(
+        result
+    ):
         doc.para(f"Raw data: add {doc.code('json=true' if doc.md else '--json')}.")
     return doc.text()
