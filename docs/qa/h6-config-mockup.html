@@ -1,0 +1,114 @@
+<style>
+.m{font-size:14px;line-height:1.45;color:var(--foreground)}
+.m h2{font-size:18px;margin:0 0 4px}
+.m h3{font-size:15px;margin:18px 0 6px}
+.m .sub{color:var(--muted-foreground);font-size:13px;margin-bottom:10px}
+.m .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px}
+.m .tag{font-size:12px;padding:1px 7px;border:1px solid var(--border);border-radius:10px;color:var(--muted-foreground)}
+.m button{font:inherit;font-size:13px;padding:4px 10px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--foreground);cursor:pointer}
+.m button.primary{border-color:var(--accent);color:var(--accent)}
+.m button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.m table{border-collapse:collapse;width:auto;max-width:100%;font-size:13px}
+.m th,.m td{border-bottom:1px solid var(--border);padding:5px 10px 5px 0;text-align:left;vertical-align:top}
+.m th{color:var(--muted-foreground);font-weight:600}
+.m .card{border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--card);margin:8px 0;max-width:900px}
+.m select,.m input{font:inherit;font-size:13px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--foreground)}
+.m .sev{font-weight:600;font-size:12px;padding:1px 6px;border-radius:4px;border:1px solid currentColor}
+.m .warn{color:#c98a00}.m .high{color:#d0521d}.m .crit{color:#c62828}.m .info{color:var(--muted-foreground)}.m .ok{color:#2e8b57}
+.m .guide{display:none;color:var(--muted-foreground);font-size:12.5px;margin:2px 0 0}
+.m.guided .guide{display:block}
+.m .changed td{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.m .note{font-size:12.5px;color:var(--muted-foreground)}
+</style>
+<div class="m" id="m">
+<h2>resources: Configuration <span class="tag">mockup, not built</span></h2>
+<div class="sub">The models Signalbox may use, grouped into pools and bound to who uses them. Changes apply when you press Apply; every change is checked first, recorded in the audit log and can be undone.</div>
+<div class="bar"><span class="note">Mode:</span>
+<button aria-pressed="true" onclick="mode(this,false)">Direct</button>
+<button aria-pressed="false" onclick="mode(this,true)">Guided</button>
+<span class="note">Guided adds an explanation under each step; it never blocks.</span></div>
+
+<h3>1. Catalog</h3>
+<div class="guide">Models come from the models.dev list Hermes keeps on this computer. Importing adds them switched off; nothing is routed until you switch a model on and put it in a pool.</div>
+<div class="card">13 free OpenRouter models imported 2026-11-30 15:01 from models.dev. <button>Import again…</button> <span class="note">Shows what would be added, changed or marked stale before anything changes.</span></div>
+
+<h3>2. Models</h3>
+<div class="guide">"Auto" lets the router choose the model; "Manual" only when you pin it; "Off" never.</div>
+<table>
+<tr><th>Model</th><th>Cost</th><th>Can</th><th>Context</th><th>State</th></tr>
+<tr><td>nvidia/nemotron-3-ultra-550b-a55b:free</td><td>free</td><td>tools</td><td>1,000,000</td><td><select><option selected>Auto</option><option>Manual</option><option>Off</option></select></td></tr>
+<tr><td>nvidia/nemotron-3.5-super-vl:free</td><td>free</td><td>tools, images</td><td>1,000,000</td><td><select><option selected>Auto</option><option>Manual</option><option>Off</option></select></td></tr>
+<tr class="changed"><td>google/gemma-4-31b-it:free</td><td>free</td><td>tools, images</td><td>262,144</td><td><select><option>Auto</option><option>Manual</option><option selected>Off</option></select> <span class="note">in pool, but off</span></td></tr>
+<tr><td colspan="5" class="note">10 more imported models, all off. <button>Show</button></td></tr>
+</table>
+
+<h3>3. Pools and who uses them</h3>
+<div class="guide">A pool is an ordered list of models. Binding "main" to a pool lets the router choose from it for your chats; lower order is tried first.</div>
+<div class="card"><b>main-free</b> · used by <select><option selected>main (your chats)</option><option>not bound</option></select>
+<table style="margin-top:6px"><tr><th>Order</th><th>Model</th><th></th></tr>
+<tr><td><input value="10" size="3"></td><td>nemotron-3-ultra-550b-a55b:free</td><td><button>Remove</button></td></tr>
+<tr><td><input value="20" size="3"></td><td>nemotron-3.5-super-vl:free</td><td><button>Remove</button></td></tr>
+<tr><td><input value="30" size="3"></td><td>gemma-4-31b-it:free</td><td><button>Remove</button></td></tr>
+</table><button>Add model…</button> <button>New pool…</button></div>
+
+<h3>Router: paid models</h3>
+<div class="guide">Paid models cost money per request. With no daily budget the router could send every request to a paid model.</div>
+<div class="card"><label><input type="checkbox" id="paid" onchange="edited()"> Allow paid models for main</label> · daily budget <input id="budget" value="0" size="4" oninput="edited()"> requests</div>
+
+<h3>Pending changes</h3>
+<div class="card" id="apply">
+<div id="pending">1 change: <b>gemma-4-31b-it:free</b> Off → Auto.</div>
+<div id="out" class="note" style="margin:6px 0">Nothing changes until the check has run and you press Apply.</div>
+<div id="reasonbox" style="display:none;margin:6px 0">Reason for applying anyway (kept in the audit log and the recap): <input id="reason" size="40" oninput="reasonTyped()"></div>
+<div style="margin:6px 0"><button class="primary" id="go" onclick="go()">Check</button> <button onclick="discard()">Discard</button> <button onclick="recap()">Finish and review</button></div>
+</div>
+
+<div id="recap" style="display:none">
+<h3>Security recap: configuration session 15:38–15:44 (dashboard, you)</h3>
+<div class="card">
+<div><b>In short:</b> the router can now choose from 3 free models for your chats instead of 2. <span id="recapPaid"></span> No module gained a permission.</div>
+<table style="margin-top:6px"><tr><th>When</th><th>Change</th><th>What it means for security</th><th>Checks</th><th></th></tr>
+<tr><td>15:42</td><td>gemma-4-31b-it:free switched on</td><td>One more free model may receive your chat text (Google, via OpenRouter)</td><td><span class="sev info">info</span> smaller context</td><td><button>Undo</button></td></tr>
+<tr id="recapPaidRow" style="display:none"><td>15:43</td><td>Paid models allowed for main, budget 0</td><td>Requests may now go to paid models; with budget 0 the router itself will not choose one, but paid fallbacks are counted</td><td><span class="sev high">high</span> applied anyway: <i id="recapReason"></i></td><td><button>Undo</button></td></tr>
+</table>
+<table style="margin-top:8px"><tr><th></th><th>Before</th><th>After</th></tr>
+<tr><td>Models main may use</td><td>2 free</td><td id="recapModels">3 free</td></tr>
+<tr><td>Paid models</td><td>not allowed</td><td id="recapPaidAfter">not allowed</td></tr>
+<tr><td>Module permissions</td><td colspan="2">unchanged</td></tr>
+</table>
+<div style="margin-top:6px"><button>Undo the whole session</button> <span class="note">Kept in Reports → Changes. <span id="recapInbox"></span></span></div>
+</div></div>
+
+<h3>What the checks look like</h3>
+<table>
+<tr><th>Severity</th><th>What happens</th><th>Example on this screen</th></tr>
+<tr><td><span class="sev info">info</span></td><td>applies, noted in the answer</td><td>Gemma's context is smaller than the first model's</td></tr>
+<tr><td><span class="sev warn">warning</span></td><td>applies, Inbox notice with the fix</td><td>A pool bound to main with no model switched on (today's router problem)</td></tr>
+<tr><td><span class="sev high">high</span></td><td>"Apply anyway" with a reason; audited and noticed</td><td>A paid model in main's pool with no daily budget</td></tr>
+<tr><td><span class="sev crit">critical</span></td><td>refused everywhere, with the fix</td><td>Binding main to a pool that names a model from another provider the router cannot reach</td></tr>
+</table>
+</div>
+<script>
+let state='edit';
+function mode(b,g){document.querySelectorAll('.bar button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');document.getElementById('m').classList.toggle('guided',g)}
+const $=id=>document.getElementById(id);
+function paid(){return $('paid').checked}
+function edited(){state='edit';$('go').textContent='Check';$('go').disabled=false;$('reasonbox').style.display='none';
+ $('pending').innerHTML=(paid()?'2 changes: <b>gemma-4-31b-it:free</b> Off → Auto; <b>paid models for main</b> not allowed → allowed, budget '+$('budget').value+'.':'1 change: <b>gemma-4-31b-it:free</b> Off → Auto.');
+ $('out').innerHTML='Changed since the last check. Check again before applying.'}
+function go(){
+ if(state==='edit'){let h='<span class="sev info">info</span> gemma-4-31b-it:free has a 262,144-token context, smaller than the first model (1,000,000); long chats will skip it.';
+  if(paid()&&$('budget').value==='0'){h+='<br><span class="sev high">high</span> Paid models are allowed for main with a daily budget of 0. The router will not pick a paid model itself, but a paid default model passing through is counted against nothing. Set a budget, or apply anyway with a reason.';
+   state='high';$('reasonbox').style.display='block';$('go').textContent='Apply anyway';$('go').disabled=true}
+  else{h+='<br><span class="ok">Check passed. Nothing above info.</span>';state='checked';$('go').textContent='Apply'}
+  $('out').innerHTML=h;return}
+ if(state==='checked'||state==='high'){$('out').innerHTML+='<br><span class="ok">Applied 15:42, consenting to check #c41. Verified: the router can choose from 3 models for main.</span> Recorded as "dashboard". <button>Undo</button>';
+  $('go').textContent='Check';$('go').disabled=true;$('reasonbox').style.display='none';state='done'}}
+function reasonTyped(){$('go').disabled=$('reason').value.trim().length<5}
+function discard(){location.reload()}
+function recap(){$('recap').style.display='block';const p=paid()&&state==='done';
+ $('recapPaidRow').style.display=p?'':'none';$('recapReason').textContent=$('reason').value;
+ $('recapPaid').textContent=p?'Paid models are now allowed for main (applied anyway).':'';
+ $('recapPaidAfter').textContent=p?'allowed, budget '+$('budget').value:'not allowed';
+ $('recapInbox').textContent=p?'An Inbox notice links here because a high finding was applied anyway.':''}
+</script>
