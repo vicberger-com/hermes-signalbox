@@ -196,6 +196,8 @@ def _module_show(core: Core, p: dict[str, Any], actor: str) -> Any:
         "links": {k: v for k, v in (("homepage", manifest.homepage), ("docs", manifest.docs)) if v},
         "based_on": [dict(entry) for entry in manifest.based_on],
         "update": _update_state(core, p["id"]),
+        # H6 WP3: shown before Start and Stop are confirmed (ADR-0017)
+        "effects": {"start": manifest.start_effect, "stop": manifest.stop_effect},
         "contributes": {k: list(v) for k, v in manifest.contributes.items()},
         "net_hosts": list(manifest.net_hosts),
         "secrets": list(manifest.secrets),
@@ -268,10 +270,15 @@ def _module_deactivate(core: Core, p: dict[str, Any], actor: str) -> Any:
     return _info(core, p["id"])
 
 
-@op("module", "health", "Run a module's health check.", id=ID)
+@op(
+    "module", "health", "Run a module's health check.", id=ID,
+    probe=Param(bool, required=False, default=False,
+                help="report a check that raises without stopping the module (what the dashboard reads)"),
+)  # fmt: skip
 def _module_health(core: Core, p: dict[str, Any], actor: str) -> Any:
     _require_host(core)
-    ok, detail = core.manager.health(p["id"])
+    # #242 A-7: a read must not change state, so the dashboard probes; an explicit check still fails closed
+    ok, detail = core.manager.health(p["id"], fail_closed=not p.get("probe"))
     return {"ok": ok, "detail": detail, "host_pid": core.host_pid()}
 
 
@@ -549,6 +556,7 @@ def _config_show(core: Core, p: dict[str, Any], actor: str) -> Any:
     return {
         "data_dir": str(core.data_dir),
         "data_dir_source": core.data_dir_source,
+        "config_file": str(core.config_file),  # H6 WP3: the core screen names the file to edit
         "api": {"enabled": c.api.enabled, "port": c.api.port},
         "log": {"level": c.log_level},
         "host": {"profile": c.host_profile},

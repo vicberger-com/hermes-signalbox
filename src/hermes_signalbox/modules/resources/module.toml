@@ -28,6 +28,8 @@ log_streams = ["resources"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "The catalog of models, pools and bindings is available to the router and to worker roles."
+stop_effect = "The router cannot read the catalog, so it passes every request through unchanged."
 
 [update]
 source = "bundled"

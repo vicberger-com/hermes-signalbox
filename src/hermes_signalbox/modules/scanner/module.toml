@@ -25,6 +25,8 @@ log_streams = ["scanner"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Scheduled scans of the chosen directories run, and scans can be started by hand."
+stop_effect = "No scans run; the findings already stored stay."
 
 [update]
 source = "bundled"

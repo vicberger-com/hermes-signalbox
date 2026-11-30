@@ -64,6 +64,20 @@ registers as before, so third-party modules written for 1.1 keep working.
 All twelve bundled modules declare all 70 of their actions. Showing them to the operator (`module actions`, the
 dashboard's Controls part) is H6 WP2 and WP3; both read these declarations.
 
+### Start and stop effects (H6 WP3)
+
+Two optional `[lifecycle]` keys say what starting and stopping the module changes, in one plain sentence each:
+`start_effect` and `stop_effect` (1 to 300 characters, no line breaks or other control characters; the schema
+refuses anything else). The dashboard shows the sentence, prefixed "Starting router:" or "Stopping router:", before
+the operator confirms Start or Stop, and `module show` returns both as `effects`. A module that declares none gets
+a general sentence ("its hooks, schedules and actions end until it starts again").
+
+The sentence is a product claim. Each bundled module's sentences were written from its code, not from the
+README alone: for example that inbox notices raised while it is stopped are lost (the event bus keeps no
+backlog), that with `secrets` stopped every lookup fails (the core starts with no secret backend of its own),
+and that with `workers` stopped Hermes refuses `delegate_task` when `delegation.backend` is `signalbox` (the
+delegation provider reports itself unavailable).
+
 ## Consequences
 
 - All twelve bundled modules declare their settings (activation declares none: it accepts no settings) and

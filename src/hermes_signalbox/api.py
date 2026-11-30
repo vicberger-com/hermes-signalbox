@@ -327,10 +327,17 @@ class _Handler(BaseHTTPRequestHandler):
 # action runs as the model actor, so only read-only actions succeed.
 # H5 WP3 (#206): the start mode is served too. It cannot widen what a module may do: "disabled" only stops,
 # and "auto" starts nothing that lacks a grant.
+# H6 WP3: two reads for the module and core screens: ``config show`` (the settings in effect; a setting
+# declared ``sensitive`` is reported only as set or not set, and the core configuration holds no secret
+# values) and
+# ``module actions`` (the manifest's declarations). Neither changes anything. The action buttons still go
+# through ``module action``, which runs as the model actor here, and the core refuses that actor every action
+# not registered read-only.
 DASHBOARD_OPS = frozenset({
     ("module", "list"), ("module", "show"), ("module", "panel"), ("module", "activate"),
     ("module", "deactivate"), ("module", "action"), ("report", "show"), ("audit", "tail"),
     ("audit", "verify"), ("host", "profile"), ("module", "health"), ("module", "mode"),
+    ("config", "show"), ("module", "actions"),
 })  # fmt: skip
 NOT_SERVED = "not_served"
 DASHBOARD_ACTIONS = frozenset({("inbox", "list"), ("inbox", "ack"), ("inbox", "ack_all")})

@@ -25,6 +25,8 @@ log_streams = ["meter"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Every Hermes API response is counted per model and day, and quotas are checked."
+stop_effect = "API responses are not counted and quotas are not checked: this time is missing from usage reports, and no quota warning is raised."
 
 [update]
 source = "bundled"

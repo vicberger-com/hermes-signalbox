@@ -23,6 +23,8 @@ log_streams = ["inbox"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Notices from modules (failures, supervisor alerts, quotas, stuck workers) are collected for the Inbox."
+stop_effect = "Notices raised while it is stopped are lost: nothing is collected, and the Inbox keeps only what it already holds."
 
 [update]
 source = "bundled"

@@ -13,6 +13,12 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   charges nothing itself (`module.router.timeout_committed`). Nothing for the operator to do.
 - Chat: an action argument named `id` (for example router `pin`) could not be given with `id=...`, because the
   word was read as the module id ("id was given more than once"). `--arg id=...` is always an action argument.
+- Opening the dashboard's Modules view could stop a module: the list ran every running module's health check,
+  and a check that raised marked the module failed (#242 A-7). The dashboard now reads health as a probe; an
+  explicit `module health` still fails the module closed.
+- A dashboard Start, Stop or start-mode change whose outcome is unknown (sent, but no answer came back) was
+  reported like a refusal. The backend now answers 504 "Outcome unknown: ... it may have been applied" (#242
+  A-6); the page shows it as such with part 2 of WP3.
 
 ### Added
 
@@ -33,6 +39,16 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 - `module action` takes `--arg KEY=VALUE` (repeatable) as well as `--args JSON`, so a command works in any shell
   without JSON quoting. Text values are converted by the action's declared types: `--arg n=5` is a number
   where a number is declared, and stays text where text is declared.
+- The data behind the dashboard's module screen and core screen (H6 WP3, part 1 of 2; ADR-0016): read routes
+  `GET /screen/<id>` and `GET /core` with a summary line and five sections (configuration, controls, status,
+  results, log and report), and `GET /modules/<id>/actions/<action>` for actions that change nothing and need no
+  values. Privileged changes appear as commands for a terminal and for chat. The dashboard view that shows them
+  is part 2; nothing changes on screen yet.
+- Modules can state what starting and stopping changes (`[lifecycle] start_effect`, `stop_effect`); all twelve
+  bundled modules do, and `module show` returns them as `effects`. The dashboard shows the sentence before Start
+  or Stop is confirmed.
+- `module health --probe` reports a check that raises without stopping the module. `config show` names its file
+  as `config_file`.
 
 ### Changed
 

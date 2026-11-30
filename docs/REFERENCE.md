@@ -51,6 +51,10 @@ module that cannot report shows `unavailable` with the reason `not installed`, `
 fails to load); and `update`, the last known update state: `bundled` (updates with Signalbox), `not_checked`,
 `up_to_date`, `available` (with `available`, the new commit) or `check_failed`, with `checked_minutes_ago`.
 `module show` never contacts the network: checks are made by the `updates` module or `module check_updates`.
+It also carries `effects` (1.2): `start` and `stop`, one plain sentence each from the optional manifest keys
+`[lifecycle] start_effect` and `stop_effect` (at most 300 characters, one line), saying what starting or stopping
+the module changes; the dashboard shows it before Start or Stop is confirmed. `config show` names the file its
+values come from as `config_file` (1.2).
 
 Every report carries `purpose` (the question it answers) and `summary` (1.1): `headline` (one sentence),
 `counts` (the numbers behind it) and `lines` (what needs attention). The summary is computed from the report
@@ -68,15 +72,15 @@ payload alone, so the same data always gives the same text.
 | `audit ack` |  | Acknowledge a recorded audit-chain failure after investigating it (operator only). |  |  |
 | `audit tail` | `--n` (optional) | Show the most recent audit records. | yes | yes |
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
-| `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes |  |
+| `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes | yes |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
 | `module action` | `id`, `--action`, `--args` (optional), `--arg KEY=VALUE` (repeatable) | Run an action a running module registered (ADR-0002). Give arguments either as one JSON object (`--args`) or one `--arg KEY=VALUE` each; text values are converted by the action's declared argument types (ADR-0017), so `--arg paid_requests_per_day=25` is a number. In chat: `/signalbox module action router budget paid_requests_per_day=25` or the same `--arg` words. | yes | yes |
-| `module actions` | `id`, `--action` (optional) | List what a module's actions do: for each, what it does, whether it changes state, and the exact command, with capital-letter placeholders for the values to fill in. `--action NAME` shows one action with every argument (type, required or optional, meaning). Reads the manifest only; no running module needed. |  |  |
+| `module actions` | `id`, `--action` (optional) | List what a module's actions do: for each, what it does, whether it changes state, and the exact command, with capital-letter placeholders for the values to fill in. `--action NAME` shows one action with every argument (type, required or optional, meaning). Reads the manifest only; no running module needed. |  | yes |
 | `module activate` | `id` | Start a module (needs the hosting process: daemon or Hermes session). | yes | yes |
 | `module check_updates` |  | Compare git-installed modules with the head of their update channel. |  |  |
 | `module deactivate` | `id` | Stop a running module. |  | yes |
 | `module grant` | `id`, `--capability` | Grant a requested capability to a module. |  |  |
-| `module health` | `id` | Run a module's health check. | yes |  |
+| `module health` | `id`, `--probe` (optional) | Run a module's health check. A check that raises stops the module (fails closed); with `--probe` it is only reported, which is how the dashboard reads health (#242 A-7). | yes | yes |
 | `module list` |  | List every discovered module with status, mode and capabilities. | yes | yes |
 | `module mode` | `id`, `--mode` | Set activation mode: manual, auto or disabled. |  | yes |
 | `module panel` | `id`, `--panel` | Show one of a running module's panels: a summary line, labelled fields (times in local time, yes or no, lists as words) and a table for each list of records. `--json` gives the data as the module returned it. | yes | yes |
@@ -96,8 +100,11 @@ Writes are refused for requests that do not come from the dashboard page itself.
 
 | Route | Serves |
 |---|---|
-| `GET /modules` | One row per module: `module list` plus summary, state in words, source, links, update text and missing grants |
+| `GET /modules` | One row per module: `module list` plus summary, state in words, source, links, update text and missing grants. The Health cell comes from `module health --probe`: a check that raises is shown as failing and does not stop the module |
 | `GET /modules/{id}` | `module show` |
+| `GET /screen/{id}` | The module screen (ADR-0016): a summary line and five sections in order: configuration (declared settings in effect, the file they come from), controls (Start and Stop with the module's stated effect, each action with its command for a terminal and for chat, and a button only for an action that changes nothing and needs no values; grants, revoke and update as commands), status (state, health, start mode, version, hosting process, each panel as labelled fields and tables), results, log and report. Reads only |
+| `GET /modules/{id}/actions/{action}` | Run one action that needs no values and returns `result` plus `view` (summary, fields, tables). It runs as the model actor, so the core refuses every action not registered read-only |
+| `GET /core` | The core screen: the same five sections for Signalbox itself (configuration in effect, commands, hosting, audit chain, machine, report headlines, the 20 newest audit records as sentences). Reads only |
 | `POST /modules/{id}/activate`, `/deactivate` | Start or stop a module |
 | `POST /modules/{id}/mode` | Set the start mode (`auto`, `manual`, `disabled`); it cannot grant anything, and `auto` starts nothing that lacks a grant |
 | `GET /labels` | The label table behind the tooltips and the legend (the glossary in the user guide, section 12) |

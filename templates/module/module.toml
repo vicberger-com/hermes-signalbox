@@ -36,6 +36,10 @@ log_streams = ["example"]
 [lifecycle]
 activation = "manual"             # manual | auto | disabled
 idle_stop_seconds = 0             # > 0 only with activation = "auto"
+# Optional (ADR-0017): what starting and stopping changes, one plain sentence each (at most 300 characters).
+# The dashboard shows it before the operator confirms Start or Stop.
+# start_effect = "Reports are written every hour."
+# stop_effect = "No reports are written; the ones already stored stay."
 
 [update]
 source = "bundled"                # bundled | git (git needs url and a 40-character commit SHA in ref)

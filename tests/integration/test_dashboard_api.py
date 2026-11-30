@@ -45,6 +45,18 @@ def test_d22_a_read_route_reports_the_api_off_as_503(client: TestClient) -> None
     assert r.status_code == 503 and "enabled = true" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("path", ["/core", "/screen/router", "/modules/router/actions/status"])
+def test_h6_wp3_the_screen_routes_exist_and_report_the_api_off_as_503(client: TestClient, path: str) -> None:
+    """Real FastAPI: each new route is reached (not shadowed by another) and says why it has no data."""
+    r = client.get("/api/plugins/signalbox" + path)
+    assert r.status_code == 503 and "enabled = true" in r.json()["detail"], path
+
+
+@pytest.mark.parametrize("path", ["/screen/Bad-Name", "/modules/router/actions/Bad%20Name", "/screen/a"])
+def test_h6_wp3_screen_route_names_are_validated_before_any_call(client: TestClient, path: str) -> None:
+    assert client.get("/api/plugins/signalbox" + path).status_code == 400
+
+
 @pytest.mark.parametrize(
     "path",
     ["/modules/Bad-Name", "/panel/router/..%2Fx", "/modules/a"],
