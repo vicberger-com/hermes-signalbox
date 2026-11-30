@@ -567,22 +567,16 @@ def _is_table(value: Any) -> bool:
     return isinstance(value, Mapping) and bool(value) and all(isinstance(v, Mapping) for v in value.values())
 
 
-def _panel(doc: _Doc, data: Any, module: str, tz: tzinfo | None) -> None:
-    """H6 WP2 (V-3): a module's panel as labelled fields and tables, in the shared formatter."""
+def panel_parts(data: Any, module: str, tz: tzinfo | None = None) -> dict[str, Any]:
+    """H6 WP2/WP3 (V-3): a module's panel as a summary, labelled fields and tables. One builder for the
+    command line, chat and the dashboard's module screen, so a panel reads the same everywhere."""
     if not isinstance(data, Mapping):
-        doc.para(doc.bold(f"{module} reports:"))
-        doc.para(_inline("", data, tz))
-        return
+        return {"summary": f"{module} reports:", "fields": [{"label": "", "value": _inline("", data, tz)}],
+                "tables": []}  # fmt: skip
     if not data:
-        doc.para(doc.bold(f"{module} reports nothing."))
-        return
-    doc.para(doc.bold(f"{module} reports:"))
-    fields = [f"{_label(k)}: {_inline(k, v, tz)}" for k, v in data.items() if not _is_table(v)]
-    if fields:
-        if doc.md:
-            doc.bullets(fields)
-        else:
-            doc.para("\n".join(fields))
+        return {"summary": f"{module} reports nothing.", "fields": [], "tables": []}
+    fields = [{"label": _label(k), "value": _inline(k, v, tz)} for k, v in data.items() if not _is_table(v)]
+    tables = []
     for key, value in data.items():
         if not _is_table(value):
             continue
@@ -593,11 +587,27 @@ def _panel(doc: _Doc, data: Any, module: str, tz: tzinfo | None) -> None:
         columns: list[str] = []
         for record in records:
             columns += [str(k) for k in record if str(k) not in columns]
-        doc.para(doc.bold(f"{_label(key)} ({len(records)})"))
-        doc.table(
-            [_label(c) for c in columns],
-            [[_inline(c, record.get(c), tz, 1) for c in columns] for record in records],
-        )
+        tables.append({
+            "title": f"{_label(key)} ({len(records)})",
+            "columns": [_label(c) for c in columns],
+            "rows": [[_inline(c, record.get(c), tz, 1) for c in columns] for record in records],
+        })  # fmt: skip
+    return {"summary": f"{module} reports:", "fields": fields, "tables": tables}
+
+
+def _panel(doc: _Doc, data: Any, module: str, tz: tzinfo | None) -> None:
+    """H6 WP2 (V-3): a module's panel as labelled fields and tables, in the shared formatter."""
+    parts = panel_parts(data, module, tz)
+    doc.para(doc.bold(parts["summary"]))
+    lines = [f"{f['label']}: {f['value']}" if f["label"] else f["value"] for f in parts["fields"]]
+    if lines:
+        if doc.md and isinstance(data, Mapping):
+            doc.bullets(lines)
+        else:
+            doc.para("\n".join(lines))
+    for table in parts["tables"]:
+        doc.para(doc.bold(table["title"]))
+        doc.table(table["columns"], table["rows"])
 
 
 def render(

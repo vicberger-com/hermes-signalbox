@@ -297,8 +297,10 @@ class ModuleManager(ModuleDirectory):
         detail = {"reason": reason} if reason else {}
         self._record("module.deactivated", module_id, actor, **detail)
 
-    def health(self, module_id: str) -> tuple[bool, str]:
-        """Poll the module's ``health()``. An exception fails the module closed."""
+    def health(self, module_id: str, *, fail_closed: bool = True) -> tuple[bool, str]:
+        """Poll the module's ``health()``. An exception fails the module closed, unless ``fail_closed`` is
+        false: then it is only reported, so a read (the dashboard's list and screens) changes nothing
+        (#242 A-7)."""
         with self._lock:
             e = self._entry(module_id)
             if e.status is not ModuleStatus.ACTIVE:
@@ -307,7 +309,8 @@ class ModuleManager(ModuleDirectory):
         try:
             result = instance.health()
         except Exception as exc:
-            self._fail(e, exc)
+            if fail_closed:
+                self._fail(e, exc)
             return False, f"health check raised {_error_name(exc)}"
         return self._normalise_health(result)
 

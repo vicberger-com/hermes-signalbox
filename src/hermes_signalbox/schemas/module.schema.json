@@ -89,7 +89,9 @@
       "additionalProperties": false,
       "properties": {
         "activation": {"type": "string", "enum": ["manual", "auto", "disabled"]},
-        "idle_stop_seconds": {"type": "integer", "minimum": 0}
+        "idle_stop_seconds": {"type": "integer", "minimum": 0},
+        "start_effect": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"},
+        "stop_effect": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"}
       }
     },
     "update": {

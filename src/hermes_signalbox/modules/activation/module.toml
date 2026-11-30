@@ -24,6 +24,8 @@ log_streams = ["activation"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Skill presets can be applied and restored, and an expired preset ends at the next turn."
+stop_effect = "Skills stay as they are set now: presets cannot be applied or restored from Signalbox, and an expired preset does not end until it starts again."
 
 [update]
 source = "bundled"

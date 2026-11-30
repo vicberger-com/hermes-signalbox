@@ -23,6 +23,8 @@ log_streams = ["supervisor"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Checks run on their schedule (failed modules, the audit chain, quotas, the router) and findings reach the Inbox."
+stop_effect = "No checks run: a failed module, a broken audit chain or an exhausted quota is not reported to the Inbox."
 
 [update]
 source = "bundled"

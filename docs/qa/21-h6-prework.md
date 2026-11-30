@@ -142,9 +142,12 @@ WP3 needs WP1 and WP2; WP5 needs WP4. One pull request per work package, tests f
 |---|---|---|---|
 | V-4: module settings shown nowhere | WP1 | #251 | Fixed: `[settings.<key>]` in every bundled manifest; `config show --module <id>`; guard test reads each module's code |
 | V-5 (data): actions declared by name only | WP1 | #252 | Fixed: `[actions.<name>]` for all 70 actions; a registration that differs is refused and the operator sees why |
-| V-5: actions reachable only by typing JSON | WP2 | this PR | Fixed: `module actions <id>` with the exact command; `--arg KEY=VALUE` typed by the declaration, in the CLI and in chat |
-| V-3: panels printed as Python values | WP2 | this PR | Fixed: `module panel` through the shared formatter: labelled fields, local times, tables |
-| Chat: action argument `id` read as the module id | WP2 | this PR | Fixed: `--arg id=...` is always an action argument (found while testing the printed commands) |
+| V-5: actions reachable only by typing JSON | WP2 | #253 | Fixed: `module actions <id>` with the exact command; `--arg KEY=VALUE` typed by the declaration, in the CLI and in chat |
+| V-3: panels printed as Python values | WP2 | #253 | Fixed: `module panel` through the shared formatter: labelled fields, local times, tables |
+| Chat: action argument `id` read as the module id | WP2 | #253 | Fixed: `--arg id=...` is always an action argument (found while testing the printed commands) |
+| #242 A-7: the Modules view's health read could stop a module | WP3 | this PR | Fixed: the dashboard reads health with `module health --probe`; a raising check is reported and the module keeps running; an explicit check still fails closed |
+| #242 A-6: an unknown outcome shown as "Refused:" | WP3 | this PR (backend), WP3 part 2 (view) | In progress: the backend answers 504 "Outcome unknown:" instead of 400; the page shows it with part 2 |
+| V-1, V-2, V-6, V-10: no module or core screen | WP3 | this PR (data and routes), WP3 part 2 (view) | In progress: `GET /screen/<id>` and `GET /core` serve the five ADR-0016 sections; Start and Stop carry each module's declared effect |
 
 ## 7. Retro (fill in after phase close)
 

@@ -648,6 +648,10 @@ class Manifest:
     settings: Mapping[str, Setting] = dataclass_field(default_factory=lambda: MappingProxyType({}))
     # H6 WP1 (ADR-0017): declared actions; empty for a manifest that declares none (no registration check)
     actions: Mapping[str, ActionSpec] = dataclass_field(default_factory=lambda: MappingProxyType({}))
+    # H6 WP3 (ADR-0017): what starting and stopping the module does, shown before the operator confirms;
+    # one plain line each, empty when not declared (the dashboard then says it in general terms)
+    start_effect: str = ""
+    stop_effect: str = ""
 
 
 def _entry_file(directory: Path, entry_module: str) -> Path:
@@ -738,4 +742,6 @@ def load_manifest(path: Path) -> Manifest:
         based_on=tuple(MappingProxyType(dict(entry)) for entry in module.get("based_on", ())),
         settings=_settings(doc),
         actions=_actions(doc),
+        start_effect=life.get("start_effect", ""),
+        stop_effect=life.get("stop_effect", ""),
     )

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 router = APIRouter()
 _ID = re.compile(r"[a-z][a-z0-9_]{1,31}\Z")
 _PANEL = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
+_ACTION = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")  # as the core checks action names (context._ACTION_NAME)
 _ITEM = re.compile(r"[0-9a-f]{16}\Z")
 _KINDS = ("health", "usage", "security", "changes")
 _MODES = ("auto", "manual", "disabled")
@@ -38,15 +39,28 @@ def _data_dir() -> Path:
 
 
 def _call(noun: str, verb: str, params: dict[str, Any]) -> Any:
-    from hermes_signalbox.api import ApiClient, ApiUnavailable
+    from hermes_signalbox.api import ApiClient, ApiOutcomeUnknown, ApiUnavailable
     from hermes_signalbox.errors import SignalboxError
 
     try:
         return ApiClient.from_data_dir(_data_dir()).request(noun, verb, params)
     except ApiUnavailable as exc:
         raise HTTPException(status_code=503, detail="Signalbox API is off: set [api] enabled = true") from exc
+    except ApiOutcomeUnknown as exc:
+        # #242 A-6: sent, no answer: it may have been applied. Not a refusal, so not a 4xx; the page says so.
+        raise HTTPException(status_code=504, detail=f"Outcome unknown: {str(exc)[:280]}") from exc
     except SignalboxError as exc:
         raise HTTPException(status_code=400, detail=str(exc)[:300]) from exc
+
+
+def _read(noun: str, verb: str, params: dict[str, Any]) -> Any:
+    """A read for a screen: an error is returned (as the exception) for the screen to show, not raised."""
+    from hermes_signalbox.errors import SignalboxError
+
+    try:
+        return _call(noun, verb, params)
+    except HTTPException as exc:
+        return SignalboxError(str(getattr(exc, "detail", exc)))
 
 
 def _own_page_only(request: Request) -> None:
@@ -72,11 +86,63 @@ async def modules() -> Any:
 
     # H4 R1-F11: the Health column, from each running module's own check. H5 WP3 (#206, #210): plus each
     # module's description, source, links and last known update state. No call here contacts the network.
+    # #242 A-7: the check is a probe, so a check that raises is reported and never stops the module.
     return module_rows(
         _call("module", "list", {}),
         lambda mid: _call("module", "show", {"id": mid}),
-        lambda mid: _call("module", "health", {"id": mid}),
+        lambda mid: _call("module", "health", {"id": mid, "probe": True}),
     )
+
+
+@router.get("/core")
+async def core_screen() -> Any:
+    """H6 WP3: the core screen, the control plane's own five sections (ADR-0016). Reads only."""
+    from hermes_signalbox.hermes.dashboard import REPORT_KINDS, core_screen
+
+    config = _call("config", "show", {})  # API off: 503 with the reason, not an empty screen
+    return core_screen(
+        config=config,
+        modules=_read("module", "list", {}),
+        verify=_read("audit", "verify", {}),
+        host=_read("host", "profile", {}),
+        tail=_read("audit", "tail", {"n": 20}),
+        reports={kind: _read("report", "show", {"kind": kind}) for kind in REPORT_KINDS},
+    )
+
+
+@router.get("/screen/{module_id}")
+async def module_screen(module_id: str) -> Any:
+    """H6 WP3: one module's screen, its five sections (ADR-0016). Reads only; the health check is a probe."""
+    from hermes_signalbox.hermes.dashboard import module_screen
+
+    target = _check(_ID, module_id)
+    show = _call("module", "show", {"id": target})  # an unknown module is refused here, with the reason
+    running = isinstance(show, dict) and show.get("status") == "active"
+    declared = (show.get("contributes") or {}).get("panels") or [] if isinstance(show, dict) else []
+    panels = {
+        str(name): _read("module", "panel", {"id": target, "panel": str(name)})
+        for name in declared
+        if running and isinstance(name, str) and _PANEL.match(name)
+    }
+    return module_screen(
+        target,
+        show=show,
+        settings=_read("config", "show", {"module": target}),
+        actions=_read("module", "actions", {"id": target}),
+        health=_read("module", "health", {"id": target, "probe": True}) if running else None,
+        panels=panels,
+    )
+
+
+@router.get("/modules/{module_id}/actions/{action}")
+async def module_read_action(module_id: str, action: str) -> Any:
+    """H6 WP3: run one action that takes no values, from the module screen's Controls. The dashboard profile
+    runs it as the model actor, so the core refuses every action not registered read-only."""
+    from hermes_signalbox.hermes.dashboard import panel_view
+
+    target = _check(_ID, module_id)
+    result = _call("module", "action", {"id": target, "action": _check(_ACTION, action), "args": {}})
+    return {"result": result, "view": panel_view(result, target)}
 
 
 @router.get("/modules/{module_id}")

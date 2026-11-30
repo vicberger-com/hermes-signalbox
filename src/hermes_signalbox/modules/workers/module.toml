@@ -25,6 +25,8 @@ log_streams = ["workers"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Hermes delegation can use the worker roles, and stuck or looping workers are reported."
+stop_effect = "With delegation.backend set to signalbox, Hermes refuses delegate_task, because no worker role is available. Stuck workers are not reported."
 
 [update]
 source = "bundled"

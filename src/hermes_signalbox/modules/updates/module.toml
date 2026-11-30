@@ -24,6 +24,8 @@ log_streams = ["updates"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Git-installed modules are checked against their update channel on a schedule; nothing is applied."
+stop_effect = "No scheduled update checks run; module check_updates at a terminal still checks by hand."
 
 [update]
 source = "bundled"

@@ -26,6 +26,8 @@ log_streams = ["offload"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Work you choose can be sent to the enabled connectors (local services and agent programs)."
+stop_effect = "No work can be sent to a connector."
 
 [update]
 source = "bundled"

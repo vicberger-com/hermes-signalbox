@@ -37,6 +37,21 @@ Status: accepted, 2026-11-20. Phase: M9. Q&A: [10-m9-prework.md](../qa/10-m9-pre
    installs, updates, removal and config stay off the dashboard. `GET /labels` serves the label tables; it is
    static and makes no call to the core.
 
+## Amendment (1.2.0, H6 WP3): module and core screens
+
+10. Three read routes serve the screens of ADR-0016: `GET /screen/{id}` (one module's five sections),
+    `GET /core` (the same for Signalbox itself) and `GET /modules/{id}/actions/{action}` (one action that needs no
+    values). The dashboard profile gains two reads for them, `config show` and `module actions`; neither changes
+    anything, and a setting declared `sensitive` is reported as set or not set only. The action route goes through
+    `module action`, which runs as the model actor on this profile, so the core refuses every action not
+    registered read-only: the dashboard gains no way to change state. Privileged changes are shown as commands.
+11. A read has no side effect. Health on the dashboard is read with `module health --probe`: a check that raises
+    is reported as failing and the module keeps running (#242 A-7). An explicit check from the command line or
+    chat still fails the module closed.
+12. A write whose outcome is unknown (sent to the daemon, no answer) reaches the page as HTTP 504 with
+    "Outcome unknown:", never as a refusal (4xx), because it may have been applied (#242 A-6). With the control
+    API off, every screen route answers 503 with the reason instead of an empty screen.
+
 ## Consequences
 
 - No outbound channels yet (webhooks, chat platforms); Hermes's message injection is not an alert channel.

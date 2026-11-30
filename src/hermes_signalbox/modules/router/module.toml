@@ -25,6 +25,8 @@ log_streams = ["router"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Each Hermes LLM request gets a model picked from the resource registry, with failover and the paid-use rules."
+stop_effect = "Requests go out with the model Hermes chose, unrouted: no failover, and the paid budget and its turn block (hard_stop) do not apply."
 
 [update]
 source = "bundled"

@@ -300,3 +300,395 @@ def inbox_view(result: object) -> dict[str, Any]:
         }
     ordered = sorted(groups.values(), key=lambda g: -float(g["at"]))
     return {"items": items, "groups": ordered, "open": sum(1 for i in items if i.get("state") == "open")}
+
+
+# H6 WP3 (ADR-0016, V-1, V-2, V-6, V-10): the module screen and the core screen ------------------------------
+# Five sections in the ADR-0016 order: configuration, controls, status, results, log and report. Privileged
+# changes (grants, installs, updates, removal, configuration) stay commands to copy (Q-SY-H6-TBV-1, 2a).
+
+PREFIX = "hermes signalbox "  # the dashboard runs inside Hermes, so commands use the Hermes form
+CHAT = "/signalbox "
+SECTIONS = (
+    ("configuration", "Configuration"),
+    ("controls", "Controls"),
+    ("status", "Status"),
+    ("results", "Results"),
+    ("log", "Log and report"),
+)
+REPORT_KINDS = ("health", "usage", "security", "changes")
+RESTART_NOTE = "A change takes effect when Hermes (or the Signalbox daemon) restarts."
+
+
+def _map(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _list(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else []
+
+
+def _text(value: object) -> str:
+    return present._inline("", value, None)
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _error_text(value: object) -> str:
+    return str(value)[:300] if isinstance(value, BaseException) else ""
+
+
+@_cleaned
+def panel_view(data: object, module_id: str) -> dict[str, Any]:
+    """One panel or read-only action result as the page shows it: summary, labelled fields, tables."""
+    return present.panel_parts(data, module_id)
+
+
+def _action_row(module_id: str, a: Mapping[str, Any], running: bool) -> dict[str, Any]:
+    args = [x for x in _list(a.get("args")) if isinstance(x, Mapping)]
+    command = str(a.get("command") or f"module action {module_id} --action {a.get('name', '')}")
+    if a.get("model") is None:
+        reason = (
+            "The module does not say whether this action changes anything: run it from a terminal or in chat."
+        )
+    elif a.get("changes_state"):
+        reason = "Changes state: run it from a terminal or in chat."
+    elif not a.get("model"):
+        reason = "Not open to the dashboard: run it from a terminal or in chat."
+    elif any(x.get("required") for x in args):
+        reason = "Needs values: run it from a terminal or in chat."
+    elif not running:
+        reason = "The module is not running."
+    else:
+        reason = ""
+    return {
+        "name": str(a.get("name", "")),
+        "meaning": str(a.get("meaning") or ""),
+        "changes_state": a.get("changes_state"),
+        "args": [{k: x.get(k) for k in ("name", "type", "meaning", "required")} for x in args],
+        "command": PREFIX + command,
+        "chat": CHAT + command,
+        "button": not reason,
+        "reason": reason,
+    }
+
+
+def _lifecycle(module_id: str, show: Mapping[str, Any], running: bool) -> dict[str, Any]:
+    effects = _map(show.get("effects"))
+    start = str(effects.get("start") or "its hooks, schedules and actions become active.")
+    stop = str(effects.get("stop") or "its hooks, schedules and actions end until it starts again.")
+    if running:
+        start_reason = "Already running."
+    elif show.get("mode") == "disabled":
+        start_reason = "Start mode is Disabled: set it to Manual or Auto first."
+    elif _list(show.get("missing_grants")):
+        start_reason = "Needs permissions first; grant them from a terminal (commands below)."
+    else:
+        start_reason = ""
+    mode = str(show.get("mode") or "")
+    label = labels.MODES.get(mode)
+    return {
+        "running": running,
+        "mode": mode,
+        "mode_text": label.label if label else mode,
+        "start": {
+            "allowed": not start_reason,
+            "reason": start_reason,
+            "effect": f"Starting {module_id}: {start}",
+        },
+        "stop": {
+            "allowed": running,
+            "reason": "" if running else "Not running.",
+            "effect": f"Stopping {module_id}: {stop}",
+        },
+    }
+
+
+def _privileged(module_id: str, show: Mapping[str, Any]) -> list[dict[str, str]]:
+    out = [
+        {"what": "Every action with the values it takes", "command": PREFIX + f"module actions {module_id}"}
+    ]
+    for cap in _list(show.get("missing_grants")):
+        out.append(
+            {
+                "what": f"Grant: {labels.capability(str(cap))} ({cap})",
+                "command": PREFIX + f"module grant {module_id} --capability {cap}",
+            }
+        )
+    if _list(show.get("granted")):
+        out.append(
+            {
+                "what": "Revoke a permission",
+                "command": PREFIX + f"module revoke {module_id} --capability CAPABILITY",
+            }
+        )
+    if _map(show.get("source")).get("kind") == "git":
+        out += [
+            {"what": "Check for an update", "command": PREFIX + "module check_updates"},
+            {
+                "what": "Preview an update before applying it",
+                "command": PREFIX + f"module preview {module_id} --ref REF",
+            },
+            {"what": "Remove the module", "command": PREFIX + f"module remove {module_id}"},
+        ]
+    return out
+
+
+def _health(running: bool, health: object) -> tuple[str, str]:
+    """(Health field, the summary's phrase) for one ``module health`` result."""
+    if not running:
+        return "not checked: the module is not running", ""
+    if not isinstance(health, Mapping):
+        return "unknown", "Running; health unknown."
+    if health.get("ok") is True:
+        return "ok", "Running, healthy."
+    detail = str(health.get("detail") or "").strip()
+    return health_cell(health), (
+        f"Running, but the health check fails: {detail}."
+        if detail
+        else "Running, but the health check fails."
+    )
+
+
+@_cleaned
+def module_screen(
+    module_id: str, show: object, settings: object, actions: object, health: object, panels: object
+) -> dict[str, Any]:
+    """The module screen (H6 WP3): a summary line and the five ADR-0016 sections, from ``module show``,
+    ``config show --module``, ``module actions``, a probing ``module health`` and the module's panels. Any
+    input may be an error or the wrong shape; the screen is still built and says what it could not read."""
+    shown, conf, acts, panel_data = _map(show), _map(settings), _map(actions), _map(panels)
+    running = shown.get("status") == "active"
+    version = str(shown.get("version") or "")
+    state = labels.module_state(shown) if shown else "Unknown"
+    if shown.get("status") == "failed" and shown.get("error"):
+        state = f"Error ({shown['error']})"
+    health_field, health_phrase = _health(running, health)
+
+    rows = []
+    for s in _list(conf.get("settings")):
+        if not isinstance(s, Mapping):
+            continue
+        row = {
+            "key": str(s.get("key", "")),
+            "value": _text(s.get("value")),
+            "default": _text(s.get("default")),
+            "source": str(s.get("source") or ""),
+            "meaning": str(s.get("meaning") or ""),
+        }
+        for extra in ("range", "choices"):
+            if s.get(extra):
+                row[extra] = _text(s[extra])
+        rows.append(row)
+    config_file = str(conf.get("config_file") or "config.toml")
+    configuration: dict[str, Any] = {
+        "rows": rows,
+        "undeclared": [str(k) for k in _list(conf.get("undeclared"))],
+        "file": config_file,
+        "note": f"Settings come from the [modules.{module_id}] table in {config_file}. {RESTART_NOTE}",
+        "commands": [
+            {
+                "what": "Show these settings at a terminal",
+                "command": PREFIX + f"config show --module {module_id}",
+            }
+        ],
+    }
+    if not rows:
+        configuration["empty"] = f"{module_id} declares no settings."
+
+    action_rows = [
+        _action_row(module_id, a, running) for a in _list(acts.get("actions")) if isinstance(a, Mapping)
+    ]
+    controls = {
+        "lifecycle": _lifecycle(module_id, shown, running),
+        "actions": action_rows,
+        "declared": bool(acts.get("declared")),
+        "commands": _privileged(module_id, shown),
+    }
+
+    mode = labels.MODES.get(str(shown.get("mode") or ""))
+    fields = [
+        {"label": "State", "value": state},
+        {"label": "Health", "value": health_field},
+        {"label": "Start mode", "value": mode.label if mode else str(shown.get("mode") or "unknown")},
+        {"label": "Version", "value": version or "unknown"},
+        {"label": "Hosted by process", "value": str(shown.get("host_pid") or "none")},
+    ]
+    missing = _list(shown.get("missing_grants"))
+    if missing:
+        fields.append(
+            {
+                "label": "Missing permissions",
+                "value": ", ".join(f"{labels.capability(str(c))} ({c})" for c in missing),
+            }
+        )
+    shown_panels: list[dict[str, Any]] = []
+    for name in _list(_map(shown.get("contributes")).get("panels")):
+        name = str(name)
+        data = panel_data.get(name)
+        if not running:
+            shown_panels.append({"name": name, "text": "Shown while the module runs."})
+        elif isinstance(data, BaseException):
+            shown_panels.append({"name": name, "error": _error_text(data)})
+        elif name not in panel_data:
+            shown_panels.append({"name": name, "text": "No data."})
+        else:
+            shown_panels.append({"name": name, **present.panel_parts(data, module_id)})
+
+    n_set = sum(1 for r in rows if r["source"] == "config.toml")
+    parts = [f"{module_id} {version}:".replace(" :", ":"), health_phrase or f"{state}."]
+    if rows:
+        parts.append(
+            f"{_count(len(rows), 'setting')}, "
+            + (f"{n_set} set in config.toml." if n_set else "all at their defaults.")
+        )
+    else:
+        parts.append("Declares no settings.")
+    if action_rows:
+        runnable = sum(1 for a in action_rows if a["button"])
+        parts.append(
+            f"{_count(len(action_rows), 'action')}, "
+            + (f"{runnable} can run from this page." if runnable else "none can run from this page.")
+        )
+    else:
+        parts.append("Declares no actions.")
+
+    sections: dict[str, dict[str, Any]] = {
+        "configuration": configuration,
+        "controls": controls,
+        "status": {"fields": fields, "panels": shown_panels},
+        "results": {
+            "available": False,
+            "text": "This version does not yet measure what the module achieved over a period.",
+        },
+        "log": {
+            "available": False,
+            "text": "This version does not yet show the module's own log here; its "
+            "audit records are on the Signalbox core screen.",
+        },
+    }
+    return {
+        "id": module_id,
+        "summary": " ".join(parts),
+        "state": state,
+        "running": running,
+        "sections": [{"key": key, "title": title, **sections[key]} for key, title in SECTIONS],
+    }
+
+
+@_cleaned
+def core_screen(
+    config: object, modules: object, verify: object, host: object, tail: object, reports: object
+) -> dict[str, Any]:
+    """The core screen (H6 WP3): the control plane's own five sections, from ``config show``, ``module list``,
+    ``audit verify``, ``host profile``, ``audit tail`` and the four reports."""
+    conf, check, machine, shown_reports = _map(config), _map(verify), _map(host), _map(reports)
+    rows_in = [m for m in _list(modules) if isinstance(m, Mapping)]
+    pid = _map(conf.get("hosting")).get("pid")
+    hosting = f"modules hosted by process {pid}." if pid else "no process hosts the modules."
+    if not check:
+        chain, chain_field = "Audit chain not checked.", "not checked"
+    elif check.get("ok"):
+        chain, chain_field = (
+            f"Audit chain verified ({check.get('records', 0)} records).",
+            f"verified, {check.get('records', 0)} records",
+        )
+    else:
+        where = f"broken at record {check.get('first_bad_seq')}: {check.get('reason') or 'unknown reason'}"
+        chain, chain_field = f"Audit chain {where}.", where
+    running = sum(1 for m in rows_in if m.get("status") == "active")
+    failed = sum(1 for m in rows_in if m.get("status") == "failed")
+    summary = (
+        f"Signalbox core: {hosting} {chain} {running} of {len(rows_in)} modules running, {failed} failed."
+    )
+
+    api = _map(conf.get("api"))
+    config_file = str(conf.get("config_file") or "config.toml")
+    source = str(conf.get("data_dir_source") or "")
+    configuration = {
+        "rows": [
+            {
+                "label": "Data folder",
+                "value": f"{conf.get('data_dir', '')}" + (f" ({source})" if source else ""),
+                "meaning": "Where Signalbox keeps its state, audit log, settings and installed modules.",
+            },
+            {
+                "label": "Control API",
+                "value": "on" if api.get("enabled") else "off",
+                "meaning": "The loopback API the dashboard and the command line use while Hermes runs.",
+            },
+            {
+                "label": "Log level",
+                "value": str(_map(conf.get("log")).get("level") or ""),
+                "meaning": "How much Signalbox writes to its log files.",
+            },
+            {
+                "label": "Host profile",
+                "value": str(_map(conf.get("host")).get("profile") or ""),
+                "meaning": "The machine class used to pick capacity defaults; auto measures this machine.",
+            },
+            {
+                "label": "Git",
+                "value": str(_map(conf.get("tools")).get("git") or "not found"),
+                "meaning": "The git program module updates run.",
+            },
+        ],
+        "file": config_file,
+        "note": f"These come from {config_file}. {RESTART_NOTE}",
+        "commands": [{"what": "Show this at a terminal", "command": PREFIX + "config show"}],
+    }
+    controls = {
+        "commands": [
+            {"what": "Verify the audit chain", "command": PREFIX + "audit verify"},
+            {"what": "Read the newest audit records", "command": PREFIX + "audit tail --n 50"},
+            {"what": "Show a report", "command": PREFIX + "report show --kind health"},
+            {"what": "List the modules", "command": PREFIX + "module list"},
+        ]
+    }
+    ram = machine.get("ram_bytes")
+    memory = f", {round(ram / 2**30)} GB memory" if isinstance(ram, int | float) and ram else ""
+    status = {
+        "fields": [
+            {"label": "Hosting", "value": f"process {pid}" if pid else "no process"},
+            {"label": "Audit chain", "value": chain_field},
+            {"label": "Modules", "value": f"{running} running, {failed} failed, {len(rows_in)} in all"},
+            {
+                "label": "Machine",
+                "value": f"{machine.get('profile_name', 'unknown')}: "
+                f"{machine.get('cpu_count', '?')} CPUs{memory}",
+            },
+        ]
+    }
+    report_rows: list[dict[str, Any]] = []
+    for kind in REPORT_KINDS:
+        if kind not in shown_reports:
+            continue
+        value = shown_reports[kind]
+        row: dict[str, Any] = {"kind": kind, "title": kind.capitalize()}
+        if isinstance(value, BaseException):
+            row["error"] = _error_text(value)
+        else:
+            row["headline"] = str(_map(_map(value).get("summary")).get("headline") or "")
+        report_rows.append(row)
+    records = [r for r in _list(tail) if isinstance(r, Mapping)]
+    records.sort(key=lambda r: r["seq"] if isinstance(r.get("seq"), int) else 0, reverse=True)
+    log = [
+        {
+            "when": present._when(str(r.get("ts", "")), None),
+            "text": labels.sentence(r),
+            "who": labels.actor(str(r.get("actor", ""))),
+        }
+        for r in records
+    ]
+    sections: dict[str, dict[str, Any]] = {
+        "configuration": configuration,
+        "controls": controls,
+        "status": status,
+        "results": {"available": True, "reports": report_rows},
+        "log": {"available": True, "records": log},
+    }
+    return {
+        "summary": summary,
+        "sections": [{"key": key, "title": title, **sections[key]} for key, title in SECTIONS],
+    }

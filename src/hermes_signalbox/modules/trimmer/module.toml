@@ -24,6 +24,8 @@ log_streams = ["trimmer"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Long terminal and tool output is shortened before it reaches the model."
+stop_effect = "Terminal and tool output reaches the model at full length."
 
 [update]
 source = "bundled"
