@@ -297,7 +297,8 @@ class WorkersModule(StateTables):
 
     def check_stuck(self) -> int:
         """Mark workers running past their role's limit (roles without one: 60 minutes) and announce them.
-        Hermes gives plugins no handle to stop a ``delegate_task`` child: this reports, the operator stops."""
+        Hermes has no public stop for a model-started ``delegate_task`` child: this reports, the operator
+        stops it."""
         if self.ctx is None:
             return 0
         now = self.clock()
