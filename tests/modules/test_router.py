@@ -540,14 +540,53 @@ def test_h6_d1_c_a_charge_that_fails_after_the_claim_is_still_counted_once(
     assert route(core, request(model="paid/big")) == "paid/big"
     assert rt(core, "status")["paid_today"] == 1
     inst = _router(core)
+    real = inst._write_spend
+    failed: list[str] = []
 
-    def broken(*args: Any, **kwargs: Any) -> None:
-        raise SignalboxError("state store busy")
+    def busy_once(day: str) -> None:
+        if not failed:
+            failed.append(day)
+            raise SignalboxError("state store busy")
+        real(day)
 
-    monkeypatch.setattr(inst, "_charge_paid", broken)
-    assert route(core, request(model="paid/big")) == "paid/big"  # the route failed after its claim
+    monkeypatch.setattr(inst, "_write_spend", busy_once)
+    assert route(core, request(model="paid/big")) == "paid/big"  # the spend write failed after the claim
     _settle(core)
-    assert rt(core, "status")["paid_today"] == 2  # owed once: not lost, not doubled
+    assert failed and rt(core, "status")["paid_today"] == 2  # owed once: not lost, not doubled
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_d_an_audit_write_that_fails_after_the_spend_write_does_not_charge_again(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What CI showed on Windows: the held charge outlived the router's 1 s store budget, so the spend row was
+    # written and the audit write after it failed. That failure must not queue a second charge.
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"
+    inst = _router(core)
+    real_ctx = inst.ctx
+
+    class FailingAudit:  # the module context is read-only: wrap it and fail only this one audit write
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real_ctx, name)
+
+        def audit(self, action: str, **detail: Any) -> Any:
+            if action == "paid_decision":
+                raise SignalboxError("state wait budget spent")
+            return real_ctx.audit(action, **detail)
+
+    monkeypatch.setattr(inst, "ctx", FailingAudit())
+    release = _hold_charge(monkeypatch, core)
+    core.bridge.timeout = 0.3
+    try:
+        assert route(core, request(model="paid/big")) == "paid/big"
+    finally:
+        release.set()
+    _settle(core)
+    assert rt(core, "status")["paid_today"] == 2
+    monkeypatch.setattr(inst, "ctx", real_ctx)
+    inst._settle()  # the queued paid_decision record is written now
+    assert _audits(core, "module.router.paid_decision")
 
 
 def test_h1_c1_router_db_wait_is_shorter_than_the_bridge_deadline(core: Core) -> None:

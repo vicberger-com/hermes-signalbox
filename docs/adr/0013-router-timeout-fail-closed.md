@@ -59,5 +59,7 @@ it is still not finished then, the bridge runs `route_timeout` anyway. The fallb
 paid configured model as a pass-through even though the late route was charging the same request, so one
 request counted twice. Now the route records what it will send before it charges anything. `route_timeout`
 sends that choice and charges nothing itself (`module.router.timeout_committed`). If the route's own charge
-fails after the claim, the charge is queued and written by the next settle. Each request is counted once, in
-both directions. Tests: `test_h6_d1_a_*`, `test_h6_d1_b_*`, `test_h6_d1_c_*` in `tests/modules/test_router.py`.
+fails after the claim, the charge is queued and written by the next settle. Only a failed spend write queues
+the charge: when the spend row is written and the audit write after it fails (the router's state-store budget
+ran out), the audit record is queued instead, so the request is not charged a second time. Each request is
+counted once, in both directions. Tests: `test_h6_d1_a_*` to `test_h6_d1_d_*` in `tests/modules/test_router.py`.

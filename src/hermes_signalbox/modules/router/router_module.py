@@ -256,10 +256,23 @@ class RouterModule(StateTables):
         self._q(sql, (day,))
 
     def _charge_paid(self, need: Need, chosen: Candidate) -> None:
-        self._write_spend(_day(self.clock()))
-        self.ctx.audit(
-            "paid_decision", consumer=self.settings["consumer"], tier=need.tier, resource=chosen.id
-        )
+        """Count one paid request exactly once (H6-D1). If the spend write fails, the charge is queued
+        and written by the next ``_settle``; if only the audit write after it fails, the audit record is
+        queued instead."""
+        day = _day(self.clock())
+        try:
+            self._write_spend(day)
+        except SignalboxError:
+            with self._fast:
+                self._owed = [*self._owed, (day, chosen.id)][-_MAX_OWED:]
+            raise
+        detail = {"consumer": self.settings["consumer"], "tier": need.tier, "resource": chosen.id}
+        try:
+            self.ctx.audit("paid_decision", **detail)
+        except SignalboxError:
+            self._note(
+                "paid_decision", **detail
+            )  # the request is counted; its record follows with the next route
 
     def _settle(self) -> None:
         """Write what ``route_timeout`` left behind (ADR-0013), under ``_lock``: its audit records, owed paid
@@ -348,12 +361,7 @@ class RouterModule(StateTables):
                         # second deadline, route_timeout sends this choice and charges nothing itself.
                         self._commit(request_id, chosen)
                     if on_time and paying is not None:
-                        try:
-                            self._charge_paid(need, paying)
-                        except SignalboxError:
-                            with self._fast:  # counted once by the next _settle: never lost, never doubled
-                                self._owed = [*self._owed, (_day(self.clock()), paying.id)][-_MAX_OWED:]
-                            raise
+                        self._charge_paid(need, paying)  # H6-D1: counts once even when a write fails
             except SignalboxError:
                 if callable(claim) and not claim():
                     self._settle()  # the bridge gave up already: settle what route_timeout left behind
