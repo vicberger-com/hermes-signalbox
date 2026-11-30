@@ -53,7 +53,7 @@ contents may have changed between two reads. No figure here is a benchmark.
 | 5 | Parallel fan-out with cancellation | `ctx.subagent_lifecycle` offers `launch`, `wait`, `cancel` and `steer` for children a plugin launches (`agent/subagent_lifecycle.py:277`, `:344-361`). Children the model starts with `delegate_task` can be stopped only by the model or by a private import (`tools/delegate_tool_registry.py:133-147`) | n/a | **defer** | The workers module routes the model's own `delegate_task` children, which a plugin cannot cancel through a public API. Correct the workers README now: Hermes does offer cancel for plugin-launched children. Reopen if Signalbox ever launches its own children |
 | 6 | Worker checkpointing and replay | `subagent_stop` gives a redacted summary, status and metadata-only tool history (`tools/delegate_tool_results.py:370-390`). Hermes's own `delegate_task(action='continue')` resumes a child from its stored transcript (`tools/delegate_tool_continue.py`). No transcript API for plugins | n/a | **drop** | Hermes already has resume, and a plugin copy would need the session store, which is not a plugin API. The workers ledger can show "resumable with continue" next to a failed child at no cost (H6 WP5 note) |
 | 7 | Tiered escalation (draft, then verify) | Failure signals reach plugins without an extra model call: `finish_reason`, `api_request_error`, tool `status` and `error_type`, `child_status`, turn outcome (`agent/turn_response_intake.py:66-110`, `model_tools.py:694-735`, `agent/turn_finalizer.py:915-925`) | Router not routing (V-11) | **defer** | Needs a working router and a definition of "failed" agreed per consumer. Reopen together with 1b, once router results show traffic. First slice: escalate a role's next request one tier after N tool errors in a turn |
-| 8 | Loop and runaway-spend circuit breakers | Counters can live on hot-path hooks that fire anyway (`pre_api_request`, `post_api_request`, `api_request_error`, `pre_tool_call`, `post_tool_call`). `pre_llm_call` can block a turn (`agent/turn_context.py:912-960`). There is no clean mid-turn stop; blocking every further tool call is the approximation (`hermes_cli/plugins.py:1209-1260`) | 98 exact repeats in 2,264 calls (4.3%) | **build** (next minor, after H6) | Real protection with little cost: counters on hooks that already fire, a refusal with a reason, and an Inbox notice. Smallest slice: a repeated identical tool error N times in a row, or a token rate above a set limit per minute, blocks further tool calls in that turn and blocks the next turn until acknowledged. It needs `pre_tool_call`, which Signalbox does not use yet, so it adds a hook (fail-closed in Hermes on timeout, `hermes_cli/plugins_dispatch.py:42-64`) and its own capability |
+| 8 | Loop and runaway-spend circuit breakers | Counters can live on hot-path hooks that fire anyway (`pre_api_request`, `post_api_request`, `api_request_error`, `pre_tool_call`, `post_tool_call`). `pre_llm_call` can block a turn (`agent/turn_context.py:912-960`). There is no clean mid-turn stop; blocking every further tool call is the approximation (`hermes_cli/plugins.py:1209-1260`) | 98 exact repeats in 2,264 calls (4.3%) | **build** (v1.2.0, H6 WP7) | Real protection with little cost: counters on hooks that already fire, a refusal with a reason, and an Inbox notice. Smallest slice: a repeated identical tool error N times in a row, or a token rate above a set limit per minute, blocks further tool calls in that turn and blocks the next turn until acknowledged. It needs `pre_tool_call`, which Signalbox does not use yet, so it adds a hook (fail-closed in Hermes on timeout, `hermes_cli/plugins_dispatch.py:42-64`) and its own capability |
 | 9 | Blast-radius approval | `pre_tool_call` can return `approve` to send any tool call to Hermes's human-approval gate (`hermes_cli/plugins.py:1209-1260`, `tools/approval.py:1372-1397`). A live wait resumes in place; otherwise the model must re-issue. No dry-run mode | n/a | **defer** | Hermes already has the gate; a Signalbox rule set on top of it ("approve any `terminal` call that matches X") is a policy feature with security weight. Evaluate after idea 8 has added the `pre_tool_call` hook and its capability. Never a dashboard approval (dashboard token exposure, SECURITY.md) |
 | 10 | Prompt-injection quarantine | `transform_tool_result` can rewrite or label a result before the model sees it, but it fails open on plugin error (`model_tools.py:894-912`). ADR-0008 keeps Signalbox transforms deletion-only | Not measured: no labelled sample exists | **defer** | The #223 bar stands: a screen that misses is worse than none if it is trusted. Reopen only with a labelled sample and a measured detection and false-positive rate. Any change would also need an ADR-0008 amendment, because labelling adds text |
 
@@ -62,7 +62,7 @@ contents may have changed between two reads. No figure here is a benchmark.
 | Class | Ideas | Where |
 |---|---|---|
 | build | 1a cache-hit telemetry | H6 WP5 (meter results) |
-| build | 8 circuit breakers | Next minor after H6, own issue and pre-work |
+| build | 8 circuit breakers | v1.2.0 as H6 WP7 (#249), operator decision 2026-11-29 |
 | defer | 1b sticky routing, 7 escalation | Reopen when router results show routed traffic |
 | defer | 3 compaction | ADR-0012 evaluation suite first (#73) |
 | defer | 5 cancellation | Reopen if Signalbox launches its own children; fix the workers README note now |
@@ -80,12 +80,11 @@ Two findings change the picture:
 
 ## 4. Follow-up
 
-- One issue per kept idea: 1a goes into #241 (H6 WP5). Idea 8 gets a new issue. The deferred ideas stay listed
-  in #223 with their reopen condition. #223 is closed once the operator confirms which release each kept idea
-  goes into; that is a release-scope decision, asked once and recorded.
-- Workers README: replace "Hermes gives plugins no handle to stop a delegated child" with the precise
-  statement (no public cancel for model-started `delegate_task` children; `subagent_lifecycle.cancel` exists for
-  children a plugin launches). This goes in the next docs pull request.
+- Release scope decided by the operator on 2026-11-29: both kept ideas ship in v1.2.0. 1a is part of #241
+  (H6 WP5); idea 8 is #249 (H6 WP7). The deferred ideas stay listed in #223 with their reopen condition, and
+  #223 is closed.
+- Workers README corrected in the same change: no public cancel for model-started `delegate_task`
+  children; `subagent_lifecycle.cancel` exists for children a plugin launches.
 
 ## 5. Retro (fill in when the kept ideas ship)
 

@@ -30,7 +30,8 @@ Refusals reach the model as a core-written sentence with a code: `worker_role_re
 - Each routed task and the subagent it became (linked by a goal digest; the module never sees goal text) is
   recorded, with status, duration and the chosen model or profile. It survives restarts.
 - A worker running past its role's `max_minutes` (60 for unrouted children) is marked `stuck`, audited and
-  announced once as `workers.stuck`. Hermes gives plugins no handle to stop a `delegate_task` child, so the
+  announced once as `workers.stuck`. Hermes offers plugins no public way to stop a `delegate_task` child
+  the model started (its `subagent_lifecycle.cancel` covers only children a plugin launches itself), so the
   operator stops it.
 - The same goal routed `loop_limit` (3) times within `loop_window_minutes` (10) is refused
   (`workers.loop`, audited).

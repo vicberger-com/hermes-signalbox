@@ -14,8 +14,9 @@ The operator decided on 2026-11-29 (private decision record Q-SY-H6-TBV-1, answe
   project by the operator. It does not change this plan, but it is one more reason to keep the dashboard
   read-mostly (see question 5).
 
-The ten enhancement ideas of #223 are evaluated separately. They are not part of this scope. One of them,
-cache-hit reporting, overlaps WP5 here and is noted there.
+The ten enhancement ideas of #223 are evaluated in [22-v12-enhancement-eval.md](22-v12-enhancement-eval.md).
+The operator decided on 2026-11-29 that both ideas classed "build" ship in v1.2.0 (Q-SY-V12-EVAL-1 (b)):
+cache-hit reporting is part of WP5, and loop and runaway-spend circuit breakers are WP7 (#249).
 
 Answer every question. Take the recommended option, mark it **default accepted**, and continue.
 
@@ -52,7 +53,7 @@ are checked again in WP1 and WP2 by the guard tests named there.
 | # | Question | Options | Recommended and why | Status |
 |---|---|---|---|---|
 | 1 | What is the smallest scope that meets the acceptance criteria? | (a) all five parts for all 12 modules and the core; (b) a first set of modules; (c) dashboard only | (a): ADR-0016 makes the five parts the definition of done for every module. A partial set leaves the same gap the H5 review found. The command line and chat come in the same change (ADR-0016), and the work is mostly generic once the contract declares settings and actions | default accepted |
-| 2 | Which capabilities do modules need, and which can be dropped? | | No new capability. Reading settings, actions, panels, logs and audit records is core work under the existing `core.read` and `ui.panel`. No module gains write access | default accepted |
+| 2 | Which capabilities do modules need, and which can be dropped? | | WP7 adds one capability for the circuit breakers' tool-call gate (name settled in its ADR), default-deny like every other; nothing else is new. Reading settings, actions, panels, logs and audit records is core work under the existing `core.read` and `ui.panel`. No module gains write access | default accepted |
 | 3 | Reuse, adapt or write? | | Write. Plain JS with no build step (ADR-0009). Use the host SDK components where they exist (`ConfirmDialog` for Start and Stop), with a fallback when a component is missing, so an older Hermes still renders the page | default accepted |
 | 4 | New dependencies? | | None | default accepted |
 | 5 | What can go wrong for security? | | (1) Module-written text (panel values, log lines, action descriptions) reaching the page as markup: everything is rendered as text, with a hostile-module test on every new section (R-1, R-4, R-9). (2) Settings that hold paths or names of secrets: values are shown, but a setting declared `sensitive` shows "set" or "not set" only, and secret values never leave the secrets module. (3) Log reading as a path read: logs are read only from the data directory's `logs/`, by module id, never by a path in the request. (4) The dashboard token exposure: no new write route; Controls show commands for everything outside `DASHBOARD_OPS`. (5) Larger read endpoints: bounded `limit` and time window, and the 64 KiB request cap unchanged | default accepted |
@@ -60,7 +61,7 @@ are checked again in WP1 and WP2 by the guard tests named there.
 | 7 | Control surface | | CLI: `config show --module <id>`, `module actions <id>`, `module log <id> [--since] [--limit]`, `module results <id> [--period]`, and `audit tail` with `--module`, `--action`, `--since`. Chat: the same verbs. Dashboard: a module screen opened from the Modules view, with the module id in the address so it can be bookmarked, and a core screen. Read-only routes added to the plugin API | default accepted |
 | 8 | Logs, metrics, report section, alerts | | Every module logs its main work (a list per module in WP4). Each module's results are measured against a standard stated in its README, for example router: "share of requests routed, and why the rest were not". Health warns on a module that is active but cannot do its work (V-11), as a supervisor finding that reaches the Inbox | default accepted |
 | 9 | Update source and rollback check | | Rollback from 1.2.0 to 1.1.0 keeps the data directory usable: there is no schema change, and the new manifest fields are ignored by 1.1.0's loader (checked with a test that loads a 1.2 manifest through 1.1's schema rules) | default accepted |
-| 10 | Does anything need a core contract change (ADR)? | | Yes: ADR-0017, "Modules declare their settings and operations", plus an ADR-0009 note on the new read routes | default accepted |
+| 10 | Does anything need a core contract change (ADR)? | | Yes: ADR-0017, "Modules declare their settings and operations"; ADR-0018 for WP7 (a new Hermes surface, `pre_tool_call`, which Hermes fails closed on timeout); plus an ADR-0009 note on the new read routes | default accepted |
 | 11 | Operator input needed? | | (1) Decide what to do about the router finding V-11 on the live install: register resources and bind a consumer, or stop the router. This is an operator action outside H6; the commands are in the router README. (2) The usability review and one counted run at phase close. (3) Any later request to let the dashboard perform an operation, decided per operation | default accepted |
 | 12 | Audience and presentation | | See the table below | default accepted |
 | 13 | Validation (ADR-0016) | | See the table below. Each row names the surface and the observation that ticks it | default accepted |
@@ -97,10 +98,12 @@ are checked again in WP1 and WP2 by the guard tests named there.
 | WP2 | Command line and chat: `module actions`, readable `module panel` through the shared formatter, chat verbs for the same | V-3, V-5 |
 | WP3 | Dashboard module screen and core screen: five sections, deep link by module id, Controls with copyable commands and the allowed buttons, Start and Stop confirmation with the stated effect; #242 A-6 (unknown outcome shown as unknown) and A-7 (health read without side effect) fixed here | V-1, V-2, V-6, V-10 |
 | WP4 | Logs and audit by module: each module logs its main work; `module log`; `audit tail` filters; the Log section; #242 A-4 (inbox audit records name the notice; a read is not an audited change) | V-7, V-8 |
-| WP5 | Results over a period and the stated standard per module; health finding for a module that runs but cannot work; router results show routed and not routed, with the reason. Cache-hit reporting for the meter only if the #223 evaluation classes it "build" | V-9, V-11 |
+| WP5 | Results over a period and the stated standard per module; health finding for a module that runs but cannot work; router results show routed and not routed, with the reason. Cache-hit reporting for the meter: hit rate and cache-write cost per model and day (#223 idea 1a) | V-9, V-11 |
+| WP7 | Loop and runaway-spend circuit breakers (#223 idea 8, #249): counters on hooks that already fire; a repeated identical tool error N times in a row, or a token rate above a set limit per minute, blocks further tool calls in that turn (`pre_tool_call` block with the reason) and blocks the next turn until the operator acknowledges the Inbox notice; its own capability, default off; the five ADR-0016 parts from the start | #223 idea 8 |
 | WP6 | Docs: USER-GUIDE dashboard and command sections, REFERENCE, module READMEs (standard and log events), glossary; the gap analysis updated to show each gap closed | all |
 
-Order: WP1 first, because every later package reads the declarations. WP2 and WP4 can follow in either order;
+Order: WP1 first, because every later package reads the declarations. WP7 is independent of WP2-WP5 and
+follows WP1 so that it declares its settings and actions from the start. WP2 and WP4 can follow in either order;
 WP3 needs WP1 and WP2; WP5 needs WP4. One pull request per work package, tests first.
 
 ## 5. Acceptance (written before code)
@@ -127,6 +130,10 @@ WP3 needs WP1 and WP2; WP5 needs WP4. One pull request per work package, tests f
 - [ ] **Presentation gate:** every surface in the question 12 table matches its row.
 - [ ] **Operator usability gate:** the operator uses every new surface on a real Desktop install of the release
       candidate; every finding fixed or recorded with a disposition.
+- [ ] Circuit breakers (WP7): a repeated identical tool error and a token rate over the limit each block the
+      rest of the turn's tool calls with a stated reason and raise one Inbox notice; the next turn is blocked
+      until acknowledged; nothing is blocked while the capability is not granted; a timeout in the hook fails
+      closed as Hermes defines and is tested.
 - [ ] One counted acceptance run on the 1.2.0 release candidate.
 
 ## 6. Dispositions (filled in as each package merges)

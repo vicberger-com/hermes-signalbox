@@ -41,3 +41,13 @@ def test_h6_prework_is_linked_from_the_gap_analysis_and_the_roadmap() -> None:
     assert "(21-h6-prework.md)" in GAP.read_text(encoding="utf-8")
     assert "(qa/21-h6-prework.md)" in (ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
     assert "(../adr/0016-trust-but-validate.md)" in PREWORK.read_text(encoding="utf-8")
+
+
+def test_h6_scope_carries_the_two_kept_enhancement_ideas() -> None:
+    """Operator decision 2026-11-29: both #223 ideas classed build ship in v1.2.0 (WP5 and WP7)."""
+    prework = PREWORK.read_text(encoding="utf-8")
+    packages = _section(prework, 4)
+    assert re.search(r"^\| WP7 \| Loop and runaway-spend circuit breakers .*#249", packages, re.M)
+    assert "Cache-hit reporting for the meter" in packages
+    evaluation = (ROOT / "docs" / "qa" / "22-v12-enhancement-eval.md").read_text(encoding="utf-8")
+    assert "| **build** (v1.2.0, H6 WP7) |" in evaluation
