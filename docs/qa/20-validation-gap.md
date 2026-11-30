@@ -19,6 +19,7 @@ pre-work Q&A; it changes no code.
 | V-8 | The data directory's `logs/` held one module log (`router.jsonl`) on the install; the others had written none. No surface displays a module log | Directory listing on the install |
 | V-9 | Reports (health, usage, security, changes) are organised by kind, not by module; there is no per-module results view over a period | Reports view |
 | V-10 | Start and Stop act at once, with no confirmation and no statement of the effect (stopping `router` stops model routing) | Modules view |
+| V-11 | A module can run and do nothing, and no surface says so. Added 2026-11-29: on the install the router was active and recorded 650 decisions from 2026-11-26 to 2026-11-30, every one "no candidate" with no model chosen, because the resource registry held no resources, pools or bindings. Every request went out with the configured model, unrouted | Counts from a read-only copy of the install's `state.db` (router decisions, resource tables) |
 
 ## Per module
 
@@ -45,6 +46,8 @@ not checked module by module on the install. Not examined: what each status pane
 module records enough to show results over a period; third-party modules.
 
 ## Proposed order for H6 (to be settled in its pre-work Q&A)
+
+Settled in [21-h6-prework.md](21-h6-prework.md), section 4, which assigns each finding above to a work package.
 
 1. Show what exists: a screen per module that renders its status panel readably, lists its operations with
    their meaning and command, and shows its settings in effect (V-1 to V-5).

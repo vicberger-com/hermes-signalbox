@@ -1,0 +1,140 @@
+# Pre-work Q&A: H6 operator validation surfaces (v1.2.0)
+
+Date: 2026-11-29. Previous phase: H5, tag v1.1.0 (GitHub pre-release, 2026-11-29).
+
+H6 is a minor-release phase. It adds user-facing behaviour, so it ships as **v1.2.0**. The scope comes from
+[ADR-0016](../adr/0016-trust-but-validate.md) and the [gap analysis](20-validation-gap.md), tracked in #241.
+The operator decided on 2026-11-29 (private decision record Q-SY-H6-TBV-1, answers 1a 2a 3a):
+
+- H6 ships as v1.2.0, after 1.1.0. 1.1.0 is already tagged.
+- Privileged changes stay at the terminal in H6: grant, revoke, install, update, remove and configuration
+  changes. The dashboard shows each one with its exact command, ready to copy. Whether the dashboard may perform
+  more operations is decided later, per operation, and recorded each time.
+- The Hermes dashboard's session-token exposure (SECURITY.md, "Known limits") is reported to the Hermes
+  project by the operator. It does not change this plan, but it is one more reason to keep the dashboard
+  read-mostly (see question 5).
+
+The ten enhancement ideas of #223 are evaluated separately. They are not part of this scope. One of them,
+cache-hit reporting, overlaps WP5 here and is noted there.
+
+Answer every question. Take the recommended option, mark it **default accepted**, and continue.
+
+## 1. Carried forward
+
+| From | What changed or was learned | Effect on this phase |
+|---|---|---|
+| ADR-0016 (2026-11-27) | Every function has five parts the operator can see: configuration, controls, status, results, log and report. The core has the same five | The five parts are the acceptance structure of every module screen |
+| Gap analysis V-1 to V-10 | Every module registers a status panel, and the dashboard shows none of them. Module settings, operations and logs are shown nowhere | Each V finding is assigned to one work package (section 4) |
+| Gap analysis V-11 (new, 2026-11-29) | The router was active on the install and made 650 decisions from 2026-11-26 to 2026-11-30. All of them were "no candidate", because the resource registry is empty. Every request went out unchanged, and nothing told the operator | Results views must say what a module did not do, and why. Health must flag a module that runs but cannot work (WP5) |
+| 1.1.0 usability review | Width and layout rules: the page is as wide as its content needs, legends fold away, and tables fit an ordinary display | Apply to every new view; measure at 1280, 1366, 1920 and one very wide width |
+| Independent re-review of 1.1.0 (#242) | Inbox reads are audited without the notice id. A health check run by `GET /modules` has a side effect. Unknown outcomes are shown as "Refused:" | A-4, A-6 and A-7 touch the same code as WP3 and WP4. Each one is fixed there, tests first, with its own disposition row |
+| H5 presentation gate | Summary first, plain labels, local times, JSON only on request; one label source (`labels.py`) | New labels go into `labels.py`; the label completeness test covers them |
+
+## 2. Research record
+
+| Topic | Source (date read) | Finding |
+|---|---|---|
+| Hermes dashboard plugin page | Installed Hermes Desktop build 2026.7946.591.0, `hermes_cli/web_server_dashboard.py` around line 600 (2026-11-29) | The manifest has one `tab` object: `path`, `position`, `override`, `hidden`. A plugin gets one navigation entry and one route. There are no sub-routes, and the component receives no route parameters. A per-module screen is therefore state inside the one page, deep-linked by a query or hash value read at mount |
+| Plugin SDK | The same build, `web_dist` bundle, `window.__HERMES_PLUGIN_SDK__` (2026-11-29) | The SDK provides React and hooks, `fetchJSON` and `authedFetch` (both add the session header), `useToast`, `useConfirmDelete`, and components including `Card`, `Badge`, `Button`, `ConfirmDialog`, `Dialog`, `Tabs`, `Select` and `Input`. Signalbox uses only `React`, `fetchJSON` and `register` today, and all three are still present |
+| Plugin backend routes | The same build, plugin route mounting (2026-11-29) | Routes are mounted under `/api/plugins/<name>/`, behind the session token. The host has no Origin or CSRF check of its own, so Signalbox's `Sec-Fetch-Site` check and its 64 KiB body limit remain the only ones. There is no content security policy and no iframe: plugin code runs in the host page |
+| Module contract | `src/hermes_signalbox/schemas/module.schema.json` (2026-11-29) | Top-level keys are `module`, `capabilities`, `contributes`, `lifecycle` and `update`. **No module declares its settings.** Keys, defaults and ranges live in each module's code (`int_setting`, `cfg.get`) and its README. "Configuration in effect" cannot be shown generically until the contract changes |
+| Operations | `module.toml` `contributes.commands` of each bundled module (2026-11-29) | The twelve modules declare 70 actions by name; `resources` alone has 18. Only the names are declared. Meaning, arguments and whether an action changes state are in READMEs only |
+| Dashboard allow-list | `src/hermes_signalbox/api.py:330-336`, `:400-416` | `DASHBOARD_OPS` lists 12 core operations. `DASHBOARD_ACTIONS` names only the inbox `list`, `ack` and `ack_all` as actions run as the dashboard actor (`api`). Any other module action sent through the dashboard server runs as the actor `hermes`, under that actor's rules. WP3 checks those rules before it adds any Controls button |
+| Logs | Module code, `ctx.log` (2026-11-29) | `activation`, `inbox`, `scanner`, `trimmer`, `updates` and `workers` write no log lines at all; the others log a few events. `audit tail` takes a count only (`audit.py:289`) |
+| Live install data | Read-only copy of the install's `state.db`, counts only (2026-11-29) | Router: 650 decisions, 0 chosen, all "no candidate"; resource registry: 0 resources, 0 pools, 0 bindings. Meter: 679 responses in 4 days with cache read counters filled (input to WP5 and #223) |
+
+The module inventory behind these rows (settings, actions, panel fields, log events and audit actions per module,
+each with file and line) is kept with the private phase record. Its numbers were taken from code reading and
+are checked again in WP1 and WP2 by the guard tests named there.
+
+## 3. Questions
+
+| # | Question | Options | Recommended and why | Status |
+|---|---|---|---|---|
+| 1 | What is the smallest scope that meets the acceptance criteria? | (a) all five parts for all 12 modules and the core; (b) a first set of modules; (c) dashboard only | (a): ADR-0016 makes the five parts the definition of done for every module. A partial set leaves the same gap the H5 review found. The command line and chat come in the same change (ADR-0016), and the work is mostly generic once the contract declares settings and actions | default accepted |
+| 2 | Which capabilities do modules need, and which can be dropped? | | No new capability. Reading settings, actions, panels, logs and audit records is core work under the existing `core.read` and `ui.panel`. No module gains write access | default accepted |
+| 3 | Reuse, adapt or write? | | Write. Plain JS with no build step (ADR-0009). Use the host SDK components where they exist (`ConfirmDialog` for Start and Stop), with a fallback when a component is missing, so an older Hermes still renders the page | default accepted |
+| 4 | New dependencies? | | None | default accepted |
+| 5 | What can go wrong for security? | | (1) Module-written text (panel values, log lines, action descriptions) reaching the page as markup: everything is rendered as text, with a hostile-module test on every new section (R-1, R-4, R-9). (2) Settings that hold paths or names of secrets: values are shown, but a setting declared `sensitive` shows "set" or "not set" only, and secret values never leave the secrets module. (3) Log reading as a path read: logs are read only from the data directory's `logs/`, by module id, never by a path in the request. (4) The dashboard token exposure: no new write route; Controls show commands for everything outside `DASHBOARD_OPS`. (5) Larger read endpoints: bounded `limit` and time window, and the 64 KiB request cap unchanged | default accepted |
+| 6 | State schema and migration; what is removed on uninstall? | | No change to state tables. The manifest gains optional `[settings.<key>]` and per-action metadata; existing third-party manifests stay valid, and their screens say "this module declares no settings" instead of failing | default accepted |
+| 7 | Control surface | | CLI: `config show --module <id>`, `module actions <id>`, `module log <id> [--since] [--limit]`, `module results <id> [--period]`, and `audit tail` with `--module`, `--action`, `--since`. Chat: the same verbs. Dashboard: a module screen opened from the Modules view, with the module id in the address so it can be bookmarked, and a core screen. Read-only routes added to the plugin API | default accepted |
+| 8 | Logs, metrics, report section, alerts | | Every module logs its main work (a list per module in WP4). Each module's results are measured against a standard stated in its README, for example router: "share of requests routed, and why the rest were not". Health warns on a module that is active but cannot do its work (V-11), as a supervisor finding that reaches the Inbox | default accepted |
+| 9 | Update source and rollback check | | Rollback from 1.2.0 to 1.1.0 keeps the data directory usable: there is no schema change, and the new manifest fields are ignored by 1.1.0's loader (checked with a test that loads a 1.2 manifest through 1.1's schema rules) | default accepted |
+| 10 | Does anything need a core contract change (ADR)? | | Yes: ADR-0017, "Modules declare their settings and operations", plus an ADR-0009 note on the new read routes | default accepted |
+| 11 | Operator input needed? | | (1) Decide what to do about the router finding V-11 on the live install: register resources and bind a consumer, or stop the router. This is an operator action outside H6; the commands are in the router README. (2) The usability review and one counted run at phase close. (3) Any later request to let the dashboard perform an operation, decided per operation | default accepted |
+| 12 | Audience and presentation | | See the table below | default accepted |
+| 13 | Validation (ADR-0016) | | See the table below. Each row names the surface and the observation that ticks it | default accepted |
+
+### Question 12: audience and presentation per surface
+
+| Surface | Reader | Question it answers | Human format (default) |
+|---|---|---|---|
+| Module screen (dashboard) | Operator | What does this module do, how is it set, is it working, what did it do, what does its log say? | Summary line first; five sections in the ADR-0016 order; settings as a table with value, default and source; actions as a list with meaning and a copy button for the command; status as labelled fields; results with a period selector; log newest first with filters |
+| Core screen (dashboard) | Operator | Is the control plane itself sound: hosting, audit chain, API, data directory? | The same five sections for the core |
+| `config show --module <id>` | Operator at a terminal | What is this module's setting in effect, and where did it come from? | Table: key, value, default, source (`config.toml`, default), meaning |
+| `module actions <id>` | Operator at a terminal | What can I do with this module, and how? | One line per action: name, what it does, changes state or not, the exact command |
+| `module log <id>`, `audit tail --module` | Operator at a terminal | What did it do and when? | Local time, event label, labelled fields; `--json` for machines |
+| `module results <id>` | Operator at a terminal | Did it do its job over this period? | Summary sentence against the module's standard, then the numbers |
+| Chat equivalents | Operator in chat | The same | The shared formatter; `json=true` unchanged |
+| Start and Stop confirmation | Operator | What happens if I do this? | The module's stated effect, for example "Stopping router: requests go out with the configured model, unrouted", then Confirm and Cancel |
+
+### Question 13: validation of what H6 itself adds
+
+| Function | Configuration seen | Operated | Status seen | Results seen | Log | Observed for acceptance by |
+|---|---|---|---|---|---|---|
+| Settings display | `config show --module` and the Configuration section | n/a | n/a | n/a | n/a | Test per module that every key read in code is declared and shown; operator review on the install |
+| Actions catalogue | The Controls section | Copy the command; the allowed buttons | Inline result or refusal | n/a | Audit record with the surface as actor | Test that every registered action is declared; operator runs one copied command |
+| Module log and audit filters | Filter state shown on screen | Filters | n/a | Matching records | n/a | Tests on fixtures; operator filters on the install |
+| Results views | The stated standard shown with the numbers | Period selector | n/a | Per module | n/a | Test per module on known fixtures; operator review |
+| Start and Stop confirmation | n/a | Confirm or cancel | New state after confirming | n/a | `module.activated` or `module.deactivated` with `actor=api` | Node view test and a real browser check |
+| Health finding "active but cannot work" | Supervisor settings | Acknowledge in Inbox | Finding open or resolved | n/a | `module.supervisor.alert` | Test with an empty registry; operator sees it on the install, which has an empty registry today |
+
+## 4. Work packages
+
+| WP | Scope | Findings |
+|---|---|---|
+| WP1 | Contract: optional `[settings.<key>]` (type, default, range, meaning, `sensitive`) and per-action metadata (meaning, arguments, changes state) in the manifest schema; ADR-0017; all 12 bundled modules declare theirs; `config show --module`; guard tests that every key read in code and every registered action is declared | V-4, V-5 (data) |
+| WP2 | Command line and chat: `module actions`, readable `module panel` through the shared formatter, chat verbs for the same | V-3, V-5 |
+| WP3 | Dashboard module screen and core screen: five sections, deep link by module id, Controls with copyable commands and the allowed buttons, Start and Stop confirmation with the stated effect; #242 A-6 (unknown outcome shown as unknown) and A-7 (health read without side effect) fixed here | V-1, V-2, V-6, V-10 |
+| WP4 | Logs and audit by module: each module logs its main work; `module log`; `audit tail` filters; the Log section; #242 A-4 (inbox audit records name the notice; a read is not an audited change) | V-7, V-8 |
+| WP5 | Results over a period and the stated standard per module; health finding for a module that runs but cannot work; router results show routed and not routed, with the reason. Cache-hit reporting for the meter only if the #223 evaluation classes it "build" | V-9, V-11 |
+| WP6 | Docs: USER-GUIDE dashboard and command sections, REFERENCE, module READMEs (standard and log events), glossary; the gap analysis updated to show each gap closed | all |
+
+Order: WP1 first, because every later package reads the declarations. WP2 and WP4 can follow in either order;
+WP3 needs WP1 and WP2; WP5 needs WP4. One pull request per work package, tests first.
+
+## 5. Acceptance (written before code)
+
+- [ ] Every bundled module declares every setting its code reads and every action it registers; a module that
+      reads an undeclared key or registers an undeclared action fails a test.
+- [ ] `config show --module <id>` shows value, default, source and meaning for each of the 12 modules; a
+      `sensitive` setting shows only "set" or "not set".
+- [ ] `module actions <id>` lists every action with meaning, state change and the exact command, and the
+      command printed is accepted as written by both `hermes signalbox` and `hermes-signalbox`.
+- [ ] The dashboard has a screen for each module and for the core, with the five ADR-0016 sections, reachable
+      from the Modules view and by address; module-written text renders as text (hostile-module test).
+- [ ] Start and Stop show the module's stated effect and act only after confirmation.
+- [ ] `audit tail` filters by module, action and time; `module log <id>` reads only that module's log from the
+      data directory, refusing any other path.
+- [ ] Each module's results view states its standard and measures the period against it, fixed by tests on
+      known fixtures.
+- [ ] A module that is active but cannot do its work (the router with an empty registry) raises a health
+      finding that reaches the Inbox, and it resolves when the cause is gone.
+- [ ] #242 A-4, A-6 and A-7 each have a regression test and a disposition row.
+- [ ] Every user-facing output from question 12 starts with a plain-language summary, explains its terms, and
+      shows JSON only on request; a test fixes the summary text for known inputs.
+- [ ] **Validation gate:** each row of the question 13 table observed as stated.
+- [ ] **Presentation gate:** every surface in the question 12 table matches its row.
+- [ ] **Operator usability gate:** the operator uses every new surface on a real Desktop install of the release
+      candidate; every finding fixed or recorded with a disposition.
+- [ ] One counted acceptance run on the 1.2.0 release candidate.
+
+## 6. Dispositions (filled in as each package merges)
+
+| Finding | Work package | Pull request | Disposition |
+|---|---|---|---|
+
+## 7. Retro (fill in after phase close)
+
+| Assumption that was wrong | Correction | Affects |
+|---|---|---|
