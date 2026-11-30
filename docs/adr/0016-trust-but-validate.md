@@ -47,7 +47,8 @@ The core has the same five parts for itself (hosting, the audit chain, the API, 
 The security model does not change. Seeing is not the same as changing:
 
 - **Visibility is complete on every surface.** Nothing Signalbox does is hidden from the operator.
-- **A change is made on a surface that is trusted to make it.** The dashboard's server profile serves a fixed
+- **A change is made on a surface that is trusted to make it.** *(Replaced by [ADR-0019](0019-one-change-path-checked-on-apply.md),
+  2026-11-30: a change is made through the one change path, checked on apply, on every surface.)* The dashboard's server profile serves a fixed
   list of operations (ADR-0009 and the M9 review); granting a permission, installing, updating and removing a
   module and changing configuration stay at the terminal. Where the dashboard cannot perform an operation it
   shows what the operation is and the command that performs it, ready to copy. Widening the list is an

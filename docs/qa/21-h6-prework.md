@@ -157,7 +157,7 @@ mockup first), WP8 (model-requested changes), WP5b, WP7, WP6.
       notice (tests on known fixtures).
 - [ ] Dashboard configuration (WP10): settings, grants, start mode, the resources registry and module change
       actions can be changed in the dashboard, with check results before apply and Undo after; the layout
-      matches the mockup the operator approved; the live router fix of 2026-11-30 can be done in the dashboard
+      matches the mockup the operator approved (`docs/qa/h6-config-mockup.html`, 2026-11-30); the live router fix of 2026-11-30 can be done in the dashboard
       without typing.
 - [ ] One counted acceptance run on the 1.2.0 release candidate.
 

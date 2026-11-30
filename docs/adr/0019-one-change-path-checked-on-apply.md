@@ -1,6 +1,7 @@
 # ADR-0019: One change path, checked on apply, on every surface
 
-Status: proposed, 2026-11-30. Phase H6 (v1.2.0). Operator decision Q-SY-H6-GUI-1 (1a 2a 3a). Changes part of
+Status: accepted, 2026-11-30 (operator statement, with the layout of the approved mockup
+`docs/qa/h6-config-mockup.html`). Phase H6 (v1.2.0). Operator decision Q-SY-H6-GUI-1 (1a 2a 3a). Changes part of
 [ADR-0016](0016-trust-but-validate.md) ("What does not change") and widens the dashboard's fixed list of
 operations ([ADR-0009](0009-notifications-dashboard.md), M9 review) by this record, as ADR-0016 requires.
 
