@@ -813,7 +813,7 @@ def test_h6_wp5_v11_readiness_says_when_no_model_can_be_chosen(core: Core, clock
     assert core.manager._entry("router").status.value == "active"
 
 
-# --- H6 WP9b: the router reviews changes to its own state (ADR-0019) -----------------------------------------
+# --- H6 WP9b: the router reviews changes to its own state (ADR-0019) ----------------------------------------
 
 
 def _change(out: Any) -> dict[str, Any]:

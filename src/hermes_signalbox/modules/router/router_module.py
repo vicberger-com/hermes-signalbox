@@ -857,7 +857,7 @@ class RouterModule(StateTables):
             raise SignalboxError("check arguments must be one JSON object") from None
         if not isinstance(a, dict):
             raise SignalboxError("check arguments must be one JSON object")
-        consumer = str(a.get("consumer", ""))
+        consumer = str(a.get("consumer") or "")  # not .get(key, default): that form names a setting default
         findings: list[dict[str, str]] = []
         undo: list[dict[str, Any]] | None = []
         summary = f"{action}."
@@ -865,7 +865,9 @@ class RouterModule(StateTables):
         if action in ("pin", "auto"):
             old = self._row("pins", consumer)
             summary = (
-                f"Pin {consumer} to {a.get('id')}." if action == "pin" else f"Let the router choose for {consumer}."
+                f"Pin {consumer} to {a.get('id')}."
+                if action == "pin"
+                else f"Let the router choose for {consumer}."
             )
             if old is not None:
                 undo = [{"action": "pin", "args": {"consumer": consumer, "id": old}}]
