@@ -326,7 +326,7 @@ class ChangeDesk:
                                     read_only_only=True, audit=False)  # fmt: skip
                 if isinstance(answer, Mapping) and isinstance(answer.get("ok"), bool):
                     out[info.id] = (answer["ok"], _line(answer.get("reason", ""), 300))
-            except Exception:  # noqa: S112 - one module's broken answer must not stop the change
+            except Exception:  # noqa: S112 # nosec B112 - one module's broken answer must not stop the change
                 continue
         return out
 
