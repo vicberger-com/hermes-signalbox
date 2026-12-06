@@ -232,9 +232,12 @@ read; choosing one changes nothing.
 ### What the page cannot do
 
 The page can start and stop modules, set their start mode, run a module's actions that only read and need no
-values, show reports and acknowledge notices. It cannot grant or revoke permissions, install, update or remove a
-module, change settings, or run an action that changes anything: for those it shows the exact command, and they
-stay with you at a terminal or in a Hermes chat, so a web page can never widen what a module may do.
+values, show reports and acknowledge notices. Since 1.2 it can also change a module's settings, grant and revoke
+the permissions its manifest requests, and run its actions that change state, on the module screen's change form
+(ADR-0019). Every such change is checked first and shown to you; nothing changes until you press Apply, a high
+finding needs Apply anyway with a reason, and a critical one cannot be applied. Each applied change has an Undo,
+and Finish and review shows what the session did to security. The page cannot install, update or remove a module,
+change a sensitive setting, or grant anything a manifest does not request: for those it shows the exact command.
 
 ```text
 hermes-signalbox module grant inbox --capability core.read      (terminal)

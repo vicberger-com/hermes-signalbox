@@ -159,8 +159,9 @@ def test_h6_wp3_v_b_configuration_is_a_table_with_the_file_and_when_a_change_cou
     section = _by(_module_screen(_screen())["tree"], "section-configuration")
     text = _text(section)
     assert "Settings come from the [modules.router] table in C:/data/config.toml." in text
-    assert "A change takes effect when Hermes (or the Signalbox daemon) restarts." in text
-    [table] = _all(section, lambda n: n["type"] == "table")
+    # H6 WP10a: a setting is changed on this page now, through the check, and a running module restarts
+    assert "nothing changes until you apply what the check found" in text
+    table = _all(section, lambda n: n["type"] == "table")[0]  # the settings; the change form (WP10a) follows
     assert [
         _text(c) for c in _all(table, lambda n: n["type"] == "th" and n["props"].get("scope") == "col")
     ] == [
@@ -187,7 +188,8 @@ def test_h6_wp3_v_c_controls_run_only_the_allowed_action_and_show_every_command(
     )
     section = _by(out["tree"], "section-controls")
     assert _markers(section, "run-") == ["run-status"]  # pin changes state: no button
-    assert "Changes state: run it from a terminal or in chat." in _text(_by(section, "action-pin"))
+    # H6 WP10a: a change action is a form whose values become a pending change (checked, then applied)
+    assert _markers(section, "add-") == ["add-pin"]
     assert (
         _text(_by(section, "cmd-pin"))
         == "hermes signalbox module action router --action pin --arg consumer=CONSUMER"

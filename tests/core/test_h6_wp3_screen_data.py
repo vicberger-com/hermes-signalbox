@@ -395,7 +395,8 @@ def test_h6_wp3_c_configuration_rows_and_how_to_change_them() -> None:
     assert conf["file"] == "C:/data/config.toml"
     assert conf["note"] == (
         "Settings come from the [modules.router] table in C:/data/config.toml. "
-        "A change takes effect when Hermes (or the Signalbox daemon) restarts."
+        "Change a value below and press Check: nothing changes until you apply what the check found. "
+        "A running module restarts to use a new value."  # H6 WP10a
     )
     assert {
         "what": "Show these settings at a terminal",
@@ -409,7 +410,8 @@ def test_h6_wp3_d_controls_buttons_only_for_read_only_actions_without_values() -
     controls = _section(_screen(), "controls")
     status, pin, explain = controls["actions"]
     assert (status["button"], status["reason"]) == (True, "")
-    assert (pin["button"], pin["reason"]) == (False, "Changes state: run it from a terminal or in chat.")
+    # H6 WP10a: a change action is a form on the change path while the module runs
+    assert (pin["button"], pin["form"], pin["reason"]) == (False, True, "")
     assert (explain["button"], explain["reason"]) == (
         False,
         "Needs values: run it from a terminal or in chat.",

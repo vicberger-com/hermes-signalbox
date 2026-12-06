@@ -58,6 +58,19 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- The dashboard changes configuration (H6 WP10a, ADR-0019). The module screen's Configuration section has a
+  change form: a field for each setting that is not sensitive (a number, a choice, true or false, text or a
+  list), a checkbox for each permission the manifest requests, and the start mode. Controls has a form for each
+  action that changes state while the module runs. Edits only collect pending changes. **Check** sends each one to
+  `change check` and shows what it found; **Apply** consents to exactly those checks; a high finding needs
+  **Apply anyway** with a reason; a critical one leaves no Apply. Each applied change has an Undo, and **Finish
+  and review** shows the configuration session's security recap with an Undo for the whole session. A **Guided**
+  mode adds an explanation under each step; it never blocks. New routes: `POST /change/check`, `/change/apply`,
+  `/change/undo/{id}`, `/change/finish`, `/change/undo_session/{id}`, `GET /changes`, `/change/recap`.
+  **What you will notice:** the dashboard profile of the control API now serves the change operations, recorded
+  as **Dashboard** (SECURITY.md, "Known limits", updated). It still serves no grant, revoke or setting directly:
+  each arrives only as a check that a person then applies, and a removal cannot be checked there at all.
+  `config show --module` rows carry `sensitive`, and `minimum` and `maximum` where declared.
 - Module settings on the change path, and declared dependencies between modules (H6 WP9b-3, ADR-0019).
   `config set --module <id> --key <key> --value <value>` (or `--reset`) changes one declared setting, checked
   like any change against its declared type, range and choices. Signalbox writes `config.toml` itself: only that

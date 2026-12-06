@@ -142,8 +142,9 @@ def core(tmp_path: Path) -> Iterator[Core]:
     toml = toml.replace("[contributes]", 'optional = ["schedule"]\n[contributes]', 1)
     (d / "module.toml").write_text(toml + KNOB_TOML, encoding="utf-8")
     u = write_module(root, "user")
-    (u / "module.toml").write_text((u / "module.toml").read_text(encoding="utf-8") + 'depends_on = ["knob"]\n',
-                                   encoding="utf-8")  # fmt: skip
+    (u / "module.toml").write_text(
+        (u / "module.toml").read_text(encoding="utf-8") + 'depends_on = ["knob"]\n', encoding="utf-8"
+    )
     with Core(data_dir=tmp_path / "data", trusted_roots=[root], module_roots=[root], hosting=True) as c:
         c.run("module", "grant", {"id": "knob", "capability": "fs.read"}, actor="t")
         c.run("module", "activate", {"id": "knob"}, actor="t")
@@ -197,22 +198,30 @@ def level(core: Core) -> Any:
     return core.manager._entry("knob").instance.level
 
 
-# --- the control API's dashboard profile ---------------------------------------------------------------------
+# --- the control API's dashboard profile -------------------------------------------------------------------
 
 
-def test_h6_wp10_the_dashboard_profile_serves_the_change_operations_as_the_dashboard(server: ControlServer) -> None:
+def test_h6_wp10_the_dashboard_profile_serves_the_change_operations_as_the_dashboard(
+    server: ControlServer,
+) -> None:
     for verb in ("check", "apply", "undo", "list", "recap", "finish", "undo_session"):
         assert ("change", verb) in DASHBOARD_OPS
-        assert server.actor_for("change", verb, {}) == "dashboard"
+        params = {"op": "config set", "args": {}} if verb == "check" else {}
+        assert server.actor_for("change", verb, params) == "dashboard"
 
 
-def test_h6_wp10_grants_settings_and_removal_still_arrive_only_as_a_checked_change(server: ControlServer) -> None:
+def test_h6_wp10_grants_settings_and_removal_still_arrive_only_as_a_checked_change(
+    server: ControlServer,
+) -> None:
     for noun, verb in (("module", "grant"), ("module", "revoke"), ("module", "remove"), ("config", "set")):
         assert (noun, verb) not in DASHBOARD_OPS
         assert server.actor_for(noun, verb, {"id": "knob"}) is None
+    # and a removal cannot be checked from the dashboard either, so it cannot be applied there
+    assert server.actor_for("change", "check", {"op": "module remove", "args": {"id": "knob"}}) is None
+    assert server.actor_for("change", "check", {"op": "module grant", "args": {}}) == "dashboard"
 
 
-# --- the routes -----------------------------------------------------------------------------------------------
+# --- the routes --------------------------------------------------------------------------------------------
 
 
 def test_h6_wp10_a_setting_is_checked_then_applied_as_the_dashboard(api: Any, core: Core) -> None:
@@ -239,13 +248,18 @@ def test_h6_wp10_a_high_finding_needs_apply_anyway_with_a_reason(api: Any, core:
         assert refused.value.status_code == 400
     assert core.manager.info("knob").status.value == "active"
     again = check(api, "module deactivate", {"id": "knob"})
-    applied = run(api.change_apply(_Request({"check_id": again["check_id"], "apply_anyway": True,
-                                             "reason": "testing the page"})))  # fmt: skip
+    applied = run(
+        api.change_apply(
+            _Request({"check_id": again["check_id"], "apply_anyway": True, "reason": "testing the page"})
+        )
+    )
     assert applied["change"]["consent"] == "apply anyway"
     assert core.manager.info("knob").status.value != "active"
 
 
-def test_h6_wp10_a_change_action_goes_through_the_check_and_runs_as_the_dashboard(api: Any, core: Core) -> None:
+def test_h6_wp10_a_change_action_goes_through_the_check_and_runs_as_the_dashboard(
+    api: Any, core: Core
+) -> None:
     checked = check(api, "module action", {"id": "knob", "action": "rename", "args": {"label": "big"}})
     run(api.change_apply(_Request({"check_id": checked["check_id"]})))
     assert core.manager._entry("knob").instance.label == "big"
@@ -257,7 +271,9 @@ def test_h6_wp10_undo_and_the_session_recap_from_the_dashboard(api: Any, core: C
     listed = run(api.changes())
     assert listed["changes"][0]["id"] == applied["change"]["id"]
     recap = run(api.change_finish())
-    assert recap["session"] and [c["summary"] for c in recap["changes"]] == ["Set knob's level from its default to 6."]
+    assert recap["session"] and [c["summary"] for c in recap["changes"]] == [
+        "Set knob's level from its default to 6."
+    ]
     assert recap["view"]["title"].startswith("Configuration session")
     run(api.change_undo(applied["change"]["id"], _Request({})))
     assert level(core) == 3
@@ -291,14 +307,22 @@ def test_h6_wp10_ids_in_the_address_are_checked(api: Any, bad: str) -> None:
 
 
 def test_h6_wp10_every_change_route_is_a_guarded_write(api: Any) -> None:
+    from hermes_signalbox.api import DASHBOARD_CHANGES
+
+    assert api._PAGE_CHANGES == DASHBOARD_CHANGES  # the page and the core accept the same changes
     routes = api.router.routes
-    for path in ("/change/check", "/change/apply", "/change/undo/{change_id}", "/change/finish",
-                 "/change/undo_session/{session_id}"):  # fmt: skip
+    for path in (
+        "/change/check",
+        "/change/apply",
+        "/change/undo/{change_id}",
+        "/change/finish",
+        "/change/undo_session/{session_id}",
+    ):
         assert routes[("POST", path)], path  # the Sec-Fetch-Site guard
     assert ("GET", "/changes") in routes and ("GET", "/change/recap") in routes
 
 
-# --- the screen data ------------------------------------------------------------------------------------------
+# --- the screen data ---------------------------------------------------------------------------------------
 
 
 def _screen_of(core: Core) -> dict[str, Any]:
@@ -329,7 +353,10 @@ def test_h6_wp10_each_setting_says_how_it_is_edited(core: Core) -> None:
 
 def test_h6_wp10_permissions_and_start_mode_are_offered(core: Core) -> None:
     section = _section(_screen_of(core), "configuration")
-    assert [(p["capability"], p["granted"]) for p in section["permissions"]] == [("fs.read", True), ("schedule", False)]
+    assert [(p["capability"], p["granted"]) for p in section["permissions"]] == [
+        ("fs.read", True),
+        ("schedule", False),
+    ]
     assert section["mode"]["value"] == "manual"
     assert [c["key"] for c in section["mode"]["choices"]] == ["auto", "manual", "disabled"]
     assert "restarts" in section["note"]
