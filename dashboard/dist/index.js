@@ -565,6 +565,15 @@
     var results = useState({});   // action name -> { view } or { error }
     var copied = useState("");    // the command last put on the clipboard
     var picked = useState(null);  // H6 WP5: the Results section for a period the operator chose
+    // H6 WP10a (ADR-0019): the change form. Edits only collect pending changes; Check sends each to the core's
+    // change check and shows what it found; Apply consents to exactly those checks.
+    var edits = useState({});     // key -> { op, args, label }: the pending changes
+    var checked = useState(null); // { items: [{ key, label, check }] } or { error }
+    var reason = useState("");    // why a high finding is applied anyway
+    var applied = useState(null); // { changes: [public change], error }
+    var recap = useState(null);   // the recap from Finish and review, or { error }
+    var guided = useState(false); // Guided adds an explanation under each step; it never blocks
+    var drafts = useState({});    // action name -> { arg: value } typed into a change action's form
     var back = h("button", { type: "button", className: "sy-button", "data-sy": "back", onClick: props.back }, "\u2190 All modules");
     if (st.loading && !st.data) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Loading " + id }));
     if (st.error) return h("section", { className: "sy-screen" }, back, h(Status, { text: "Could not load " + id + ": " + st.error }));
@@ -614,6 +623,236 @@
         rs.command ? h(Commands, { key: "c", list: [{ what: "The same in a terminal", command: rs.command }], prefix: "results", copied: copied[1] }) : null];
     }
 
+    // --- H6 WP10a: the change form ------------------------------------------------------------------------
+    function setEdits(next) { edits[1](next); checked[1](null); } // an edit after a check needs a new check
+    function putEdit(key, change, drop) {
+      var next = Object.assign({}, edits[0]);
+      (drop || []).forEach(function (k) { delete next[k]; });
+      if (change) next[key] = change; else delete next[key];
+      setEdits(next);
+    }
+    function runChecks() {
+      var keys = Object.keys(edits[0]);
+      if (!keys.length) return;
+      var items = [];
+      var chain = Promise.resolve();
+      keys.forEach(function (k) {
+        var e = edits[0][k];
+        chain = chain.then(function () {
+          return api("/change/check", "POST", { op: e.op, args: e.args }).then(function (d) {
+            items.push({ key: k, label: e.label, check: d || {} });
+          });
+        });
+      });
+      chain.then(function () { checked[1]({ items: items }); reason[1](""); },
+        function (e) { checked[1]({ error: failure(e).text }); });
+    }
+    function verdict(c) {
+      var items = (c && c.items) || [];
+      var none = items.some(function (x) { return x.check.next === "none"; });
+      var anyway = items.some(function (x) { return x.check.next === "apply anyway"; });
+      return { none: none, anyway: anyway };
+    }
+    function applyChecks() {
+      var c = checked[0];
+      if (!c || !c.items) return;
+      var v = verdict(c);
+      var why = String(reason[0] || "").trim();
+      if (v.none || (v.anyway && why.length < 5)) return;
+      var done = [];
+      var chain = Promise.resolve();
+      c.items.forEach(function (x) {
+        chain = chain.then(function () {
+          var body = { check_id: x.check.check_id };
+          if (x.check.next === "apply anyway") { body.apply_anyway = true; body.reason = why; }
+          return api("/change/apply", "POST", body).then(function (d) { done.push((d && d.change) || {}); });
+        });
+      });
+      chain.then(function () {
+        applied[1]({ changes: done }); edits[1]({}); checked[1](null); reason[1](""); props.refresh();
+      }, function (e) {
+        applied[1]({ changes: done, error: failure(e).text }); checked[1](null); props.refresh();
+      });
+    }
+    function undoChange(changeId) {
+      api("/change/undo/" + encodeURIComponent(changeId), "POST", {}).then(function () {
+        var was = applied[0] || { changes: [] };
+        applied[1]({ changes: (was.changes || []).map(function (c) {
+          return c.id === changeId ? Object.assign({}, c, { undone: true, can_undo: false }) : c;
+        }) });
+        props.refresh();
+      }, function (e) { applied[1](Object.assign({}, applied[0], { error: failure(e).text })); });
+    }
+    function finishSession() {
+      api("/change/finish", "POST").then(function (d) { recap[1](d || {}); },
+        function (e) { recap[1]({ error: failure(e).text }); });
+    }
+    function undoSession(sessionId) {
+      api("/change/undo_session/" + encodeURIComponent(sessionId), "POST", {}).then(function () {
+        recap[1](null); applied[1](null); props.refresh();
+      }, function (e) { recap[1](Object.assign({}, recap[0], { error: failure(e).text })); });
+    }
+
+    var SEVERITY = { info: "Note", warning: "Warning", high: "High", critical: "Critical" };
+    function guide(key, text) {
+      return guided[0] ? h("p", { key: "g-" + key, className: "sy-help", "data-sy": "guide-" + key }, text) : null;
+    }
+    function settingField(r) {
+      var e = r.edit;
+      var pend = edits[0]["config:" + r.key];
+      var value = pend && pend.args && pend.args.value !== undefined ? String(pend.args.value) : String(e.value);
+      function changed(ev) {
+        var v = String(ev && ev.target ? ev.target.value : "");
+        if (v === String(e.value)) putEdit("config:" + r.key, null);
+        else putEdit("config:" + r.key, { op: "config set", args: { module: id, key: r.key, value: v },
+          label: "Set " + r.key + " from " + r.value + " to " + v });
+      }
+      var common = { "data-sy": "set-" + r.key, "aria-label": r.key, value: value, onChange: changed };
+      if (e.kind === "boolean" || e.kind === "choice") {
+        var options = e.kind === "boolean" ? ["true", "false"] : (e.choices || []);
+        return h("select", common, options.map(function (o) { return h("option", { key: o, value: o }, String(o)); }));
+      }
+      if (e.kind === "number") {
+        return h("input", Object.assign({ type: "number", min: e.minimum, max: e.maximum, size: 6 }, common));
+      }
+      return h("input", Object.assign({ type: "text", size: 30, placeholder: e.kind === "list" ? "a, b, c" : "" }, common));
+    }
+    function changeForm(x) {
+      var rows = (x.rows || []).filter(function (r) { return r && r.key; });
+      var perms = x.permissions || [];
+      var mode = x.mode || {};
+      var pendingMode = edits[0].mode;
+      var keys = Object.keys(edits[0]);
+      var c = checked[0];
+      var v = verdict(c);
+      var why = String(reason[0] || "");
+      var rc = recap[0];
+      return h("div", { key: "form", className: "sy-change-form", "data-sy": "change-form" },
+        h("h4", null, "Change"),
+        h("div", { className: "sy-bar", role: "group", "aria-label": "How the form explains itself" },
+          h("button", { type: "button", className: "sy-button", "aria-pressed": guided[0] ? "false" : "true",
+            "data-sy": "mode-direct", onClick: function () { guided[1](false); } }, "Direct"),
+          h("button", { type: "button", className: "sy-button", "aria-pressed": guided[0] ? "true" : "false",
+            "data-sy": "mode-guided", onClick: function () { guided[1](true); } }, "Guided"),
+          h("span", { className: "sy-desc" }, "Guided adds an explanation under each step; it never blocks.")),
+        rows.length ? h("div", { "data-sy": "edit-settings" },
+          guide("settings", "Each value is checked against what " + id + " declares before anything changes. A running module restarts to use a new value; Undo puts the old one back."),
+          h("table", { className: "sy-table" },
+            h("thead", null, h("tr", null, ["Setting", "New value", ""].map(function (t) { return h("th", { key: t, scope: "col" }, t); }))),
+            h("tbody", null, rows.map(function (r) {
+              return h("tr", { key: r.key },
+                h("td", null, String(r.key), guided[0] ? h("span", { className: "sy-desc" }, String(r.meaning || "")) : null),
+                h("td", null, r.edit ? settingField(r) :
+                  h("span", { className: "sy-reason", "data-sy": "set-reason-" + r.key }, String(r.edit_reason || ""))),
+                h("td", null, r.edit && r.source === "config.toml" ? h("button", { type: "button", className: "sy-button",
+                  "data-sy": "reset-" + r.key, onClick: function () {
+                    putEdit("config:" + r.key, { op: "config set", args: { module: id, key: r.key, reset: true },
+                      label: "Reset " + r.key + " to its default (" + r.default + ")" });
+                  } }, "Use default") : null));
+            })))) : null,
+        perms.length ? h("fieldset", { "data-sy": "edit-permissions" },
+          h("legend", null, "Permissions"),
+          guide("permissions", "A permission lets " + id + " do one kind of thing. Only what its manifest requests can be granted; a wide one is a warning and raises an Inbox notice."),
+          perms.map(function (p) {
+            var cap = p.capability;
+            var pend = edits[0]["grant:" + cap] ? true : edits[0]["revoke:" + cap] ? false : null;
+            return h("label", { key: cap, className: "sy-check" },
+              h("input", { type: "checkbox", "data-sy": "perm-" + cap, checked: pend === null ? !!p.granted : pend,
+                onChange: function (ev) {
+                  var want = !!(ev && ev.target && ev.target.checked);
+                  if (want === !!p.granted) { putEdit("grant:" + cap, null, ["revoke:" + cap]); return; }
+                  putEdit((want ? "grant:" : "revoke:") + cap, { op: want ? "module grant" : "module revoke",
+                    args: { id: id, capability: cap }, label: (want ? "Grant " : "Revoke ") + p.label + " (" + cap + ")" },
+                    [(want ? "revoke:" : "grant:") + cap]);
+                } }), " ", String(p.label), " ", h("code", null, String(cap)));
+          })) : null,
+        (mode.choices || []).length ? h("label", { className: "sy-bar" }, "Start mode ",
+          h("select", { "data-sy": "edit-mode", value: pendingMode ? pendingMode.args.mode : String(mode.value || ""),
+            onChange: function (ev) {
+              var m = String(ev && ev.target ? ev.target.value : "");
+              var choice = (mode.choices || []).filter(function (o) { return o.key === m; })[0];
+              if (m === mode.value) putEdit("mode", null);
+              else putEdit("mode", { op: "module mode", args: { id: id, mode: m }, label: "Start mode: " + (choice ? choice.label : m) });
+            } }, (mode.choices || []).map(function (o) { return h("option", { key: o.key, value: o.key }, String(o.label)); })),
+          guide("mode", "Auto starts the module when Signalbox starts; Manual only when you start it; Disabled never.")) : null,
+        h("div", { className: "sy-pending", "data-sy": "pending" },
+          h("h4", null, "Pending changes"),
+          keys.length ? h("ul", null, keys.map(function (k) {
+            return h("li", { key: k }, String(edits[0][k].label), " ",
+              h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "drop-" + k,
+                onClick: function () { putEdit(k, null); } }, "Remove"));
+          })) : h("p", { className: "sy-empty" }, "No pending changes."),
+          h("p", { className: "sy-help" }, "Nothing changes until the check has run and you press Apply."),
+          guide("pending", "Check shows what each change would do and anything risky. Warnings apply and raise an Inbox notice; a high finding needs Apply anyway with a reason; a critical one cannot be applied."),
+          h("div", { className: "sy-bar" },
+            h("button", { type: "button", className: "sy-button", "data-sy": "check", "aria-disabled": keys.length ? "false" : "true",
+              onClick: runChecks }, "Check"),
+            h("button", { type: "button", className: "sy-button", "data-sy": "discard", onClick: function () { setEdits({}); } }, "Discard"),
+            h("button", { type: "button", className: "sy-button", "data-sy": "finish", onClick: finishSession }, "Finish and review"))),
+        c ? h("div", { className: "sy-checks", "data-sy": "checks" },
+          c.error ? h("p", { role: "alert", className: "sy-error" }, "Refused: " + c.error) : [
+            h("ul", { key: "i" }, (c.items || []).map(function (it) {
+              var found = it.check.findings || [];
+              return h("li", { key: it.key }, h("strong", null, String(it.check.summary || it.label)),
+                found.length ? h("ul", null, found.map(function (f, i) {
+                  return h("li", { key: i, className: "sy-sev-" + f.severity },
+                    (SEVERITY[f.severity] || "Note") + ": " + String(f.message || "") + (f.fix ? " " + String(f.fix) : ""));
+                })) : h("span", { className: "sy-desc" }, "Nothing to note."));
+            })),
+            v.none ? h("p", { key: "n", role: "alert", className: "sy-error" }, "A critical finding: this cannot be applied. Remove that change, or fix what the check names.") :
+              h("div", { key: "a", className: "sy-bar" },
+                v.anyway ? h("label", null, "Reason for applying anyway (kept in the audit log and the recap) ",
+                  h("input", { type: "text", size: 40, "data-sy": "reason", value: why,
+                    onChange: function (ev) { reason[1](String(ev && ev.target ? ev.target.value : "")); } })) : null,
+                h("button", { type: "button", className: "sy-button", "data-sy": "apply",
+                  "aria-disabled": v.anyway && why.trim().length < 5 ? "true" : "false", onClick: applyChecks },
+                  v.anyway ? "Apply anyway" : "Apply"))]) : null,
+        applied[0] ? h("div", { className: "sy-applied", "data-sy": "applied" },
+          h("h4", null, "Applied"),
+          h("ul", null, (applied[0].changes || []).map(function (ch) {
+            return h("li", { key: ch.id }, String(ch.summary || ""), ch.undone ? " (undone)" : "",
+              ch.can_undo ? h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "undo-" + ch.id,
+                onClick: function () { undoChange(ch.id); } }, "Undo") : null);
+          })),
+          applied[0].error ? h("p", { role: "alert", className: "sy-error" }, "Refused: " + applied[0].error) : null) : null,
+        rc ? h("div", { className: "sy-recap", "data-sy": "recap" },
+          rc.error ? h("p", { role: "alert", className: "sy-error" }, "Refused: " + rc.error) : [
+            h("h4", { key: "t" }, String((rc.view && rc.view.title) || "Configuration session " + (rc.session || ""))),
+            h("ul", { key: "c" }, (rc.changes || []).map(function (ch, i) {
+              return h("li", { key: ch.id || i }, formatWhen(ch.at) + ", " + String(ch.actor || "") + ": " + String(ch.summary || ch.op || "") + (ch.undone ? " (undone)" : ""));
+            })),
+            [["widened", "Wider than before"], ["narrowed", "Narrower than before"], ["running", "Modules started or stopped"], ["routing", "Routing"]].map(function (g) {
+              var lines = ((rc.security || {})[g[0]]) || [];
+              return lines.length ? h("div", { key: g[0] }, h("strong", null, g[1]), h("ul", null, lines.map(function (l, i) { return h("li", { key: i }, String(l)); }))) : null;
+            }),
+            (rc.applied_anyway || []).map(function (a, i) {
+              return h("p", { key: "aa" + i }, "Applied anyway: " + String(a.summary || "") + " Reason: " + String(a.reason || ""));
+            }),
+            rc.undo && rc.undo.session && rc.session ? h("button", { key: "u", type: "button", className: "sy-button", "data-sy": "undo-session",
+              onClick: function () { undoSession(rc.session); } }, "Undo the whole session") : null]) : null);
+    }
+
+    function actionForm(a) {
+      var mine = drafts[0][a.name] || {};
+      return h("span", { className: "sy-cmdrow", "data-sy": "form-" + a.name },
+        (a.args || []).map(function (arg) {
+          return h("label", { key: arg.name }, String(arg.name) + " ",
+            h("input", { type: "text", size: 16, "data-sy": "arg-" + a.name + "-" + arg.name, value: String(mine[arg.name] || ""),
+              "aria-label": a.name + " " + arg.name, onChange: function (ev) {
+                var next = Object.assign({}, drafts[0]);
+                next[a.name] = Object.assign({}, mine);
+                next[a.name][arg.name] = String(ev && ev.target ? ev.target.value : "");
+                drafts[1](next);
+              } }));
+        }),
+        h("button", { type: "button", className: "sy-button", "data-sy": "add-" + a.name, onClick: function () {
+          var values = Object.assign({}, mine);
+          var shown = Object.keys(values).map(function (k) { return k + "=" + values[k]; }).join(", ");
+          putEdit("action:" + a.name, { op: "module action", args: { id: id, action: a.name, args: values },
+            label: a.name + (shown ? " (" + shown + ")" : "") });
+        } }, "Add to changes"));
+    }
+
     function runAction(name) {
       api(base + "/actions/" + encodeURIComponent(name)).then(function (d) {
         var next = Object.assign({}, results[0]);
@@ -644,6 +883,7 @@
       if (x.key === "configuration") {
         return [h("p", { key: "n", className: "sy-help" }, String(x.note || "")), h("div", { key: "t" }, settingsTable(x)),
           (x.undeclared || []).length ? h("p", { key: "u", className: "sy-desc" }, "Set in config.toml but not declared by the module: " + x.undeclared.join(", ")) : null,
+          changeForm(x),
           h(Commands, { key: "c", list: x.commands, prefix: "config", copied: copied[1] })];
       }
       if (x.key === "controls") {
@@ -664,7 +904,7 @@
               h("strong", null, String(a.name)), " ",
               h("span", { className: "sy-desc" }, String(a.meaning || "") + (a.changes_state === true ? " Changes state." : a.changes_state === false ? " Only reads." : "")),
               a.button ? h("button", { type: "button", className: "sy-button", "data-sy": "run-" + a.name, "aria-label": "Run " + a.name,
-                onClick: function () { runAction(a.name); } }, "Run") : h("span", { className: "sy-reason" }, String(a.reason || "")),
+                onClick: function () { runAction(a.name); } }, "Run") : a.form ? actionForm(a) : h("span", { className: "sy-reason" }, String(a.reason || "")),
               h(Command, { text: String(a.command), marker: "cmd-" + a.name, copyMarker: a.name, copied: copied[1] }),
               h(Command, { text: String(a.chat), marker: "chat-" + a.name, copyMarker: "chat-" + a.name, copied: copied[1] }),
               done && done.error ? h("p", { role: "alert", className: "sy-error", "data-sy": "result-" + a.name }, "Refused: " + done.error) :

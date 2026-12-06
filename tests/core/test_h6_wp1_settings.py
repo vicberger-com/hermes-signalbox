@@ -184,7 +184,8 @@ def test_h6_wp1_g_settings_in_effect_name_value_default_and_source() -> None:
     by_key = {r["key"]: r for r in rows}
     assert by_key["days"] == {
         "key": "days", "type": "integer", "value": 30, "default": 90, "source": "config.toml",
-        "meaning": "Meaning of days.", "range": "7 to 3650",
+        "meaning": "Meaning of days.", "range": "7 to 3650", "minimum": 7, "maximum": 3650,
+        "sensitive": False,  # H6 WP10a: a form needs the bounds and whether to offer a field
     }  # fmt: skip
     assert by_key["cache"]["value"] == "Hermes's models.dev cache"
     assert by_key["cache"]["source"] == "default"

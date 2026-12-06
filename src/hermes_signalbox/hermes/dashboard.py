@@ -15,6 +15,7 @@ import functools
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar, cast
 
@@ -319,6 +320,48 @@ SECTIONS = (
 )
 REPORT_KINDS = ("health", "usage", "security", "changes")
 RESTART_NOTE = "A change takes effect when Hermes (or the Signalbox daemon) restarts."
+# H6 WP10a (ADR-0019, Q-SY-H6-WP9b3-1): a module setting changed here is checked first, and a running module
+# restarts to use it
+CHANGE_NOTE = (
+    "Change a value below and press Check: nothing changes until you apply what the check found. A running "
+    "module restarts to use a new value."
+)
+
+
+def _edit(s: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    """How the module screen edits one declared setting: the kind of field and the value it starts with, or
+    no field and why (a sensitive setting stays a hand edit, so its value is never sent through the page)."""
+    if s.get("sensitive"):
+        return None, "Sensitive: set it in config.toml by hand, so its value never passes through this page."
+    kind, value = str(s.get("type") or ""), s.get("value")
+    if kind == "boolean":
+        return {"kind": "boolean", "value": "true" if value is True else "false"}, ""
+    if kind == "integer":
+        edit: dict[str, Any] = {"kind": "number", "value": "" if value is None else str(value)}
+        for bound in ("minimum", "maximum"):
+            if s.get(bound) is not None:
+                edit[bound] = s[bound]
+        return edit, ""
+    if kind == "list":
+        return {"kind": "list", "value": ", ".join(str(v) for v in _list(value))}, ""
+    if s.get("choices"):
+        return {
+            "kind": "choice",
+            "value": str(value or ""),
+            "choices": [str(c) for c in _list(s["choices"])],
+        }, ""
+    if kind == "string":
+        return {"kind": "text", "value": "" if value is None else str(value)}, ""
+    return None, "This setting's type is not known to this page: change it at a terminal."
+
+
+def _permissions(show: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The capabilities the module's manifest requests, each with its label and whether it is granted."""
+    granted = {str(c) for c in _list(show.get("granted"))}
+    return [
+        {"capability": str(c), "label": labels.capability(str(c)), "granted": str(c) in granted}
+        for c in _list(show.get("requested"))
+    ]
 
 
 def _map(value: object) -> Mapping[str, Any]:
@@ -350,12 +393,16 @@ def panel_view(data: object, module_id: str) -> dict[str, Any]:
 def _action_row(module_id: str, a: Mapping[str, Any], running: bool) -> dict[str, Any]:
     args = [x for x in _list(a.get("args")) if isinstance(x, Mapping)]
     command = str(a.get("command") or f"module action {module_id} --action {a.get('name', '')}")
+    form = False
     if a.get("model") is None:
         reason = (
             "The module does not say whether this action changes anything: run it from a terminal or in chat."
         )
     elif a.get("changes_state"):
-        reason = "Changes state: run it from a terminal or in chat."
+        # H6 WP10a (ADR-0019): a change action is a form whose values become a pending change, checked
+        # and applied like any other
+        form = running
+        reason = "" if running else "The module is not running."
     elif not a.get("model"):
         reason = "Not open to the dashboard: run it from a terminal or in chat."
     elif any(x.get("required") for x in args):
@@ -371,7 +418,8 @@ def _action_row(module_id: str, a: Mapping[str, Any], running: bool) -> dict[str
         "args": [{k: x.get(k) for k in ("name", "type", "meaning", "required")} for x in args],
         "command": PREFIX + command,
         "chat": CHAT + command,
-        "button": not reason,
+        "button": not reason and not form,
+        "form": form,
         "reason": reason,
     }
 
@@ -555,6 +603,58 @@ def _results_section(module_id: str, results: object, period: str) -> dict[str, 
     return section
 
 
+_SECURITY_HEADINGS = (
+    ("widened", "Wider than before"), ("narrowed", "Narrower than before"),
+    ("running", "Modules started or stopped"), ("routing", "Routing"),
+)  # fmt: skip
+
+
+@_cleaned
+def recap_view(recap: object) -> dict[str, Any]:
+    """H6 WP10a (ADR-0019): a configuration session's security recap as the page lays it out: a title, each
+    change with when and by whom, what the session did to security under its headings, every "apply anyway"
+    with its reason, and whether the session can be undone as a whole."""
+    r = _map(recap)
+    changes = [c for c in _list(r.get("changes")) if isinstance(c, Mapping)]
+    count = f"{len(changes)} change" + ("" if len(changes) == 1 else "s")
+    state = "open" if r.get("open") else f"ended ({r.get('ended_by') or 'finished'})"
+    security = _map(r.get("security"))
+    groups = [
+        {"title": title, "lines": [str(x) for x in _list(security.get(key))]}
+        for key, title in _SECURITY_HEADINGS
+        if _list(security.get(key))
+    ]
+    return {
+        "title": f"Configuration session {r.get('session') or ''}, {state}: {count}",
+        "changes": [
+            {
+                "id": str(c.get("id", "")),
+                "when": _at(c.get("at")),
+                "who": labels.actor(str(c.get("actor", ""))),
+                "text": str(c.get("summary") or c.get("op") or ""),
+                "undone": bool(c.get("undone")),
+                "can_undo": bool(c.get("can_undo")),
+            }
+            for c in changes
+        ],
+        "security": groups,
+        "unchanged": "What modules may do did not change." if not groups else "",
+        "applied_anyway": [
+            f"{a.get('summary', '')} Reason: {a.get('reason', '')}"
+            for a in _list(r.get("applied_anyway"))
+            if isinstance(a, Mapping)
+        ],
+        "can_undo_session": bool(_map(r.get("undo")).get("session")),
+    }
+
+
+def _at(at: object) -> str:
+    try:
+        return datetime.fromtimestamp(float(at)).strftime("%Y-%m-%d %H:%M")  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "unknown time"
+
+
 @_cleaned
 def results_view(module_id: str, results: object) -> dict[str, Any]:
     """The Results section alone, for a period the operator picks on the module screen (H6 WP5)."""
@@ -590,7 +690,7 @@ def module_screen(
     for s in _list(conf.get("settings")):
         if not isinstance(s, Mapping):
             continue
-        row = {
+        row: dict[str, Any] = {
             "key": str(s.get("key", "")),
             "value": _text(s.get("value")),
             "default": _text(s.get("default")),
@@ -600,19 +700,31 @@ def module_screen(
         for extra in ("range", "choices"):
             if s.get(extra):
                 row[extra] = _text(s[extra])
+        row["edit"], reason = _edit(s)
+        if reason:
+            row["edit_reason"] = reason
         rows.append(row)
     config_file = str(conf.get("config_file") or "config.toml")
     configuration: dict[str, Any] = {
         "rows": rows,
         "undeclared": [str(k) for k in _list(conf.get("undeclared"))],
         "file": config_file,
-        "note": f"Settings come from the [modules.{module_id}] table in {config_file}. {RESTART_NOTE}",
+        "note": f"Settings come from the [modules.{module_id}] table in {config_file}. {CHANGE_NOTE}",
         "commands": [
             {
                 "what": "Show these settings at a terminal",
                 "command": PREFIX + f"config show --module {module_id}",
             }
         ],
+        "permissions": _permissions(shown),
+        "mode": {
+            "value": str(shown.get("mode") or ""),
+            "choices": [
+                {"key": k, "label": labels.MODES[k].label}
+                for k in ("auto", "manual", "disabled")
+                if k in labels.MODES
+            ],
+        },
     }
     if not rows:
         configuration["empty"] = f"{module_id} declares no settings."

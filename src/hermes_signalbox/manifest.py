@@ -416,11 +416,13 @@ def settings_in_effect(
             "default": default,
             "source": "config.toml" if is_set else "default",
             "meaning": spec.meaning,
+            "sensitive": spec.sensitive,  # H6 WP10a: a surface offers no field for it
         }
         if spec.minimum is not None or spec.maximum is not None:
             low = "any" if spec.minimum is None else str(spec.minimum)
             high = "any" if spec.maximum is None else str(spec.maximum)
             row["range"] = f"{low} to {high}"
+            row["minimum"], row["maximum"] = spec.minimum, spec.maximum
         if spec.choices:
             row["choices"] = list(spec.choices)
         rows.append(row)
