@@ -20,7 +20,7 @@ request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 [contributes]
 hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
 commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
-            "readiness"]
+            "readiness", "check"]
 panels = ["router.status"]
 log_streams = ["router"]
 
@@ -77,6 +77,13 @@ args.paid_requests_per_day = { type = "integer", meaning = "From 0 to 1000000; 0
 meaning = "End a cool-down early, so the model or scope is tried again."
 changes_state = true
 args.id = { type = "string", meaning = "The model or scope that is cooling down, as status shows it.", required = true }
+
+[actions.check]
+meaning = "Review a change to pins, paid rules or the paid budget before it is applied: what it does, whether it can spend money, how to undo it."
+changes_state = false
+model = true
+args.action = { type = "string", meaning = "The router action to review, such as budget.", required = true }
+args.args = { type = "string", meaning = "Its arguments, as one JSON object.", required = true }
 
 [settings.consumer]
 type = "string"

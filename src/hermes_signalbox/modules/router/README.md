@@ -119,10 +119,20 @@ or the resources module is not running. The supervisor turns a "not ok" into the
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness` | yes |
+| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `check {action, args}` | yes |
 | Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}` | no |
 | Panel | `router.status` | |
 | Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `hard_stop` (false) | |
+
+Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the six change
+actions. A paid rule or a higher budget is a warning when paid models can then actually be used (the
+`llm.paid` grant, a rule and a budget above 0 all present). Otherwise the check notes what is still missing.
+Pins, rules and the budget can be undone with `change undo <id>`. A cleared cool-down cannot be put back.
+
+`hard_stop` stays off by default (operator decision Q-SY-H6-SD-1, 2026-12-06,
+`docs/qa/23-h6-secure-defaults.md`). With it off, a request the router cannot place goes out with the model Hermes
+chose, and that model may be a paid one. Signalbox itself sends nothing paid until you grant `llm.paid` and set a
+rule and a budget.
 
 Capabilities: `hermes.hooks` and `ui.panel` (required to start); `llm.free`, `llm.paid` (optional in the
 manifest, so auto-start does not wait for them, and checked on every request: without `llm.free` no free or

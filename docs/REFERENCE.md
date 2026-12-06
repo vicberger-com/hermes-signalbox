@@ -45,8 +45,8 @@ Inbox notice); a high finding stops the change until it is repeated with `--appl
 critical finding is refused (exit 3). The result carries `change`: its id, what the check found and whether it
 can be undone (`change undo <id>`). Each applied change is audited as `change.applied` beside the record of its
 effect; a refused one as `change.refused` (a refused grant keeps `policy.grant_refused`). A module reviews changes
-to its own state through a read-only `check` action; in 1.2 the resources module has one, and changes to other
-modules are applied as asked and say they cannot be undone from Signalbox.
+to its own state through a read-only `check` action. In 1.2 the resources and router modules have one. Changes to
+other modules are applied as asked, and the result says they cannot be undone from Signalbox.
 
 CLI exit codes: 0 success; 1 operation error, or a result that reports failure (`status: failed`, `ok: false`);
 2 usage error (an unknown name or an invalid value, including an unknown capability name); 3 refused by policy

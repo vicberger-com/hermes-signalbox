@@ -21,6 +21,7 @@ Settings, ``[modules.router]``::
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import secrets as _random
 import threading
@@ -126,7 +127,7 @@ class RouterModule(StateTables):
              ("chosen", text), ("cost_class", text), ("reason", text)],
             primary_key=["id"],
         )  # fmt: skip
-        read_only = {"status", "explain", "results", "readiness"}
+        read_only = {"status", "explain", "results", "readiness", "check"}
         params: dict[str, dict[str, type]] = {
             "status": {},
             "explain": {"tokens": int, "tools": bool, "vision": bool, "consumer": str},
@@ -138,6 +139,7 @@ class RouterModule(StateTables):
             "cooldown_clear": {"id": str},
             "results": {"since": int, "until": int},
             "readiness": {},
+            "check": {"action": str, "args": str},
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
@@ -816,3 +818,83 @@ class RouterModule(StateTables):
         with self._fast:
             self._cool_mem.pop(id, None)
         return {"cleared": id}
+
+    # --- H6 WP9b: reviewing a change before it is applied (ADR-0019) ---------------------------------------
+
+    @staticmethod
+    def _finding(severity: str, code: str, message: str, fix: str = "") -> dict[str, str]:
+        return {"severity": severity, "code": code, "message": message, "fix": fix}
+
+    def _row(self, table: str, consumer: str) -> str | None:
+        rows = self._q(f"SELECT * FROM {self._t(table)} WHERE consumer = ?", (consumer,))  # nosec B608
+        return str(rows[0][1]) if rows else None
+
+    def _can_spend(self, rules: int, budget: int) -> list[dict[str, str]]:
+        """Would paid models be used after the change? Paid needs the grant, a rule and a budget above 0."""
+        missing = [
+            name
+            for name, ok in (("the llm.paid grant", self.ctx.has("llm.paid")), ("a paid rule", rules > 0),
+                             ("a daily paid budget above 0", budget > 0))
+            if not ok
+        ]  # fmt: skip
+        if missing:
+            return [self._finding(
+                "info", "paid_inactive",
+                f"Nothing goes out paid yet: paid models also need {' and '.join(missing)}.",
+            )]  # fmt: skip
+        return [self._finding(
+            "warning", "paid",
+            f"Paid models may now be used, up to {budget} paid requests a day. They cost money.",
+            "Lower the budget or remove the rule if this was not meant.",
+        )]  # fmt: skip
+
+    def check(self, action: str, args: str) -> dict[str, Any]:
+        """What ``action`` with ``args`` would do to the router's own state, whether it can spend money, and
+        how to put it back. Reads only (ADR-0019). Invalid arguments are left to the action itself."""
+        try:
+            a = json.loads(args) if args else {}
+        except ValueError:
+            raise SignalboxError("check arguments must be one JSON object") from None
+        if not isinstance(a, dict):
+            raise SignalboxError("check arguments must be one JSON object")
+        consumer = str(a.get("consumer") or "")  # not .get(key, default): that form names a setting default
+        findings: list[dict[str, str]] = []
+        undo: list[dict[str, Any]] | None = []
+        summary = f"{action}."
+        rules = len(self._q(f"SELECT consumer FROM {self._t('rules')}"))  # nosec B608
+        if action in ("pin", "auto"):
+            old = self._row("pins", consumer)
+            summary = (
+                f"Pin {consumer} to {a.get('id')}."
+                if action == "pin"
+                else f"Let the router choose for {consumer}."
+            )
+            if old is not None:
+                undo = [{"action": "pin", "args": {"consumer": consumer, "id": old}}]
+            elif action == "pin":
+                undo = [{"action": "auto", "args": {"consumer": consumer}}]
+        elif action in ("rule_add", "rule_remove"):
+            old = self._row("rules", consumer)
+            if action == "rule_add":
+                summary = f"Allow paid models for {consumer} from size class {a.get('min_tier')}."
+                undo = [{"action": "rule_remove", "args": {"consumer": consumer}}]
+                findings += self._can_spend(rules + (0 if old else 1), self._budget())
+            else:
+                summary = f"Remove {consumer}'s paid rule; none of its requests go out paid."
+            if old is not None:
+                undo = [{"action": "rule_add", "args": {"consumer": consumer, "min_tier": old}}]
+        elif action == "budget":
+            old_budget, new = self._budget(), a.get("paid_requests_per_day")
+            summary = f"Set the paid budget from {old_budget} to {new} requests a day."
+            undo = [{"action": "budget", "args": {"paid_requests_per_day": old_budget}}]
+            if isinstance(new, int) and new > old_budget:
+                findings += self._can_spend(rules, new)
+        elif action == "cooldown_clear":
+            summary = f"End {a.get('id')}'s cool-down."
+            undo = None
+            findings.append(self._finding(
+                "info", "cooldown_cleared",
+                "The model is tried again at once. A cool-down cannot be put back; it starts again if the "
+                "model fails again.",
+            ))  # fmt: skip
+        return {"summary": summary, "findings": findings, "undo": undo}
