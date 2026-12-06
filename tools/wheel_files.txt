@@ -96,6 +96,7 @@ hermes_signalbox/schedule.py
 hermes_signalbox/scheduler.py
 hermes_signalbox/schemas/module.schema.json
 hermes_signalbox/secrets.py
+hermes_signalbox/sessions.py
 hermes_signalbox/state.py
 hermes_signalbox/trim.py
 hermes_signalbox/updates.py

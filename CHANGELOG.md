@@ -58,6 +58,19 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- Configuration sessions and the security recap (H6 WP9b-2, ADR-0019). A run of changes is one configuration
+  session: it starts with the first change and ends with `change finish` ("Finish and review") or after 30
+  minutes without a change. `change recap` says, for someone who does not remember each step, every change with
+  when and by whom; what the session did to security as a before and after (grants, modules started or stopped,
+  the router's paid budget, rules and pins); every finding and every "apply anyway" with its reason; and how to
+  undo each change or the whole session. New commands: `change list`, `change recap [--session <id> | --since
+  <time>]`, `change finish` and `change undo_session <id>`, which undoes a session newest first, or nothing
+  when one of its changes cannot be undone. The changes report lists the recent sessions. The model can use
+  none of them.
+  **What you will notice:** a session that widened what a module may do raises the Inbox notice
+  "Configuration session widened what modules may do", and one that used "apply anyway" raises "Configuration
+  session used apply anyway", each naming the session. An action a module declares with `changes_state = false`
+  is no longer recorded as a change, even when only the operator may run it (the Inbox's `list` was).
 - Secure-defaults review (`docs/qa/23-h6-secure-defaults.md`): every default of the core and the 12 bundled
   modules is listed with whether it is the safe choice. The operator kept the four that needed a decision
   (router `hard_stop = false`, meter 90-day retention, the scanner's downloaded semgrep rule set, a typed

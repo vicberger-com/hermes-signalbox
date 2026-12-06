@@ -434,6 +434,7 @@ class Core:
             if self._closed:
                 return
             self.manager.tick()
+            self.changes.sessions.tick()  # H6 WP9b-2: an idle configuration session ends by itself
             for metric, value in capacity_metrics(self.data_dir).items():
                 self.scheduler.observe(metric, value)
 

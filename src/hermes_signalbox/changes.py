@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from hermes_signalbox.capabilities import CORE_ACTOR
 from hermes_signalbox.errors import CapabilityDenied, SignalboxError, UsageError
 from hermes_signalbox.labels import CAPABILITIES
+from hermes_signalbox.sessions import SESSION_IDLE_S, Sessions
 
 if TYPE_CHECKING:
     from hermes_signalbox.core import Core
@@ -52,6 +53,7 @@ MAX_REASON = 300
 _STORE = "#changes"  # kv owner for change records; '#' cannot start a module id
 _TEXT = {"summary": 300, "message": 400, "fix": 300, "code": 40}
 MODEL_ACTOR = "hermes"
+__all__ = ["SESSION_IDLE_S", "ChangeDesk"]
 
 _clock: Callable[[], float] = time.time
 
@@ -120,6 +122,7 @@ class ChangeDesk:
     def __init__(self, core: Core) -> None:
         self.core = core
         self._checks: dict[str, tuple[Plan, str, float]] = {}
+        self.sessions = Sessions(self)  # H6 WP9b-2: a run of changes is one configuration session
 
     # --- which operations are changes ---------------------------------------------------------------------
 
@@ -128,9 +131,18 @@ class ChangeDesk:
             return False
         if (noun, verb) == ("module", "action"):
             try:
-                return not self.core.actions.get(str(clean["id"]), str(clean["action"])).read_only
+                action = self.core.actions.get(str(clean["id"]), str(clean["action"]))
             except SignalboxError:
                 return False  # unknown action: the operation itself says so
+            # H6 WP9b-2: the declared ``changes_state`` decides (ADR-0017). ``read_only`` says whether the
+            # model may call an action, so an operator-only read (the Inbox's ``list``) was recorded as a
+            # change and opened a configuration session. Without a declaration the registration decides, as
+            # before. A module that declares a change as a read gains nothing it could not with ``read_only``.
+            with contextlib.suppress(SignalboxError):
+                declared = self.core.manager.manifest(str(clean["id"])).actions.get(str(clean["action"]))
+                if declared is not None:
+                    return bool(declared.changes_state)
+            return not action.read_only
         return True
 
     # --- planning (no side effects) -----------------------------------------------------------------------
@@ -430,9 +442,10 @@ class ChangeDesk:
 
         how, reason = self._consent(plan, consent, public, actor)
         operation = lookup(plan.noun, plan.verb)
+        session = self.sessions.begin()  # before the change, so the session's "before" is the state it found
         result = operation.fn(self.core, dict(plan.params), actor)
         after = self._verify(plan)
-        return self._record(plan, after, how, reason, actor, result, undoes)
+        return self._record(plan, after, how, reason, actor, result, undoes, session)
 
     def _verify(self, plan: Plan) -> list[dict[str, str]]:
         found = []
@@ -448,7 +461,7 @@ class ChangeDesk:
         return found
 
     def _record(self, plan: Plan, after: list[dict[str, str]], how: str, reason: str, actor: str, result: Any,
-                undoes: str) -> Any:  # fmt: skip
+                undoes: str, session: str) -> Any:  # fmt: skip
         change_id = _random.token_hex(8)
         findings = plan.findings + after
         highest = Plan("", "", {}, "", "", findings, None).highest
@@ -456,9 +469,10 @@ class ChangeDesk:
             "id": change_id, "at": _clock(), "actor": actor, "op": plan.op, "module": plan.module,
             "summary": plan.summary, "findings": findings, "highest": highest, "consent": how,
             "reason": reason,
-            "undo": plan.undo, "undone": False, "undoes": undoes,
+            "undo": plan.undo, "undone": False, "undoes": undoes, "session": session,
         }  # fmt: skip
         self._store(record)
+        self.sessions.note(change_id)
         detail = {
             "change": change_id, "op": plan.op, "highest": highest, "consent": how,
             "findings": ",".join(f["code"] for f in findings)[:200],
@@ -546,13 +560,50 @@ class ChangeDesk:
         public = self._public_check("", combined)
         how, reason = self._consent(combined, consent, public, actor)
         before = self._readiness()
+        session = self.sessions.begin()
         for p in plans:
             lookup(p.noun, p.verb).fn(self.core, dict(p.params), actor)
         combined.before = before
         after = self._verify(combined)
         record["undone"] = True
         self._store(record)
-        return self._record(combined, after, how, reason, actor, {"undone": change_id}, change_id)
+        return self._record(combined, after, how, reason, actor, {"undone": change_id}, change_id, session)
+
+    def _all(self) -> list[dict[str, Any]]:
+        """Every kept change record, newest first."""
+        rows = self.core.store.core_query("SELECT value FROM kv WHERE module_id = ?", (_STORE,))
+        records = [json.loads(v) for (v,) in rows]
+        return sorted(records, key=lambda r: float(r.get("at", 0)), reverse=True)
+
+    def recent(self, n: int = 50) -> list[dict[str, Any]]:
+        """The latest ``n`` changes, newest first, each with the configuration session it belongs to."""
+        self.sessions.roll()
+        return [
+            {"id": r["id"], "at": r.get("at"), "actor": r.get("actor", ""), "op": r.get("op", ""),
+             "module": r.get("module", ""), "summary": r.get("summary", ""),
+             "highest": r.get("highest", "none"), "consent": r.get("consent", ""),
+             "session": r.get("session", ""),
+             "can_undo": r.get("undo") is not None and not r.get("undone"), "undone": bool(r.get("undone"))}
+            for r in self._all()[:n]
+        ]  # fmt: skip
+
+    def undo_session(self, session_id: str, consent: Mapping[str, Any], actor: str) -> dict[str, Any]:
+        """Undo every change of a session that is not undone yet, newest first. When one of them cannot be
+        undone, nothing is: the person decides what to do with a session that is only partly reversible."""
+        records = [r for r in self.sessions.changes_of(session_id) if not r.get("undone")]
+        if not records:
+            raise SignalboxError(f"configuration session {session_id[:40]} has nothing left to undo")
+        stuck = [r for r in records if r.get("undo") is None]
+        if stuck:
+            names = "; ".join(str(r.get("summary", r["id"])) for r in stuck)
+            raise SignalboxError(
+                f"configuration session {session_id[:40]} cannot be undone as a whole, because these changes "
+                f"cannot be undone: {names}. Undo the others one by one with 'change undo <id>'."
+            )
+        undone = []
+        for r in reversed(records):  # the session keeps its changes in the order they were applied
+            undone.append(self.undo(str(r["id"]), consent, actor)["change"])
+        return {"session": session_id, "undone": undone}
 
 
 def split_consent(params: Mapping[str, Any], actor: str) -> tuple[dict[str, Any], dict[str, Any]]:
