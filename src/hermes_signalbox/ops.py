@@ -329,6 +329,45 @@ def _module_action(core: Core, p: dict[str, Any], actor: str) -> Any:
                       read_only_only=actor == MODEL_ACTOR)  # fmt: skip
 
 
+# H6 WP9a (ADR-0019): the change path. A change runs through ``core.changes`` whichever operation names it;
+# these three let a surface check first and apply what was checked (the dashboard's Check, then Apply), and
+# undo a recorded change. A check is held by the process that made it (the daemon), for 15 minutes, and is
+# used once; so check and apply are live operations, while undo reads the change record and runs offline.
+@op(
+    "change", "check", "Check a change and show what it would do, without applying it.",
+    op=Param(str, help='the operation, such as "module grant"'),
+    args=Param(dict, help="its arguments (JSON), as the operation takes them"),
+)  # fmt: skip
+def _change_check(core: Core, p: dict[str, Any], actor: str) -> Any:
+    noun, _, verb = str(p["op"]).strip().partition(" ")
+    operation = lookup(noun, verb)
+    if any(k in p["args"] for k in ("apply_anyway", "reason", "check_id")):
+        raise UsageError("a check takes the change only; consent is given when it is applied")
+    return core.changes.check(noun, verb, operation.validate(p["args"]), actor)
+
+
+@op(
+    "change", "apply", "Apply a change that was checked, as it was checked.",
+    check_id=Param(str, help="the check the change was shown in"),
+    apply_anyway=Param(bool, required=False, default=False, help="apply despite a high finding"),
+    reason=Param(str, required=False, default="", help="why it is applied anyway (kept in the audit log)"),
+)  # fmt: skip
+def _change_apply(core: Core, p: dict[str, Any], actor: str) -> Any:
+    return core.changes.apply(
+        p["check_id"], {"apply_anyway": p["apply_anyway"], "reason": p["reason"]}, actor
+    )
+
+
+@op(
+    "change", "undo", "Undo a recorded change, checked like any other change.", offline=True,
+    id=Param(str, help="the change id"),
+    apply_anyway=Param(bool, required=False, default=False, help="apply despite a high finding"),
+    reason=Param(str, required=False, default="", help="why it is applied anyway (kept in the audit log)"),
+)  # fmt: skip
+def _change_undo(core: Core, p: dict[str, Any], actor: str) -> Any:
+    return core.changes.undo(p["id"], {"apply_anyway": p["apply_anyway"], "reason": p["reason"]}, actor)
+
+
 _WHOLE = re.compile(r"-?\d{1,18}\Z")
 _YES, _NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
 

@@ -168,7 +168,7 @@ class RouterModule(StateTables):
         supervisor raises a "not ok" answer to the Inbox; health stays about the module itself."""
         unchanged = "every request goes out with the model Hermes chose"
         try:
-            choosable = any(self._candidates(p, strict=True) for p in self.settings["providers"])
+            choosable = any(self._candidates(p, strict=True, probe=True) for p in self.settings["providers"])
         except SignalboxError:
             return {"ok": False, "reason": f"the resources module is not running, so {unchanged}"}
         if not choosable:
@@ -209,8 +209,14 @@ class RouterModule(StateTables):
         return self._spent_today() < self._budget()
 
     def _candidates(
-        self, provider: str, consumer: str | None = None, strict: bool = False, fresh: bool = False
+        self,
+        provider: str,
+        consumer: str | None = None,
+        strict: bool = False,
+        fresh: bool = False,
+        probe: bool = False,
     ) -> list[Candidate]:
+        """``probe`` (readiness): ask the registry and remember nothing, so asking never changes routing."""
         key = consumer or self.settings["consumer"]
         now = self.clock()
         with self._fast:
@@ -228,11 +234,14 @@ class RouterModule(StateTables):
                     raise
                 return []  # registry not running: pass requests through unchanged
             resources = list(resolved.get("resources", []))
-            with self._fast:
-                self._resolved[key] = (now, resources)
+            if not probe:
+                with self._fast:
+                    self._resolved[key] = (now, resources)
         found = candidates_from(resources, provider)  # grants are applied on every call, never cached
         if not self.ctx.has("llm.free"):  # free and self-hosted resources need the llm.free grant
             found = [c for c in found if c.cost_class == "paid"]
+        if probe:
+            return found
         with self._fast:  # remembered for route_timeout (ADR-0013); every resolve replaces it
             self._known[(provider, key)] = (self.clock(), tuple(found))
         return found

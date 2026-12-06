@@ -149,9 +149,9 @@ def test_actions_from_every_surface_with_validation(core: Core) -> None:
     core.run("module", "activate", {"id": "prov"}, actor="t")
     run = core.run
     assert run("module", "action", {"id": "prov", "action": "status"}, actor="t") == {"ok": True}
-    assert run("module", "action", {"id": "prov", "action": "bump", "args": {"by": 2}}, actor="t") == {
-        "by": 2, "note": "", "loud": False,
-    }  # fmt: skip
+    bumped = run("module", "action", {"id": "prov", "action": "bump", "args": {"by": 2}}, actor="t")
+    assert bumped.pop("change")["applied"] is True  # H6 WP9a: a change result says what its check found
+    assert bumped == {"by": 2, "note": "", "loud": False}
     with pytest.raises(UsageError, match="must be int"):
         run("module", "action", {"id": "prov", "action": "bump", "args": {"by": "2"}}, actor="t")
     with pytest.raises(UsageError, match="unknown"):
@@ -194,9 +194,9 @@ def test_action_surfaces_cli_slash_and_model_tool(core: Core, capsys: pytest.Cap
     core.run("module", "activate", {"id": "prov"}, actor="t")
     adapter = HermesAdapter.__new__(HermesAdapter)
     adapter.core = core
-    assert json.loads(adapter.command("module action prov bump by=3 loud=true note=hi json=true")) == {
-        "by": 3, "note": "hi", "loud": True,
-    }  # fmt: skip
+    typed = json.loads(adapter.command("module action prov bump by=3 loud=true note=hi json=true"))
+    assert typed.pop("change")["applied"] is True
+    assert typed == {"by": 3, "note": "hi", "loud": True}
     out = json.loads(adapter.tool_modules({"action": "run", "id": "prov", "name": "status"}))
     assert out["ok"] and out["result"]["untrusted_data"] == {"ok": True}  # labelled as data (R1)
     out = json.loads(adapter.tool_modules({"action": "run", "id": "prov", "name": "bump", "args": {"by": 1}}))

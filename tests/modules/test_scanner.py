@@ -24,7 +24,12 @@ SEEDED = FIX / "seeded"
 
 
 def sc(core: Core, action: str, actor: str = "t", **args: Any) -> Any:
-    return core.run("module", "action", {"id": "scanner", "action": action, "args": args}, actor=actor)
+    out = core.run("module", "action", {"id": "scanner", "action": action, "args": args}, actor=actor)
+    if isinstance(
+        out, dict
+    ):  # H6 WP9a: a change result also says what its check found; tested in test_h6_wp9
+        out.pop("change", None)
+    return out
 
 
 def fake_tool(bin_dir: Path, name: str, stdout_file: Path | None, code: int = 1, text: str = "") -> None:

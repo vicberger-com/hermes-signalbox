@@ -15,6 +15,7 @@ hermes_signalbox/api.py
 hermes_signalbox/audit.py
 hermes_signalbox/bridge.py
 hermes_signalbox/capabilities.py
+hermes_signalbox/changes.py
 hermes_signalbox/cli.py
 hermes_signalbox/config.py
 hermes_signalbox/context.py

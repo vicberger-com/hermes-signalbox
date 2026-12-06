@@ -38,6 +38,16 @@ Which process hosts: `config show` prints `hosting.here` (whether the answering 
 `hosting.pid` (the process that does; `None` when nobody hosts the data directory). `module show` and
 `module health` carry the same pid as `host_pid`.
 
+Changes (1.2, ADR-0019): every operation that changes something (`module grant`, `revoke`, `mode`,
+`activate`, `deactivate`, `remove`, and `module action` for an action that changes state) is checked before it
+is applied, on every surface. Notes and warnings apply and are printed with the result (a warning also raises an
+Inbox notice); a high finding stops the change until it is repeated with `--apply-anyway --reason "<why>"`; a
+critical finding is refused (exit 3). The result carries `change`: its id, what the check found and whether it
+can be undone (`change undo <id>`). Each applied change is audited as `change.applied` beside the record of its
+effect; a refused one as `change.refused` (a refused grant keeps `policy.grant_refused`). A module reviews changes
+to its own state through a read-only `check` action; in 1.2 the resources module has one, and changes to other
+modules are applied as asked and say they cannot be undone from Signalbox.
+
 CLI exit codes: 0 success; 1 operation error, or a result that reports failure (`status: failed`, `ok: false`);
 2 usage error (an unknown name or an invalid value, including an unknown capability name); 3 refused by policy
 (a capability not granted, or something the module's manifest does not declare).
@@ -72,6 +82,9 @@ payload alone, so the same data always gives the same text.
 | `audit ack` |  | Acknowledge a recorded audit-chain failure after investigating it (operator only). |  |  |
 | `audit tail` | `--n` (optional), `--module` (optional), `--action` (optional), `--since` (optional) | Show the most recent audit records, newest first. Filters (1.2): `--module <id>` only records about that module; `--action` one action (`module.activated`) or every action under a prefix ending in `.` (`module.`); `--since` a duration back from now (`30m`, `6h`, `2d`) or a date or time (`2026-11-29`, local time unless an offset is given). `--n` counts matching records. | yes | yes |
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
+| `change apply` | `--check-id`, `--apply-anyway` (optional), `--reason` (optional) | Apply a change that `change check` checked, exactly as it was checked (1.2, ADR-0019). Each check is used once, within 15 minutes, by the process that made it; it is refused if the change or what it changes has moved since. A high finding needs `--apply-anyway` with `--reason`; a critical one is refused. |  |  |
+| `change check` | `--op`, `--args` | Check a change without applying it (1.2, ADR-0019): what it does, what the check found (notes, warnings, high and critical findings, each with a fix) and whether it can be undone. `--op` names the operation (`"module grant"`), `--args` its arguments as JSON. Answers a `check_id` for `change apply`. |  |  |
+| `change undo` | `id`, `--apply-anyway` (optional), `--reason` (optional) | Undo a recorded change (1.2, ADR-0019): its undo steps are checked like any change, then applied; a change is undone once. Changes that cannot be undone from Signalbox say so when they are made. |  |  |
 | `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes | yes |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
 | `module action` | `id`, `--action`, `--args` (optional), `--arg KEY=VALUE` (repeatable) | Run an action a running module registered (ADR-0002). Give arguments either as one JSON object (`--args`) or one `--arg KEY=VALUE` each; text values are converted by the action's declared argument types (ADR-0017), so `--arg paid_requests_per_day=25` is a number. In chat: `/signalbox module action router budget paid_requests_per_day=25` or the same `--arg` words. | yes | yes |
@@ -142,7 +155,7 @@ Grants, installs, updates, removal and settings are not served: use the command 
 
 Core actions (detail values are redacted before writing):
 
-`api.start_failed`, `audit.acknowledged`, `audit.verify_failed`, `core.hosting_acquired`, `core.migrated`, `core.not_hosting`, `core.tick_failed`, `event.depth_exceeded`, `event.handler_failed`, `fs.read`, `fs.read_failed`, `hermes.config.rollback`, `hermes.config.write`, `module.action`, `module.activated`, `module.auto_skipped`, `module.deactivate_failed`, `module.deactivated`, `module.delegation_failed`, `module.delegation_refused`, `module.failed`, `module.gate_blocked`, `module.gate_rejected`, `module.hook_failed`, `module.hook_timeout`, `module.job_skipped`, `module.job_timeout`, `module.middleware_rejected`, `module.mode_changed`, `module.notify`, `module.rejected`, `module.reloaded`, `module.removed`, `module.rolled_back`, `module.transform_paused`, `module.update_check_failed`, `module.update_previewed`, `module.update_rejected`, `module.updated`, `module.verified`, `net.request`, `policy.denied`, `policy.grant_refused`, `policy.granted`, `policy.grants_removed`, `policy.revoked`, `process.spawned`, `secret.backend_added`, `secret.backend_removed`, `secret.leak_blocked`, `secret.unavailable`, `secret.used`, `trigger.failed`.
+`api.start_failed`, `audit.acknowledged`, `audit.verify_failed`, `change.applied`, `change.refused`, `core.hosting_acquired`, `core.migrated`, `core.not_hosting`, `core.tick_failed`, `event.depth_exceeded`, `event.handler_failed`, `fs.read`, `fs.read_failed`, `hermes.config.rollback`, `hermes.config.write`, `module.action`, `module.activated`, `module.auto_skipped`, `module.deactivate_failed`, `module.deactivated`, `module.delegation_failed`, `module.delegation_refused`, `module.failed`, `module.gate_blocked`, `module.gate_rejected`, `module.hook_failed`, `module.hook_timeout`, `module.job_skipped`, `module.job_timeout`, `module.middleware_rejected`, `module.mode_changed`, `module.notify`, `module.rejected`, `module.reloaded`, `module.removed`, `module.rolled_back`, `module.transform_paused`, `module.update_check_failed`, `module.update_previewed`, `module.update_rejected`, `module.updated`, `module.verified`, `net.request`, `policy.denied`, `policy.grant_refused`, `policy.granted`, `policy.grants_removed`, `policy.revoked`, `process.spawned`, `secret.backend_added`, `secret.backend_removed`, `secret.leak_blocked`, `secret.unavailable`, `secret.used`, `trigger.failed`.
 
 Module actions are recorded as `module.<id>.<name>`:
 

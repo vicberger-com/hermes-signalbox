@@ -115,8 +115,9 @@ def test_h6_wp1b_d_every_command_of_a_bundled_module_is_declared(module: str) ->
 
 def test_h6_wp1b_e_all_bundled_actions_are_counted() -> None:
     # 70 actions registered by the twelve modules (inventory taken while their tests ran, 2026-11-30); H6 WP5
-    # adds three (ADR-0018): router results and readiness, meter results
-    assert sum(len(_manifest_doc(m).get("actions", {})) for m in BUNDLED) == 73
+    # adds three (ADR-0018): router results and readiness, meter results; H6 WP9a one (ADR-0019): the
+    # resources check
+    assert sum(len(_manifest_doc(m).get("actions", {})) for m in BUNDLED) == 74
 
 
 # --- a registration must match its declaration ----------------------------------------------------------

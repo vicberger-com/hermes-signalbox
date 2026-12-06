@@ -163,7 +163,7 @@ def test_h6_wp2_f_every_printed_bundled_command_parses_as_written(tmp_path: Path
     with Core(data_dir=tmp_path / "data", hosting=False) as c:
         ids = c.manager.ids()
         listed = [a for m in ids for a in c.run("module", "actions", {"id": m}, actor="t")["actions"]]
-    assert len(listed) == 73  # H6 WP5 added router results and readiness, meter results
+    assert len(listed) == 74  # H6 WP5 added router results and readiness, meter results; WP9a resources check
     parser = cli._parser(prog)
     for action in listed:
         text = render("module", "actions", {"module": "x", "declared": True, "actions": [action]},
@@ -223,6 +223,7 @@ def test_h6_wp2_i_text_values_are_converted_by_the_declared_type(core: Core) -> 
         "module", "action", {"id": "notes", "action": "bump", "args": {"n": "5", "loud": "yes", "name": "5"}},
         actor="t",
     )  # fmt: skip
+    out.pop("change")  # H6 WP9a: what the check found; the action's own result is unchanged
     assert out == {"n": 5, "loud": True, "name": "5"}  # "5" stays text where text is declared
     with pytest.raises(UsageError, match="argument 'n' of action 'bump' must be a whole number, got 'five'"):
         core.run("module", "action", {"id": "notes", "action": "bump", "args": {"n": "five"}}, actor="t")
@@ -253,10 +254,16 @@ def test_h6_wp2_k_chat_takes_the_same_words(core: Core) -> None:
     adapter = HermesAdapter.__new__(HermesAdapter)
     adapter.core = core
     reply = adapter.command("module action notes --action bump --arg n=5 --arg name=5 json=true")
-    assert json.loads(reply) == {"n": 5, "loud": False, "name": "5"}
+    assert {k: v for k, v in json.loads(reply).items() if k != "change"} == {
+        "n": 5,
+        "loud": False,
+        "name": "5",
+    }
     assert json.loads(adapter.command("module action notes bump n=7 name=x json=true"))["n"] == 7
     core.run("module", "activate", {"id": "plain"}, actor="t")
-    assert json.loads(adapter.command("module action plain bump n=3 json=true")) == {"n": 3, "name": ""}
+    plain = json.loads(adapter.command("module action plain bump n=3 json=true"))
+    assert plain.pop("change")["applied"] is True  # H6 WP9a: what the check found
+    assert plain == {"n": 3, "name": ""}
 
 
 # --- readable panels ---------------------------------------------------------------------------------------

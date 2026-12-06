@@ -326,9 +326,12 @@ def test_settings_and_optional_fs(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert c.run("module", "show", {"id": "meter"}, actor="t")["status"] == "active"
         assert c.run("module", "panel", {"id": "meter", "panel": "meter.status"}, actor="t")["prices"] == 0
         c.run("module", "grant", {"id": "meter", "capability": "fs.read"}, actor="t")
-        assert c.run(
-            "module", "action", {"id": "meter", "action": "prices_reload", "args": {}}, actor="t"
-        ) == {"prices": 0}
+        assert (
+            c.run("module", "action", {"id": "meter", "action": "prices_reload", "args": {}}, actor="t")[
+                "prices"
+            ]
+            == 0
+        )
     finally:
         c.close()
 

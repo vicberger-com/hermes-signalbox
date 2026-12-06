@@ -77,6 +77,8 @@ ACTIONS = _table({
     "api.start_failed": ("Local API did not start", "The local control API could not start; the detail says why."),
     "audit.acknowledged": ("Audit problem acknowledged", "An operator confirmed they looked into an audit-log failure."),
     "audit.verify_failed": ("Audit check failed", "The audit log failed its integrity check. Treat this as tampering until explained."),
+    "change.applied": ("Change applied", "A change was checked and applied; the detail says what the check found and how it was approved."),
+    "change.refused": ("Change refused", "A change was refused because its check found a critical problem."),
     "core.adapter_error": ("Hermes adapter error", "The link to Hermes hit an error and carried on."),
     "core.hosting_acquired": ("Started hosting modules", "This process took over running the modules."),
     "core.migrated": ("Data copied from Switchyard", "A 1.0.x data directory was copied to the new location."),
@@ -189,6 +191,22 @@ def sentence(record: Mapping[str, Any]) -> str:
         # H6 WP4 (#242 A-4): which command, and the arguments the module declares worth recording
         extra = ", ".join(f"{k}: {v}" for k, v in detail.items() if k != "action")
         return f"{who} ran {detail['action']} on {module}" + (f" ({extra})" if extra else "")
+    if name == "change.applied" and isinstance(detail, Mapping):
+        # H6 WP9a (ADR-0019): how a change was approved and what its check found; the effect has its own record
+        found = {
+            "none": "nothing to note",
+            "info": "notes only",
+            "warning": "a warning",
+            "high": "a high finding",
+        }
+        text = f"{who} applied a checked change to {module} ({detail.get('op', 'change')}; the check found "
+        text += found.get(str(detail.get("highest", "")), "something") + ")"
+        if detail.get("consent") == "apply anyway":
+            text += f", applied anyway: {detail.get('reason', '')}"
+        return text + ("" if detail.get("undo") == "yes" else "; it cannot be undone from Signalbox")
+    if name == "change.refused" and isinstance(detail, Mapping):
+        op = detail.get("op", "change")
+        return f"{who}'s change to {module} ({op}) was refused: its check found a critical problem"
     if name in _VERBS:
         return f"{who} {_VERBS[name].format(module=module)}"
     return f"{action(name)} ({module})" if record.get("module") else action(name)

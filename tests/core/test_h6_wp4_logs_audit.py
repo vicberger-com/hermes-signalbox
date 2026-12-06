@@ -104,7 +104,7 @@ def _tail(core: Core, **params: Any) -> list[dict[str, Any]]:
 def test_h6_wp4_a_audit_tail_by_module_counts_only_matching_records(core: Core) -> None:
     core.run("module", "action", {"id": "notes", "action": "ack", "args": {"id": "n1"}}, actor="cli")
     core.run("module", "action", {"id": "notes", "action": "ack", "args": {"id": "n2"}}, actor="cli")
-    rows = _tail(core, module="notes", n=2)
+    rows = _tail(core, module="notes", action="module.action", n=2)  # H6 WP9a: each also has change.applied
     assert [r["detail"].get("id") for r in rows] == ["n1", "n2"]  # the two newest notes records, oldest first
     assert all(r["module"] == "notes" for r in _tail(core, module="notes", n=100))
     assert {r["module"] for r in _tail(core, n=100)} >= {"notes", "other"}
@@ -309,7 +309,12 @@ def test_h6_wp4_p_the_module_screen_log_section_shows_audit_records_and_log_line
     )
     log = next(s for s in screen["sections"] if s["key"] == "log")
     assert log["available"] is True
-    assert log["records"][0]["text"].startswith("Dashboard ran ack on notes")  # newest first
+    # newest first: the change record (H6 WP9a, what the check found and who approved it), then the action
+    assert log["records"][0]["text"] == (
+        "Dashboard applied a checked change to notes (module action; the check found notes only); "
+        "it cannot be undone from Signalbox"
+    )
+    assert log["records"][1]["text"].startswith("Dashboard ran ack on notes")
     assert [e["event"] for e in log["lines"]] == ["acked", "started"]  # newest first
     assert log["lines"][0]["text"] == "Notice: n7"
     commands = [c["command"] for c in log["commands"]]

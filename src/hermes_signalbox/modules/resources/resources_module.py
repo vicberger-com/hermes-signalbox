@@ -104,7 +104,7 @@ class ResourcesModule(StateTables):
             primary_key=["id"],
         )
         # import_preview replaces the pending import from the same source, so it is not read-only (R1 review)
-        read_only = {"list", "show", "pools", "resolve"}
+        read_only = {"list", "show", "pools", "resolve", "check"}
         params: dict[str, dict[str, type]] = {
             "list": {
                 "state": str,
@@ -133,6 +133,7 @@ class ResourcesModule(StateTables):
             "unbind": {"consumer": str},
             "import_apply": {"import_id": str},
             "import_discard": {"import_id": str},
+            "check": {"action": str, "args": str},
         }
         for name, spec in params.items():
             handler = self.list_resources if name == "list" else getattr(self, name)
@@ -265,6 +266,153 @@ class ResourcesModule(StateTables):
             "pool": pool,
             "resources": [self._row(r) for r in self._q(sql, (pool,))],
         }
+
+    # H6 WP9a (ADR-0019): review a registry change before it is applied --------------------------------------
+
+    def _members(self, pool: str) -> dict[str, int]:
+        sql = f"SELECT resource, priority FROM {self._t('pool_members')} WHERE pool = ?"  # nosec B608
+        return {str(r): int(p) for r, p in self._q(sql, (pool,))}
+
+    def _states(self, ids: list[str]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for rid in ids:
+            rows = self._q(f"SELECT state FROM {self._t('resources')} WHERE id = ?", (rid,))  # nosec B608
+            if rows:
+                out[rid] = str(rows[0][0])
+        return out
+
+    def _bound_to(self, pool: str) -> list[str]:
+        sql = f"SELECT consumer FROM {self._t('bindings')} WHERE pool = ? ORDER BY consumer"  # nosec B608
+        return [str(c) for (c,) in self._q(sql, (pool,))]
+
+    def _binding(self, consumer: str) -> str | None:
+        rows = self._q(f"SELECT pool FROM {self._t('bindings')} WHERE consumer = ?", (consumer,))  # nosec B608
+        return str(rows[0][0]) if rows else None
+
+    @staticmethod
+    def _empty(pool: str, consumers: list[str]) -> dict[str, str]:
+        who = ", ".join(consumers)
+        return {
+            "severity": "warning", "code": "pool_empty",
+            "message": f"Pool {pool} has no model switched on, so the router has nothing to choose for "
+                       f"{who}; every request goes out with the model Hermes chose.",
+            "fix": f"Switch on a model in {pool} (state auto), or add one that is on.",
+        }  # fmt: skip
+
+    def _left_empty(self, pool: str, states: dict[str, str]) -> bool:
+        """Would ``pool`` have no member the router may choose, with ``states`` as the members' states?"""
+        return not any(s == "auto" for s in states.values())
+
+    def check(self, action: str, args: str) -> dict[str, Any]:
+        """What ``action`` with ``args`` would do, what to watch, and how to put the registry back. Reads
+        only. An unknown resource or pool is left to the action itself, which says so."""
+        try:
+            a = json.loads(args) if args else {}
+        except ValueError:
+            raise SignalboxError("check arguments must be one JSON object") from None
+        if not isinstance(a, dict):
+            raise SignalboxError("check arguments must be one JSON object")
+        findings: list[dict[str, str]] = []
+        undo: list[dict[str, Any]] | None = []
+        summary = f"{action}."
+        rid, pool, consumer = str(a.get("id", "")), str(a.get("pool", "")), str(a.get("consumer", ""))
+        if action == "set_state":
+            states = self._states([rid])
+            old, new = states.get(rid, "?"), str(a.get("state", ""))
+            summary = f"Set {rid} from {old} to {new}."
+            undo = [{"action": "set_state", "args": {"id": rid, "state": old}}] if rid in states else []
+            sql = f"SELECT pool FROM {self._t('pool_members')} WHERE resource = ?"  # nosec B608
+            for (member_of,) in self._q(sql, (rid,)):
+                consumers = self._bound_to(str(member_of))
+                after = {**self._states(list(self._members(str(member_of)))), rid: new}
+                if consumers and self._left_empty(str(member_of), after):
+                    findings.append(self._empty(str(member_of), consumers))
+        elif action == "set_priority":
+            row = self._q(f"SELECT priority FROM {self._t('resources')} WHERE id = ?", (rid,))  # nosec B608
+            summary = f"Set {rid}'s priority to {a.get('priority')}."
+            undo = (
+                [{"action": "set_priority", "args": {"id": rid, "priority": int(row[0][0])}}] if row else []
+            )
+        elif action in ("tag", "untag"):
+            tag = str(a.get("tag", ""))
+            rows = self._q(f"SELECT tags FROM {self._t('resources')} WHERE id = ?", (rid,))  # nosec B608
+            had = bool(rows) and tag in json.loads(rows[0][0] or "[]")
+            summary = f"{'Tag' if action == 'tag' else 'Untag'} {rid} {tag}."
+            if action == "tag" and not had:
+                undo = [{"action": "untag", "args": {"id": rid, "tag": tag}}]
+            elif action == "untag" and had:
+                undo = [{"action": "tag", "args": {"id": rid, "tag": tag}}]
+        elif action == "pool_create":
+            name = str(a.get("name", ""))
+            summary = f"Create pool {name}."
+            undo = [{"action": "pool_delete", "args": {"name": name}}]
+        elif action == "pool_delete":
+            name = str(a.get("name", ""))
+            summary = f"Delete pool {name}."
+            desc = self._q(f"SELECT description FROM {self._t('pools')} WHERE name = ?", (name,))  # nosec B608
+            undo = [
+                {
+                    "action": "pool_create",
+                    "args": {"name": name, "description": str(desc[0][0]) if desc else ""},
+                }
+            ]
+            undo += [{"action": "pool_add", "args": {"pool": name, "id": r, "priority": p}}
+                     for r, p in sorted(self._members(name).items())]  # fmt: skip
+        elif action == "pool_add":
+            members = self._members(pool)
+            summary = f"Add {rid} to pool {pool}."
+            if rid in members:
+                undo = [{"action": "pool_add", "args": {"pool": pool, "id": rid, "priority": members[rid]}}]
+            else:
+                undo = [{"action": "pool_remove", "args": {"pool": pool, "id": rid}}]
+            if self._states([rid]).get(rid) == "disabled":
+                findings.append(
+                    {
+                        "severity": "info",
+                        "code": "switched_off",
+                        "fix": "",
+                        "message": f"{rid} is switched off; it is used only after you switch it on.",
+                    }
+                )
+        elif action == "pool_remove":
+            members = self._members(pool)
+            summary = f"Remove {rid} from pool {pool}."
+            undo = (
+                [{"action": "pool_add", "args": {"pool": pool, "id": rid, "priority": members[rid]}}]
+                if rid in members
+                else []
+            )
+            consumers = self._bound_to(pool)
+            after = self._states([m for m in members if m != rid])
+            if rid in members and consumers and self._left_empty(pool, after):
+                findings.append(self._empty(pool, consumers))
+        elif action == "bind":
+            bound = self._binding(consumer)
+            summary = f"Bind {consumer} to pool {pool}."
+            undo = ([{"action": "bind", "args": {"consumer": consumer, "pool": bound}}] if bound
+                    else [{"action": "unbind", "args": {"consumer": consumer}}])  # fmt: skip
+            if self._left_empty(pool, self._states(list(self._members(pool)))):
+                findings.append(self._empty(pool, [consumer]))
+        elif action == "unbind":
+            bound = self._binding(consumer)
+            summary = f"Unbind {consumer}."
+            undo = [{"action": "bind", "args": {"consumer": consumer, "pool": bound}}] if bound else []
+            if bound:
+                findings.append({"severity": "info", "code": "unbound", "fix": "",
+                                 "message": f"The router stops choosing models for {consumer}; its "
+                                            "requests go out with the model Hermes chose."})  # fmt: skip
+        elif action == "import_apply":
+            summary = "Apply the staged import."
+            undo = None
+            findings.append({"severity": "info", "code": "no_undo", "fix": "",
+                             "message": "An import cannot be undone from Signalbox. Models it adds "
+                                        "arrive switched off; a model whose cost class changes and "
+                                        "was on (auto) is set to manual."})  # fmt: skip
+        elif action in ("import_preview", "import_file", "import_discard"):
+            summary = "Stage or drop an import for review; the registry itself does not change."
+        else:
+            undo = None
+        return {"summary": summary, "findings": findings, "undo": undo}
 
     def import_preview(self, providers: str = "", free_only: bool = False) -> dict[str, Any]:
         """Preview an import from the configured models.dev cache (no path). Operator-only: it replaces the
