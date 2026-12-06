@@ -37,7 +37,8 @@ third-party modules written for 1.1 keep loading; they show "declares no setting
 `config show --module <id>` returns each declared setting with the value in effect, its default, its source
 (`config.toml` or `default`) and its meaning, plus any key in `[modules.<id>]` the module does not declare
 (the module refuses to start with it). The text output starts with a one-line summary and names the file to
-edit. Changing a setting stays at the terminal, as ADR-0016 requires.
+edit. Changing a setting stays at the terminal, as ADR-0016 requires. (Amended by ADR-0019, 1.2: `config set`
+changes one declared setting on the change path, and a sensitive setting stays a hand edit.)
 
 The module's own checks in `activate()` stay the authority on what it accepts. The declaration describes them,
 and a guard test keeps the two equal for every bundled module: the set of declared keys equals the keys the

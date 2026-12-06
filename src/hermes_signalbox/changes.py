@@ -26,6 +26,7 @@ import secrets as _random
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hermes_signalbox.capabilities import CORE_ACTOR
@@ -42,7 +43,7 @@ _RANK = {name: rank for rank, name in enumerate(SEVERITIES)}
 # The operations that change state. ``module action`` only for actions that are not read-only.
 CHANGE_OPS = frozenset({
     ("module", "grant"), ("module", "revoke"), ("module", "mode"), ("module", "activate"),
-    ("module", "deactivate"), ("module", "remove"), ("module", "action"),
+    ("module", "deactivate"), ("module", "remove"), ("module", "action"), ("config", "set"),
 })  # fmt: skip
 # How a person consents to a change on a typed command or an API call; never part of the change itself.
 CONSENT_KEYS = ("apply_anyway", "reason", "check_id")
@@ -116,6 +117,21 @@ def _line(value: Any, limit: int) -> str:
     return " ".join(str(value).split())[:limit]
 
 
+def read_config_text(core: Core) -> str:
+    """``config.toml`` as it is on disk now (empty when there is none): a hand edit counts at once."""
+    path = Path(core.config_file)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        raise SignalboxError(f"{path}: cannot read config: {exc}") from exc
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SignalboxError(f"{path}: not UTF-8 text") from None
+
+
 class ChangeDesk:
     """Holds the open checks and runs every change. Called by ``Core.run`` under the core lock."""
 
@@ -148,7 +164,7 @@ class ChangeDesk:
     # --- planning (no side effects) -----------------------------------------------------------------------
 
     def plan(self, noun: str, verb: str, clean: dict[str, Any]) -> Plan:
-        module_id = str(clean.get("id", ""))
+        module_id = str(clean.get("module", "") if noun == "config" else clean.get("id", ""))
         if module_id not in self.core.manager.ids():
             # an unknown module is left to the operation itself, which says so (and audits a refused grant)
             plan = Plan(noun, verb, clean, module_id, f"{noun} {verb} {module_id}.", [], [])
@@ -159,6 +175,8 @@ class ChangeDesk:
 
             args = _typed_args(self.core, module_id, str(clean["action"]), dict(clean.get("args") or {}))
             plan = self._plan_action(module_id, str(clean["action"]), dict(args))
+        elif noun == "config":
+            plan = self._plan_setting(module_id, clean)
         else:
             plan = self._plan_core(verb, module_id, clean)
         plan.noun, plan.verb, plan.params = noun, verb, clean
@@ -243,6 +261,7 @@ class ChangeDesk:
             summary = f"Start {module_id}."
             if manifest.start_effect:
                 findings.append(_finding("info", "start_effect", manifest.start_effect))
+            findings += self._needs(module_id)
             undo = (
                 []
                 if state["status"] == "active"
@@ -272,7 +291,98 @@ class ChangeDesk:
                     f"Removing {module_id} deletes its data and drops its grants; this cannot be undone.",
                     "Keep its data (keep_data) if you may want it back.",
                 ))  # fmt: skip
+        revoked = str(clean.get("capability", ""))
+        stops = state["status"] == "active" and (
+            verb in ("deactivate", "remove")
+            or (verb == "revoke" and revoked in manifest.requested and revoked not in manifest.optional
+                and revoked in state["granted"])
+        )  # fmt: skip
+        if stops:
+            findings += self._needed_by(module_id)
         return Plan("", "", {}, module_id, summary, findings, undo, json.dumps(state, sort_keys=True))
+
+    # --- declared dependencies (H6 WP9b-3) -----------------------------------------------------------------
+
+    def _needed_by(self, module_id: str) -> list[dict[str, str]]:
+        """A high finding when running modules declare that they need ``module_id`` (ADR-0019's example:
+        stopping a module another running module depends on)."""
+        users = sorted(
+            info.id for info in self.core.manager.modules()
+            if info.id != module_id and info.status.value == "active"
+            and module_id in self.core.manager.manifest(info.id).depends_on
+        )  # fmt: skip
+        if not users:
+            return []
+        names = ", ".join(users)
+        return [_finding(
+            "high", "needed_by",
+            f"{names} need{'s' if len(users) == 1 else ''} {module_id} running and cannot do "
+            f"{'its' if len(users) == 1 else 'their'} work without it.",
+            f"Stop {names} first, or apply anyway with a reason.",
+        )]  # fmt: skip
+
+    def _needs(self, module_id: str) -> list[dict[str, str]]:
+        """A warning for each module ``module_id`` declares it needs that is not running."""
+        found = []
+        installed = set(self.core.manager.ids())
+        for dep in self.core.manager.manifest(module_id).depends_on:
+            if dep not in installed:
+                found.append(_finding(
+                    "warning", "needs", f"{module_id} needs {dep}, which is not installed.",
+                    f"Install {dep}, or {module_id} cannot do its work.",
+                ))  # fmt: skip
+            elif self.core.manager.info(dep).status.value != "active":
+                found.append(_finding(
+                    "warning", "needs", f"{module_id} needs {dep}, which is not running.",
+                    f"Start {dep} too.",
+                ))  # fmt: skip
+        return found
+
+    # --- settings (H6 WP9b-3, Q-SY-H6-WP9b3-1) -------------------------------------------------------------
+
+    def _plan_setting(self, module_id: str, clean: Mapping[str, Any]) -> Plan:
+        from hermes_signalbox import configwrite
+
+        manifest = self.core.manager.manifest(module_id)
+        key = str(clean["key"])
+        spec = manifest.settings.get(key)
+        if spec is None:
+            raise UsageError(
+                f"{module_id} declares no setting {key[:64]!r}; see 'config show --module {module_id}'"
+            )
+        text = read_config_text(self.core)
+        status = self.core.manager.info(module_id).status.value
+        state = hashlib.sha256(f"{status}\n{text}".encode()).hexdigest()  # a hand edit since moves it
+        if spec.sensitive:
+            refused = _finding(
+                "critical", "sensitive",
+                f"{module_id}'s {key} is sensitive, so Signalbox does not set it: its value would be kept in "
+                "the change records and the undo.",
+                f"Set it in config.toml by hand ({self.core.config_file}).",
+            )  # fmt: skip
+            return Plan("", "", {}, module_id, f"Set {module_id}'s {key}.", [refused], None, state)
+        reset = bool(clean.get("reset"))
+        if reset and clean.get("value"):
+            raise UsageError("give a value or reset, not both")
+        new = None if reset else configwrite.parse_setting(spec, str(clean.get("value", "")))
+        current = configwrite.current_value(text, module_id, key)
+        configwrite.set_key(text, module_id, key, new)  # a layout it cannot change is refused before apply
+        default = configwrite.toml_value(spec.default) if spec.has_default else (spec.default_text or "none")
+        was = "its default" if current is None else configwrite.toml_value(current)
+        if reset:
+            summary = f"Reset {module_id}'s {key} from {was} to its default ({default})."
+        else:
+            summary = f"Set {module_id}'s {key} from {was} to {configwrite.toml_value(new)}."
+        if status == "active":
+            findings = [_finding("info", "restarts", f"{module_id} restarts to use the new value.")]
+        else:
+            findings = [_finding(
+                "info", "next_start", f"{module_id} is not running; the new value applies when it starts.",
+            )]  # fmt: skip
+        back: dict[str, Any] = {"module": module_id, "key": key}
+        back.update({"reset": True} if current is None else {"value": configwrite.as_text(current)})
+        undo = [{"op": "config set", "params": back}]
+        return Plan("", "", {}, module_id, _line(summary, _TEXT["summary"]), findings, undo, state)
 
     def _plan_action(self, module_id: str, name: str, args: dict[str, Any]) -> Plan:
         from hermes_signalbox.ops import run_action

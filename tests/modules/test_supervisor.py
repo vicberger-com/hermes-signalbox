@@ -312,7 +312,12 @@ def test_router_hard_stop_blocks_the_turn(tmp_path: Path) -> None:
         )()
         c.manager._entry("router").instance.on_exhausted(total)
         assert c.bridge.dispatch_gate({**turn, "model": "unknown/model"}) is None  # unknown: never blocked
-        c.run("module", "deactivate", {"id": "resources"}, actor="t")
+        c.run(
+            "module",
+            "deactivate",
+            {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+            actor="t",
+        )
         assert c.bridge.dispatch_gate(turn) is None  # registry down: no positive knowledge, no block
         out = c.run("module", "revoke", {"id": "router", "capability": "hermes.hooks"}, actor="t")
         assert out["deactivated"] is True and c.bridge.registered("router") == []

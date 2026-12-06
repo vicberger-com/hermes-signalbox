@@ -58,6 +58,16 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- Module settings on the change path, and declared dependencies between modules (H6 WP9b-3, ADR-0019).
+  `config set --module <id> --key <key> --value <value>` (or `--reset`) changes one declared setting, checked
+  like any change against its declared type, range and choices. Signalbox writes `config.toml` itself: only that
+  key's line changes (a comment after it is kept), the rest of the file stays byte for byte, the old file is
+  copied to `<data_dir>/config-backups/` and the new one replaces it in one step. A running module restarts to
+  use the value; when it does not start with it, the old file is put back and it runs as before. Undo puts the
+  old value back and restarts it again. A `sensitive` setting, and a layout Signalbox cannot change safely,
+  stay a hand edit. A manifest can declare `[lifecycle] depends_on`; the router declares `resources`.
+  **What you will notice:** stopping or removing the resources module while the router runs now stops with a
+  high finding (`--apply-anyway --reason` to go on), and starting the router while resources is stopped warns.
 - Configuration sessions and the security recap (H6 WP9b-2, ADR-0019). A run of changes is one configuration
   session: it starts with the first change and ends with `change finish` ("Finish and review") or after 30
   minutes without a change. `change recap` says, for someone who does not remember each step, every change with
