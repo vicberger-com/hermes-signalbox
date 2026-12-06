@@ -120,6 +120,9 @@ module change actions on the path, with the declared read-only `check` action an
 predicting it before apply needs declared dependencies and is WP9b. **WP9b:** configuration sessions and the
 security recap (`change list|recap|finish`), declared dependencies between modules, `config set` for settings,
 the router check, and the operator's decisions on the secure-defaults review (`23-h6-secure-defaults.md`).
+WP9b in turn ships in three pull requests (2026-12-06), so that each one stays reviewable: **WP9b-1** the router
+check and the secure-defaults decisions; **WP9b-2** configuration sessions and the security recap
+(`change list|recap|finish`); **WP9b-3** declared dependencies between modules and `config set`.
 
 ## 5. Acceptance (written before code)
 

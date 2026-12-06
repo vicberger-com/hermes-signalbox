@@ -53,4 +53,11 @@ install, so every module starts after the operator's own grant.
 4. **A warning on a typed command applies at once.** ADR-0019 shows it and raises an Inbox notice; the
    dashboard shows it before Apply.
 
-Decisions: pending. They are needed before WP9b, which carries them out.
+Decisions (operator, 2026-12-06, Q-SY-H6-SD-1): all four kept as they are.
+
+1. Router `hard_stop = false`: kept and documented in the router README. A request the router cannot place goes
+   out unrouted. Signalbox spends nothing until `llm.paid`, a rule and a budget are all set, and the router's
+   check warns when they are.
+2. Meter `retention_days = 90`: kept. It matches the longest results period.
+3. Scanner `semgrep_config = "p/security-audit"`: kept, and the download is documented in the scanner README.
+4. A warning on a typed command applies at once and raises an Inbox notice: kept (ADR-0019, informed consent).

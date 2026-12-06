@@ -53,6 +53,15 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   **What you will notice:** removing a module without `keep_data`, granting `llm.paid`, and granting
   `process.spawn` to a module that lists no programs now each raise an Inbox notice. The JSON result of a change
   has one more key, `change`, and the operation's own fields are unchanged.
+- The router checks its own changes (H6 WP9b-1, ADR-0019) with a read-only `check` action. A paid rule, or a
+  higher paid budget, is a warning (and an Inbox notice) when paid models can then actually be used: the
+  `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
+  missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
+  cleared cool-down cannot be put back, and the result says so.
+- Secure-defaults review (`docs/qa/23-h6-secure-defaults.md`): every default of the core and the 12 bundled
+  modules is listed with whether it is the safe choice. The operator kept the four that needed a decision
+  (router `hard_stop = false`, meter 90-day retention, the scanner's downloaded semgrep rule set, a typed
+  warning that applies at once). Each is now documented where it applies.
 - `audit tail` filters (H6 WP4, V-7): `--module <id>`, `--action` (one action, or every action under a prefix
   ending in `.`) and `--since` (`30m`, `6h`, `2d`, or a date or time in local time). `--n` counts matching
   records.

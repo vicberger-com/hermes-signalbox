@@ -811,3 +811,59 @@ def test_h6_wp5_v11_readiness_says_when_no_model_can_be_chosen(core: Core, clock
         "so every request goes out with the model Hermes chose",
     }
     assert core.manager._entry("router").status.value == "active"
+
+
+# --- H6 WP9b: the router reviews changes to its own state (ADR-0019) -----------------------------------------
+
+
+def _change(out: Any) -> dict[str, Any]:
+    change: dict[str, Any] = out["change"]
+    return change
+
+
+def test_h6_wp9b_a_paid_rule_says_whether_it_can_spend_and_is_undone(core: Core) -> None:
+    added = _change(rt(core, "rule_add", consumer="main", min_tier="T3"))
+    assert added["highest"] == "info" and added["can_undo"] is True
+    assert [f["code"] for f in added["findings"]] == ["paid_inactive"]
+    assert "budget" in added["findings"][0]["message"] and "llm.paid" in added["findings"][0]["message"]
+    core.run("change", "undo", {"id": added["id"]}, actor="cli")
+    assert rt(core, "status")["rules"] == {}
+
+
+def test_h6_wp9b_a_budget_that_lets_a_rule_spend_warns_and_undo_restores_it(core: Core) -> None:
+    core.run("module", "grant", {"id": "router", "capability": "llm.paid"}, actor="t")
+    rt(core, "rule_add", consumer="main", min_tier="T3")
+    raised = _change(rt(core, "budget", paid_requests_per_day=25))
+    assert raised["highest"] == "warning"
+    assert [f["code"] for f in raised["findings"]] == ["paid"]
+    assert "25 paid requests a day" in raised["findings"][0]["message"]
+    core.run("change", "undo", {"id": raised["id"]}, actor="cli")
+    assert rt(core, "status")["paid_requests_per_day"] == 0
+    lowered = _change(rt(core, "budget", paid_requests_per_day=0))
+    assert lowered["highest"] in ("none", "info")
+
+
+def test_h6_wp9b_a_pin_is_undone_to_the_pin_before_it(core: Core) -> None:
+    first = _change(rt(core, "pin", consumer="main", id="openrouter/free/long:free"))
+    second = _change(rt(core, "pin", consumer="main", id="openrouter/free/small:free"))
+    core.run("change", "undo", {"id": second["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {"main": "openrouter/free/long:free"}
+    core.run("change", "undo", {"id": first["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {}
+    rt(core, "pin", consumer="main", id="openrouter/free/long:free")
+    freed = _change(rt(core, "auto", consumer="main"))
+    core.run("change", "undo", {"id": freed["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {"main": "openrouter/free/long:free"}
+
+
+def test_h6_wp9b_a_removed_rule_comes_back_on_undo(core: Core) -> None:
+    rt(core, "rule_add", consumer="main", min_tier="T4")
+    removed = _change(rt(core, "rule_remove", consumer="main"))
+    core.run("change", "undo", {"id": removed["id"]}, actor="cli")
+    assert rt(core, "status")["rules"] == {"main": "T4"}
+
+
+def test_h6_wp9b_a_cleared_cool_down_cannot_be_undone_and_says_so(core: Core) -> None:
+    cleared = _change(rt(core, "cooldown_clear", id="openrouter/free/small:free"))
+    assert cleared["can_undo"] is False
+    assert cleared["findings"][0]["code"] == "cooldown_cleared"

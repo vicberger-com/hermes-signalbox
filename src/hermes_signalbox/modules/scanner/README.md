@@ -50,6 +50,11 @@ Stream `scanner`. Finding text from the repositories is never logged; the findin
 | Panel | `scanner.status` | |
 | Config | `[modules.scanner]` `targets` (absolute directories), `scanners`, `interval_hours` (24, 1-168), `timeout_seconds` (300, 10-600), `semgrep_config` (`p/security-audit`) | |
 
+The default `semgrep_config` is the `p/security-audit` rule set from the semgrep registry. semgrep downloads it
+each time it runs, so a scan with semgrep makes a network request. To scan without it, set `semgrep_config` to a
+local rules file or folder. The operator kept this default on 2026-12-06 (Q-SY-H6-SD-1,
+`docs/qa/23-h6-secure-defaults.md`). The scanner starts manually, and it scans nothing until `targets` is set.
+
 ## State and removal
 
 Tables `findings` (resolved capped at 5000) and `runs` (last 500). Removed with the module unless `keep_data`.
