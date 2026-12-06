@@ -75,7 +75,10 @@ def test_operation_error_exit_code(data: Path, capsys: pytest.CaptureFixture[str
 
 def test_remove_flag(data: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(_run(data, "--json", "module", "remove", "ext", "--keep-data")) == 0
-    assert json.loads(capsys.readouterr().out) == {"removed": "ext"}
+    out = json.loads(capsys.readouterr().out)
+    assert (
+        out["removed"] == "ext" and out["change"]["op"] == "module remove"
+    )  # H6 WP9a: a change result also says what its check found
 
 
 @pytest.fixture

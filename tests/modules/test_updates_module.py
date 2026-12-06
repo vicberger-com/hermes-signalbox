@@ -62,7 +62,12 @@ def setup(tmp_path: Path) -> Iterator[tuple[Core, Heads]]:
 
 
 def act(core: Core, name: str, actor: str = "t") -> Any:
-    return core.run("module", "action", {"id": "updates", "action": name, "args": {}}, actor=actor)
+    out = core.run("module", "action", {"id": "updates", "action": name, "args": {}}, actor=actor)
+    if isinstance(
+        out, dict
+    ):  # H6 WP9a: a change result also says what its check found; tested in test_h6_wp9
+        out.pop("change", None)
+    return out
 
 
 def test_contract_suite() -> None:

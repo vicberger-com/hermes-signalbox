@@ -72,9 +72,11 @@ Apply. Any edit after the check turns the button back into Check.
 Apply carries the id of the check it consents to. The core refuses the apply, and asks for a new check, when the
 planned change or the state it was checked against has changed since (no check-then-swap).
 
-The typed command follows the same rule: it checks first and applies at once only when nothing above info is
-found. Otherwise it prints the findings and stops; `--apply` (warnings) or `--apply-anyway --reason "<why>"`
-(high) consents to that same check.
+The typed command follows the same severities: the command is the person's "apply", so it applies when nothing
+above a warning is found and prints what the check found (warnings also raise an Inbox notice). A high finding
+stops it with the findings and the way on: `--apply-anyway --reason "<why>"` consents to that same check. A
+critical finding refuses it. `change check` shows the findings of any change without applying it, for anyone
+who wants to see them first.
 
 ### Security recap after a configuration session
 
@@ -100,7 +102,7 @@ notice that links to it.
 | Surface | Starts a change | "Apply" means | Recorded as |
 |---|---|---|---|
 | Dashboard | yes | Check, then the Apply it becomes; a high finding needs "Apply anyway" with a reason | `dashboard` |
-| Terminal and chat | yes | the typed command, as above; `--apply` or `--apply-anyway --reason` when the check finds more than info | `cli` / `hermes-user` |
+| Terminal and chat | yes | the typed command; a high finding needs `--apply-anyway --reason` | `cli` / `hermes-user` |
 | The model's tool | only with WP8 | Hermes's own approval prompt for that one call; refused when Hermes approvals are bypassed | requested by `hermes`, approved by the user |
 
 The model's own tool otherwise stays limited to reads (`MODEL_OPS`), enforced in the core as today.

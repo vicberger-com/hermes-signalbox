@@ -119,7 +119,9 @@ def test_h5_wp3_labels_route_serves_the_glossary_without_calling_the_core(
 
 def test_h5_wp3_mode_is_set_from_the_dashboard_and_audited_as_the_dashboard(api: Any, core: Core) -> None:
     reply = asyncio.run(api.module_mode("aaa", _Request({"mode": "disabled"})))
-    assert reply == {"mode": "disabled"}
+    assert (
+        reply["mode"] == "disabled" and reply["change"]["applied"] is True
+    )  # H6 WP9a: a change result also says what its check found
     assert core.manager.info("aaa").mode == "disabled"
     last = core.audit_log.tail(1)[0]
     assert (last["action"], last["actor"], last["module"]) == ("module.mode_changed", "dashboard", "aaa")
@@ -206,7 +208,7 @@ def test_h5_r11_the_mode_route_refuses_an_oversized_or_non_json_body_before_read
     request = _Request({"mode": "disabled"})
     request.sent = headers
     if status is None:
-        assert asyncio.run(api.module_mode("aaa", request)) == {"mode": "disabled"}
+        assert asyncio.run(api.module_mode("aaa", request))["mode"] == "disabled"
         return
     with pytest.raises(HTTPException) as refused:
         asyncio.run(api.module_mode("aaa", request))

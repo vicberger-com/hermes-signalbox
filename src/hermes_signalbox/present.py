@@ -715,6 +715,20 @@ def render(
     result = _safe(result, doc.md)  # H5 review R-1: a copy; the caller's payload is not changed
     names = _safe(dict(summaries or {}), doc.md)
     op = (noun, verb)
+    # H6 WP9a (ADR-0019): a change result carries what its check found; it is written after the result itself
+    change = result.get("change") if isinstance(result, Mapping) else None
+    if isinstance(change, Mapping):
+        result = {k: v for k, v in result.items() if k != "change"}
+        if op == ("module", "action") and set(result) == {"result"}:
+            result = result["result"]
+    else:
+        change = None
+    if op == ("change", "check") and isinstance(result, Mapping) and "check_id" in result:
+        _change(doc, result, prog, checked_only=True)
+        return doc.text()
+    if change is not None and not result:
+        _change(doc, change, prog)
+        return doc.text()
     if op == ("module", "list") and _records(result):
         _module_list(doc, result, names, prog)
     elif op == ("module", "health") and isinstance(result, Mapping) and "ok" in result:
@@ -760,4 +774,46 @@ def render(
     if op in (("module", "list"), ("audit", "tail"), ("report", "show"), ("module", "log"),
               ("module", "results")) or _is_module_row(result):  # fmt: skip
         doc.para(f"Raw data: add {doc.code('json=true' if doc.md else '--json')}.")
+    if change is not None:
+        _change(doc, change, prog)
     return doc.text()
+
+
+_SEVERITY_WORDS = {
+    "info": ("note", "notes"), "warning": ("warning", "warnings"), "high": ("high finding", "high findings"),
+    "critical": ("critical finding", "critical findings"),
+}  # fmt: skip
+
+
+def _change(doc: _Doc, change: Mapping[str, Any], prog: str, *, checked_only: bool = False) -> None:
+    """What the check of a change found, in plain words, and how to undo it (H6 WP9a, ADR-0019)."""
+    findings = [f for f in _list_of(change.get("findings")) if isinstance(f, Mapping)]
+    counts = []
+    for severity, (one, many) in _SEVERITY_WORDS.items():
+        n = sum(1 for f in findings if f.get("severity") == severity)
+        if n:
+            counts.append(f"{n} {one if n == 1 else many}")
+    found = ", ".join(counts) if counts else "nothing to note"
+    if checked_only:
+        doc.para(doc.bold(f"Not applied yet: {change.get('summary', '')}") + f" Checked: {found}.")
+    else:
+        doc.para(f"Checked: {found}.")
+    doc.bullets([
+        f"{_SEVERITY_WORDS.get(str(f.get('severity')), ('note', ''))[0].capitalize()}: "
+        f"{' '.join(str(x) for x in (f.get('message', ''), f.get('fix', '')) if x)}"
+        for f in findings
+    ])  # fmt: skip
+    if checked_only:
+        nxt = change.get("next")
+        if nxt == "none":
+            doc.para("It cannot be applied: a critical finding is refused on every surface.")
+        else:
+            anyway = ' --apply-anyway --reason "<why>"' if nxt == "apply anyway" else ""
+            command = f"{prog} change apply --check-id {change.get('check_id')}{anyway}"
+            doc.para(f"Apply it: {doc.code(command)}")
+        return
+    if change.get("can_undo"):
+        command = f"{prog} change undo {change.get('id')}"
+        doc.para(f"Undo: {doc.code(command)}")
+    else:
+        doc.para("This change cannot be undone from Signalbox.")

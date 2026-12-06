@@ -511,6 +511,8 @@ you see.
 | `api.start_failed` | Local API did not start | The local control API could not start; the detail says why. |
 | `audit.acknowledged` | Audit problem acknowledged | An operator confirmed they looked into an audit-log failure. |
 | `audit.verify_failed` | Audit check failed | The audit log failed its integrity check. Treat this as tampering until explained. |
+| `change.applied` | Change applied | A change was checked and applied; the detail says what the check found and how it was approved. |
+| `change.refused` | Change refused | A change was refused because its check found a critical problem. |
 | `core.adapter_error` | Hermes adapter error | The link to Hermes hit an error and carried on. |
 | `core.hosting_acquired` | Started hosting modules | This process took over running the modules. |
 | `core.migrated` | Data copied from Switchyard | A 1.0.x data directory was copied to the new location. |

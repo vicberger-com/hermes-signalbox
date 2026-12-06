@@ -104,7 +104,7 @@ are checked again in WP1 and WP2 by the guard tests named there.
 | WP7 | Loop and runaway-spend circuit breakers (#223 idea 8, #249): counters on hooks that already fire; a repeated identical tool error N times in a row, or a token rate above a set limit per minute, blocks further tool calls in that turn (`pre_tool_call` block with the reason) and blocks the next turn until the operator acknowledges the Inbox notice; its own capability, default off; the five ADR-0016 parts from the start | #223 idea 8 |
 | WP6 | Docs: USER-GUIDE dashboard and command sections, REFERENCE, module READMEs (standard and log events), glossary; the gap analysis updated to show each gap closed | all |
 | WP8 | Approved changes (operator decision 2026-11-30, after the registry fix on the live install had to be typed by hand): the model may ask for a module change action, and it runs only after the person approves that exact change in Hermes's own approval prompt (a `pre_tool_call` hook returning `approve`, Hermes's host-owned gate). The prompt states the module, the action, every argument and the action's declared meaning. Each approval is for one call only (a fresh rule key per call, so "session" or "always" never approves another). Refused when Hermes approvals are bypassed (`--yolo`, `/yolo`, `approvals.mode: off`), because then no person approved it. Audited as approved by the user, requested by the model; the answer says what changed and how to undo it. Runs on the ADR-0019 change path, so the same checks apply | operator |
-| WP9 | One change path (ADR-0019, Q-SY-H6-GUI-1): validate, check by severity (info, warning, high, critical), apply, verify, audit (requester, approver, surface, findings, undo), keep the undo; `change undo <id>`; Check-then-Apply consent bound to one check (`--apply`, `--apply-anyway --reason` on the CLI); the security recap per configuration session; core checks for grants, modes, settings and hosting; optional declared read-only `check {change}` per module; resources and router checks first (a pool bound with no enabled model is a warning). Every existing change operation moves onto it | operator |
+| WP9 | One change path (ADR-0019, Q-SY-H6-GUI-1): validate, check by severity (info, warning, high, critical), apply, verify, audit (requester, approver, surface, findings, undo), keep the undo; `change undo <id>`; Check-then-Apply consent bound to one check (`change check`, `change apply`, `--apply-anyway --reason` on the CLI); the security recap per configuration session; core checks for grants, modes, settings and hosting; optional declared read-only `check {change}` per module; resources and router checks first (a pool bound with no enabled model is a warning). Every existing change operation moves onto it. Two PRs under ADR-0019, split as described below the table | operator |
 | WP10 | Dashboard configuration (ADR-0019): settings forms from the ADR-0017 declarations, grants and revokes, start mode, the resources registry (import, enable, pools, bindings), module change actions as forms; direct and guided modes; check results shown before apply; Undo; the dashboard's operation list widened as ADR-0019 records. Layout from a mockup the operator approves first | operator, V-1, V-5 |
 
 Order: WP1 first, because every later package reads the declarations. WP7 is independent of WP2-WP5 and
@@ -112,6 +112,14 @@ follows WP1 so that it declares its settings and actions from the start. WP2 and
 WP3 needs WP1 and WP2; WP5 needs WP4. One pull request per work package, tests first.
 Re-plan (Q-SY-H6-GUI-1, 2026-11-30): after WP5, the order is WP9 (change path), WP10 (dashboard configuration,
 mockup first), WP8 (model-requested changes), WP5b, WP7, WP6.
+WP9 ships in two pull requests. **WP9a:** the change engine (check, consent bound to one check, apply, verify,
+audit, undo, Inbox notice); the core's own changes (grant, revoke, mode, start, stop, remove) with their checks;
+module change actions on the path, with the declared read-only `check` action and the resources module's check;
+`change check|apply|undo` and `--apply-anyway --reason` on the CLI. Verify reads every running module's
+`readiness` before and after, so a change that leaves another module unable to work is reported when it happens;
+predicting it before apply needs declared dependencies and is WP9b. **WP9b:** configuration sessions and the
+security recap (`change list|recap|finish`), declared dependencies between modules, `config set` for settings,
+the router check, and the operator's decisions on the secure-defaults review (`23-h6-secure-defaults.md`).
 
 ## 5. Acceptance (written before code)
 

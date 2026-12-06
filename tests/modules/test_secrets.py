@@ -136,7 +136,8 @@ def test_env_backend_is_refused_by_default(tmp_path: Path) -> None:
 def test_expire_and_status_report_by_name(core: Core) -> None:
     core.run("module", "activate", {"id": "secrets"}, actor="t")
     act = {"id": "secrets", "action": "expire", "args": {"name": "api.key", "date": "2000-01-01"}}
-    assert core.run("module", "action", act, actor="t") == {"name": "api.key", "expires_at": "2000-01-01"}
+    out = core.run("module", "action", act, actor="t")
+    assert {k: v for k, v in out.items() if k != "change"} == {"name": "api.key", "expires_at": "2000-01-01"}
     rows = core.run("module", "action", {"id": "secrets", "action": "status"}, actor="t")["secrets"]
     assert rows[0]["name"] == "api.key" and rows[0]["expiring"] is True
     assert "expiring soon: api.key" in core.run("module", "health", {"id": "secrets"}, actor="t")["detail"]

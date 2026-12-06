@@ -176,19 +176,36 @@ class PolicyEngine:
             detail=_clip({"capability": capability, "reason": reason}),
         )
 
-    def grant(self, module_id: str, capability: str, *, actor: str) -> None:
+    def grant_refusal(self, module_id: str, capability: str) -> str | None:
+        """Why a grant of ``capability`` to a registered module would be refused, or None. Changes
+        nothing; the change path (H6 WP9a) shows it before the grant is applied, and ``grant`` enforces the
+        same rule."""
         with self._lock:
             reg = self._modules.get(module_id)
             if capability not in CAPABILITIES:
-                raise self._refuse(module_id, capability, actor, "unknown capability")
+                return "unknown capability"
             if reg is None:
+                return None  # an unknown module is a usage error, raised by ``grant``
+            if capability not in reg.requested:
+                return "not requested in the manifest"
+            if capability in reg.denied:
+                return "denied by the module policy"
+            return None
+
+    def refuse_grant(self, module_id: str, capability: str, actor: str, reason: str) -> CapabilityDenied:
+        """Audit a refused grant and return the error to raise (the change path refuses before ``grant``)."""
+        return self._refuse(module_id, capability, actor, reason)
+
+    def grant(self, module_id: str, capability: str, *, actor: str) -> None:
+        with self._lock:
+            reg = self._modules.get(module_id)
+            if capability in CAPABILITIES and reg is None:
                 # H4 R1-F4: an unknown name is a usage error (exit 2), not a denial; still audited
                 self._audit_refusal(module_id, capability, actor, "module not registered")
                 raise UsageError(f"unknown module {module_id[:100]!r}")
-            if capability not in reg.requested:
-                raise self._refuse(module_id, capability, actor, "not requested in the manifest")
-            if capability in reg.denied:
-                raise self._refuse(module_id, capability, actor, "denied by the module policy")
+            refusal = self.grant_refusal(module_id, capability)
+            if refusal is not None or reg is None:
+                raise self._refuse(module_id, capability, actor, refusal or "module not registered")
             self._store.add(module_id, capability)
             self._audit.append(
                 actor=actor, action="policy.granted", module=module_id, detail={"capability": capability}

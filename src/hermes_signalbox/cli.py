@@ -27,6 +27,7 @@ from typing import Any
 
 from hermes_signalbox import __version__, present
 from hermes_signalbox.api import ApiClient, ApiRestricted, ApiUnavailable, ControlServer, clear_stale_files
+from hermes_signalbox.changes import CHANGE_OPS
 from hermes_signalbox.core import Core
 from hermes_signalbox.errors import PolicyRefused, SignalboxError
 from hermes_signalbox.ops import OPERATIONS, Operation, UsageError
@@ -100,6 +101,11 @@ def _parser(prog: str = "hermes-signalbox") -> argparse.ArgumentParser:
                 sub.add_argument(
                     flag, dest=name, type=spec.kind, required=spec.required, help=spec.help, action=_Once
                 )
+        if (noun, verb) in CHANGE_OPS:  # H6 WP9a (ADR-0019): consent to what the check finds
+            sub.add_argument("--apply-anyway", dest="apply_anyway", action="store_true",
+                             help="apply despite a high finding (needs --reason)")  # fmt: skip
+            sub.add_argument("--reason", dest="reason", action=_Once,
+                             help="why it is applied anyway; kept in the audit log")  # fmt: skip
     return parser
 
 
@@ -125,6 +131,11 @@ def _params(operation: Operation, args: argparse.Namespace) -> dict[str, Any]:
         if "args" in out:
             raise UsageError("give --args or --arg, not both")
         out["args"] = _arg_pairs(pairs)
+    if (operation.noun, operation.verb) in CHANGE_OPS:
+        if getattr(args, "apply_anyway", False):
+            out["apply_anyway"] = True
+        if getattr(args, "reason", None):
+            out["reason"] = args.reason
     return out
 
 

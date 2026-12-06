@@ -21,7 +21,7 @@ commands = [
   "list", "show", "pools", "resolve", "import_preview",
   "set_state", "set_priority", "tag", "untag",
   "pool_create", "pool_delete", "pool_add", "pool_remove",
-  "bind", "unbind", "import_file", "import_apply", "import_discard",
+  "bind", "unbind", "import_file", "import_apply", "import_discard", "check",
 ]
 panels = ["resources.status"]
 log_streams = ["resources"]
@@ -57,6 +57,13 @@ args.id = { type = "string", meaning = "The model as <provider>/<model>.", requi
 meaning = "List the pools, their members and which consumers are bound to each."
 changes_state = false
 model = true
+
+[actions.check]
+meaning = "Review a change to the registry before it is applied: what it does, what to watch, how to undo it."
+changes_state = false
+model = true
+args.action = { type = "string", meaning = "The registry action to review, such as bind.", required = true }
+args.args = { type = "string", meaning = "Its arguments, as one JSON object.", required = true }
 
 [actions.resolve]
 meaning = "The models a consumer may use, in the order they are tried."
