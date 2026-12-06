@@ -729,6 +729,10 @@ def render(
     if change is not None and not result:
         _change(doc, change, prog)
         return doc.text()
+    recap_op = op in (("change", "finish"), ("change", "recap"))
+    if recap_op and isinstance(result, Mapping) and "security" in result:
+        _recap(doc, result, prog, tz)
+        return doc.text()
     if op == ("module", "list") and _records(result):
         _module_list(doc, result, names, prog)
     elif op == ("module", "health") and isinstance(result, Mapping) and "ok" in result:
@@ -783,6 +787,60 @@ _SEVERITY_WORDS = {
     "info": ("note", "notes"), "warning": ("warning", "warnings"), "high": ("high finding", "high findings"),
     "critical": ("critical finding", "critical findings"),
 }  # fmt: skip
+
+
+_SECURITY_HEADINGS = (
+    ("widened", "Wider than before"), ("narrowed", "Narrower than before"),
+    ("running", "Modules started or stopped"), ("routing", "Routing"),
+)  # fmt: skip
+
+
+def _recap(doc: _Doc, recap: Mapping[str, Any], prog: str, tz: tzinfo | None) -> None:
+    """The security recap of a configuration session or a period, in sentences (H6 WP9b-2, ADR-0019)."""
+    changes = [c for c in _list_of(recap.get("changes")) if isinstance(c, Mapping)]
+    session = str(recap.get("session") or "")
+    if session:
+        state = "open" if recap.get("open") else f"ended ({recap.get('ended_by') or 'finished'})"
+        count = f"{len(changes)} change" + ("" if len(changes) == 1 else "s")
+        title = f"Configuration session {session}, {state}: {count}"
+    else:
+        title = f"Configuration sessions since {_at(recap.get('since'), tz)}: {len(changes)} changes"
+    doc.para(doc.bold(title))
+    doc.bullets([
+        f"{_at(c.get('at'), tz)}, {c.get('actor') or 'unknown'}: {c.get('summary') or c.get('op')}"
+        + (" (undone)" if c.get("undone") else "")
+        for c in changes
+    ])  # fmt: skip
+    raw_security = recap.get("security")
+    security: Mapping[str, Any] = raw_security if isinstance(raw_security, Mapping) else {}
+    said = False
+    for key, heading in _SECURITY_HEADINGS:
+        lines = [str(x) for x in _list_of(security.get(key))]
+        if lines:
+            said = True
+            doc.para(doc.bold(heading))
+            doc.bullets([f"{line}." for line in lines])
+    if not said:
+        doc.para("What modules may do did not change.")
+    for a in _list_of(recap.get("applied_anyway")):
+        if isinstance(a, Mapping):
+            doc.para(f"Applied anyway: {a.get('summary', '')} Reason: {a.get('reason', '')}")
+    raw_undo = recap.get("undo")
+    undo: Mapping[str, Any] = raw_undo if isinstance(raw_undo, Mapping) else {}
+    if undo.get("session"):
+        doc.para(f"Undo the whole session: {doc.code(f'{prog} ' + str(undo['session']))}")
+    each = [str(u) for u in _list_of(undo.get("each"))]
+    if each:
+        doc.para("Undo one change:")
+        doc.bullets([doc.code(f"{prog} {u}") for u in each])
+
+
+def _at(at: Any, tz: tzinfo | None) -> str:
+    """A change record's time (Unix seconds) in the reader's time zone."""
+    try:
+        return datetime.fromtimestamp(float(at), tz).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "an unknown time"
 
 
 def _change(doc: _Doc, change: Mapping[str, Any], prog: str, *, checked_only: bool = False) -> None:

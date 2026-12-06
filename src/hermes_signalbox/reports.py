@@ -63,7 +63,11 @@ def build(run: Callable[[str, str, dict[str, Any]], Any], kind: str) -> dict[str
     if kind == "changes":
         tail = run("audit", "tail", {"n": 500})
         changes = [r for r in tail if str(r.get("action", "")).startswith(_CHANGE_ACTIONS)][-100:]
-        return _finish({"kind": kind, "changes": changes})
+        try:  # H6 WP9b-2: the recaps of recent configuration sessions; the model is not shown them
+            sessions = list(run("change", "list", {"n": 1}).get("sessions") or [])
+        except Exception:
+            sessions = []
+        return _finish({"kind": kind, "changes": changes, "sessions": sessions})
     raise ValueError(f"report kind must be one of {list(KINDS)}")
 
 

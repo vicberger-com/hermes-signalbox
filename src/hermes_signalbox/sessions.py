@@ -1,11 +1,12 @@
 """H6 WP9b-2 (ADR-0019): configuration sessions and their security recap.
 
-A run of changes is one configuration session. It starts with the first change and ends when the person chooses
-"Finish and review" (``change finish``) or after ``SESSION_IDLE_S`` without a change. The recap is written for
-someone who does not remember each step: every change with when, from where and by whom; what the session did
-to security, as a before and after of the grants, the router's paid settings and the modules running; every
-finding and every "apply anyway" with its reason; and how to undo each change or the whole session. A session
-that widened what a module may do, or used "apply anyway", raises an Inbox notice that points at its recap.
+A run of changes is one configuration session. It starts with the first change and ends when the person
+chooses "Finish and review" (``change finish``) or after ``SESSION_IDLE_S`` without a change. The recap is
+written for someone who does not remember each step: every change with when, from where and by whom; what the
+session did to security, as a before and after of the grants, the router's paid settings and the modules
+running; every finding and every "apply anyway" with its reason; and how to undo each change or the whole
+session. A session that widened what a module may do, or used "apply anyway", raises an Inbox notice that
+points at its recap.
 
 The open session and the closed ones are kept in the core's own kv rows (owner ``#sessions``); the recap is
 built from the change records when it is read, so it always says what can still be undone.
@@ -55,7 +56,9 @@ class Sessions:
     # --- storage ----------------------------------------------------------------------------------------
 
     def _get(self, key: str) -> dict[str, Any] | None:
-        rows = self.core.store.core_query("SELECT value FROM kv WHERE module_id = ? AND key = ?", (_OWNER, key))
+        rows = self.core.store.core_query(
+            "SELECT value FROM kv WHERE module_id = ? AND key = ?", (_OWNER, key)
+        )
         if not rows:
             return None
         loaded: dict[str, Any] = json.loads(rows[0][0])
@@ -74,7 +77,9 @@ class Sessions:
     def _keep(self, session: Mapping[str, Any]) -> None:
         self._put(str(session["id"]), session)
         for old in self._closed()[KEEP_SESSIONS:]:
-            self.core.store.core_execute("DELETE FROM kv WHERE module_id = ? AND key = ?", (_OWNER, old["id"]))
+            self.core.store.core_execute(
+                "DELETE FROM kv WHERE module_id = ? AND key = ?", (_OWNER, old["id"])
+            )
 
     # --- the security-relevant state --------------------------------------------------------------------
 
@@ -116,7 +121,9 @@ class Sessions:
             return str(current["id"])
         now = _clock()
         session_id = _random.token_hex(6)
-        self._put(_CURRENT, {"id": session_id, "started": now, "last": now, "changes": [], "before": self.state()})
+        self._put(
+            _CURRENT, {"id": session_id, "started": now, "last": now, "changes": [], "before": self.state()}
+        )
         return session_id
 
     def note(self, change_id: str) -> None:
@@ -230,14 +237,17 @@ class Sessions:
             can_undo = r.get("undo") is not None and not r.get("undone")
             rows.append({
                 "id": r["id"], "at": r.get("at"), "actor": r.get("actor", ""), "op": r.get("op", ""),
-                "module": r.get("module", ""), "summary": r.get("summary", ""), "consent": r.get("consent", ""),
-                "reason": r.get("reason", ""), "findings": list(r.get("findings") or []),
+                "module": r.get("module", ""), "summary": r.get("summary", ""),
+                "consent": r.get("consent", ""), "reason": r.get("reason", ""),
+                "findings": list(r.get("findings") or []),
                 "highest": r.get("highest", "none"), "can_undo": can_undo, "undone": bool(r.get("undone")),
             })  # fmt: skip
             for f in r.get("findings") or []:
                 counts[f["severity"]] = counts.get(f["severity"], 0) + 1
             if r.get("consent") == "apply anyway":
-                anyway.append({"change": r["id"], "summary": r.get("summary", ""), "reason": r.get("reason", "")})
+                anyway.append(
+                    {"change": r["id"], "summary": r.get("summary", ""), "reason": r.get("reason", "")}
+                )
         return {
             "changes": rows, "findings": counts, "applied_anyway": anyway,
             "security": _difference(before, after) if before is not None else
@@ -256,7 +266,9 @@ class Sessions:
                 self.core.notify.send("core", "medium", WIDENED, detail[:1500])
             if recap["applied_anyway"]:
                 reasons = "; ".join(f"{a['summary']} Reason: {a['reason']}" for a in recap["applied_anyway"])
-                self.core.notify.send("core", "high", ANYWAY, f"Session {recap['session']}: {reasons} {where}"[:1500])
+                self.core.notify.send(
+                    "core", "high", ANYWAY, f"Session {recap['session']}: {reasons} {where}"[:1500]
+                )
 
 
 def _difference(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -277,7 +289,9 @@ def _difference(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str
                 narrowed.append(f"{module} was removed; its grants are dropped")
             continue
         widened += [f"{module} can now {_cap(c)}" for c in sorted(set(new["granted"]) - set(old["granted"]))]
-        narrowed += [f"{module} can no longer {_cap(c)}" for c in sorted(set(old["granted"]) - set(new["granted"]))]
+        narrowed += [
+            f"{module} can no longer {_cap(c)}" for c in sorted(set(old["granted"]) - set(new["granted"]))
+        ]
         if old["status"] == "active" and new["status"] != "active":
             running.append(f"{module} stopped")
         elif old["status"] != "active" and new["status"] == "active":

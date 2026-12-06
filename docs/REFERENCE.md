@@ -48,6 +48,14 @@ effect; a refused one as `change.refused` (a refused grant keeps `policy.grant_r
 to its own state through a read-only `check` action. In 1.2 the resources and router modules have one. Changes to
 other modules are applied as asked, and the result says they cannot be undone from Signalbox.
 
+Configuration sessions (1.2, ADR-0019): a run of changes is one session. It starts with the first change and
+ends with `change finish` or after 30 minutes without a change. Its recap (`change recap`) lists every change
+with when and by whom (the actor: CLI, Dashboard, chat), what the session did to security as a before and after
+(grants, modules started or stopped, the router's paid budget, rules and pins), every finding and every
+"apply anyway" with its reason, and how to undo each change or the whole session (`change undo_session <id>`).
+A session that widened what a module may do, or used "apply anyway", raises an Inbox notice that names it. The
+last 100 sessions are kept; the changes report lists them. The model can read, finish or undo none of them.
+
 CLI exit codes: 0 success; 1 operation error, or a result that reports failure (`status: failed`, `ok: false`);
 2 usage error (an unknown name or an invalid value, including an unknown capability name); 3 refused by policy
 (a capability not granted, or something the module's manifest does not declare).
@@ -84,7 +92,11 @@ payload alone, so the same data always gives the same text.
 | `audit verify` |  | Verify the audit hash chain against the stored head anchor. | yes | yes |
 | `change apply` | `--check-id`, `--apply-anyway` (optional), `--reason` (optional) | Apply a change that `change check` checked, exactly as it was checked (1.2, ADR-0019). Each check is used once, within 15 minutes, by the process that made it; it is refused if the change or what it changes has moved since. A high finding needs `--apply-anyway` with `--reason`; a critical one is refused. |  |  |
 | `change check` | `--op`, `--args` | Check a change without applying it (1.2, ADR-0019): what it does, what the check found (notes, warnings, high and critical findings, each with a fix) and whether it can be undone. `--op` names the operation (`"module grant"`), `--args` its arguments as JSON. Answers a `check_id` for `change apply`. |  |  |
+| `change finish` | none | Finish the open configuration session and show its recap (1.2, ADR-0019). Refused when no session is open. |  |  |
+| `change list` | `--n` (optional, 1 to 500, default 50) | Recent changes, newest first, each with the configuration session it belongs to, plus a summary of the latest closed sessions (1.2). |  |  |
+| `change recap` | `--session` (optional), `--since` (optional, Unix seconds) | The security recap of a configuration session (1.2, ADR-0019): the open one, or the latest one when none is open; `--session` names one, `--since` covers every change in a period instead. |  |  |
 | `change undo` | `id`, `--apply-anyway` (optional), `--reason` (optional) | Undo a recorded change (1.2, ADR-0019): its undo steps are checked like any change, then applied; a change is undone once. Changes that cannot be undone from Signalbox say so when they are made. |  |  |
+| `change undo_session` | `id`, `--apply-anyway` (optional), `--reason` (optional) | Undo every change of a configuration session that is not undone yet, newest first, each checked like any change (1.2). When one of them cannot be undone, nothing is undone and the answer names it. |  |  |
 | `config show` | `--module` (optional) | Show the effective core configuration (no secret values exist in it). With `--module <id>`, that module's declared settings: value in effect, default, source (`config.toml` or `default`) and meaning; a setting marked `sensitive` shows only `set` or `not set` (ADR-0017). | yes | yes |
 | `host profile` |  | Show the host profile used to pick capacity defaults. | yes | yes |
 | `module action` | `id`, `--action`, `--args` (optional), `--arg KEY=VALUE` (repeatable) | Run an action a running module registered (ADR-0002). Give arguments either as one JSON object (`--args`) or one `--arg KEY=VALUE` each; text values are converted by the action's declared argument types (ADR-0017), so `--arg paid_requests_per_day=25` is a number. In chat: `/signalbox module action router budget paid_requests_per_day=25` or the same `--arg` words. | yes | yes |

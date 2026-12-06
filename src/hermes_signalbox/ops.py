@@ -368,6 +368,46 @@ def _change_undo(core: Core, p: dict[str, Any], actor: str) -> Any:
     return core.changes.undo(p["id"], {"apply_anyway": p["apply_anyway"], "reason": p["reason"]}, actor)
 
 
+# H6 WP9b-2 (ADR-0019): configuration sessions. Reading and ending them is for the person (not in MODEL_OPS).
+@op(
+    "change", "list", "List recent changes, newest first, with the configuration session of each.",
+    offline=True,
+    n=Param(int, required=False, default=50, minimum=1, maximum=500),
+)  # fmt: skip
+def _change_list(core: Core, p: dict[str, Any], actor: str) -> Any:
+    return {"changes": core.changes.recent(p["n"]), "sessions": core.changes.sessions.summaries()}
+
+
+@op(
+    "change", "recap", "The security recap of a configuration session (the open or latest one by default).",
+    offline=True,
+    session=Param(str, required=False, default="", help="the session id"),
+    since=Param(int, required=False, default=0, minimum=0, help="every change since then (Unix seconds)"),
+)  # fmt: skip
+def _change_recap(core: Core, p: dict[str, Any], actor: str) -> Any:
+    if p["session"] and p["since"]:
+        raise UsageError("give a session or a period (since), not both")
+    return core.changes.sessions.recap(p["session"], p["since"])
+
+
+@op("change", "finish", "Finish the open configuration session and show its recap.", offline=True)
+def _change_finish(core: Core, p: dict[str, Any], actor: str) -> Any:
+    core.changes.sessions.roll()
+    return core.changes.sessions.close("finish")
+
+
+@op(
+    "change", "undo_session", "Undo every change of a configuration session, newest first.", offline=True,
+    id=Param(str, help="the session id"),
+    apply_anyway=Param(bool, required=False, default=False, help="apply despite a high finding"),
+    reason=Param(str, required=False, default="", help="why it is applied anyway (kept in the audit log)"),
+)  # fmt: skip
+def _change_undo_session(core: Core, p: dict[str, Any], actor: str) -> Any:
+    return core.changes.undo_session(
+        p["id"], {"apply_anyway": p["apply_anyway"], "reason": p["reason"]}, actor
+    )
+
+
 _WHOLE = re.compile(r"-?\d{1,18}\Z")
 _YES, _NO = ("true", "yes", "1", "on"), ("false", "no", "0", "off")
 

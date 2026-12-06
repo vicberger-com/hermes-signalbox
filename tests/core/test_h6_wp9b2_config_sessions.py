@@ -116,7 +116,8 @@ def grant(core: Core, cap: str, actor: str = "cli") -> Any:
 
 
 def notices(core: Core, title: str, about: str = "spender") -> list[dict[str, Any]]:
-    """The notices with ``title`` that mention ``about``; the fixture's own session widened the inbox's grants."""
+    """The notices with ``title`` that mention ``about``; the fixture's own session widened the inbox's
+    grants."""
     items = core.run("module", "action", {"id": "inbox", "action": "list", "args": {}}, actor="t")["items"]
     return [i for i in items if i["title"] == title and about in i["detail"]]
 
@@ -137,7 +138,10 @@ def test_h6_wp9b2_changes_in_a_row_are_one_session_and_the_recap_lists_each(core
     assert listed[0]["session"] == listed[1]["session"]
     recap = core.run("change", "recap", {}, actor="cli")
     assert recap["open"] is True and recap["session"] == listed[0]["session"]
-    assert [(c["id"], c["actor"]) for c in recap["changes"]] == [(first["id"], "dashboard"), (second["id"], "cli")]
+    assert [(c["id"], c["actor"]) for c in recap["changes"]] == [
+        (first["id"], "dashboard"),
+        (second["id"], "cli"),
+    ]
     assert recap["changes"][0]["summary"] == "Set the value from a to b."
     assert recap["changes"][0]["at"] == clock.now - 600
 
@@ -153,7 +157,9 @@ def test_h6_wp9b2_thirty_minutes_without_a_change_ends_the_session(core: Core, c
     assert [c["id"] for c in ended["changes"]] == [first["id"]]
 
 
-def test_h6_wp9b2_an_idle_session_is_closed_by_the_clock_without_a_new_change(core: Core, clock: Clock) -> None:
+def test_h6_wp9b2_an_idle_session_is_closed_by_the_clock_without_a_new_change(
+    core: Core, clock: Clock
+) -> None:
     set_value(core, "b")
     grant(core, "fs.read")
     clock.now += changes.SESSION_IDLE_S + 1
@@ -170,6 +176,16 @@ def test_h6_wp9b2_finish_closes_the_session_once(core: Core) -> None:
     with pytest.raises(UsageError, match="no configuration session is open"):
         core.run("change", "finish", {}, actor="cli")
     assert core.run("change", "recap", {}, actor="cli")["session"] == recap["session"]  # the latest one
+
+
+def test_h6_wp9b2_an_action_declared_as_not_changing_state_is_no_change(core: Core) -> None:
+    """The Inbox's ``list`` is operator only (``read_only=False``) but declares ``changes_state = false``:
+    reading the Inbox must not be recorded as a change, or every look at it would open a session."""
+    before = len(core.run("change", "list", {}, actor="cli")["changes"])
+    notices(core, WIDENED)
+    assert len(core.run("change", "list", {}, actor="cli")["changes"]) == before
+    with pytest.raises(UsageError, match="no configuration session is open"):
+        core.run("change", "finish", {}, actor="cli")
 
 
 # --- what the recap says about security -------------------------------------------------------------------
@@ -208,7 +224,7 @@ def test_h6_wp9b2_apply_anyway_is_in_the_recap_with_its_reason_and_raises_a_noti
          "reason": "testing the budget path"},
     ]  # fmt: skip
     assert recap["findings"] == {"high": 1}
-    [notice] = notices(core, ANYWAY, about="testing the budget path")
+    [_notice] = notices(core, ANYWAY, about="testing the budget path")
 
 
 def test_h6_wp9b2_modules_started_or_stopped_are_in_the_before_and_after(core: Core) -> None:
@@ -228,7 +244,7 @@ def test_h6_wp9b2_the_whole_session_is_undone_newest_first(core: Core) -> None:
     grant(core, "fs.read")
     recap = core.run("change", "finish", {}, actor="cli")
     assert recap["undo"]["session"] == f"change undo_session {recap['session']}"
-    assert [u for u in recap["undo"]["each"]] == [f"change undo {c['id']}" for c in recap["changes"]]
+    assert list(recap["undo"]["each"]) == [f"change undo {c['id']}" for c in recap["changes"]]
     out = core.run("change", "undo_session", {"id": recap["session"]}, actor="cli")
     assert dial(core).value == "a" and "fs.read" not in core.policy.granted("spender")
     assert len(out["undone"]) == 3
@@ -257,7 +273,10 @@ def test_h6_wp9b2_a_recap_can_be_opened_for_any_period(core: Core, clock: Clock)
     clock.now += 3600
     set_value(core, "c")
     since = core.run("change", "recap", {"since": int(start)}, actor="cli")
-    assert [c["summary"] for c in since["changes"]] == ["Set the value from a to b.", "Set the value from b to c."]
+    assert [c["summary"] for c in since["changes"]] == [
+        "Set the value from a to b.",
+        "Set the value from b to c.",
+    ]
     assert since["session"] == "" and since["since"] == int(start)
 
 
