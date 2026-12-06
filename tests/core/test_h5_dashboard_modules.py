@@ -123,9 +123,20 @@ def test_h5_wp3_mode_is_set_from_the_dashboard_and_audited_as_the_dashboard(api:
         reply["mode"] == "disabled" and reply["change"]["applied"] is True
     )  # H6 WP9a: a change result also says what its check found
     assert core.manager.info("aaa").mode == "disabled"
-    last = core.audit_log.tail(1)[0]
-    assert (last["action"], last["actor"], last["module"]) == ("module.mode_changed", "dashboard", "aaa")
-    assert last["detail"]["mode"] == "disabled"
+    mode_record, change_record = core.audit_log.tail(
+        2
+    )  # H6 WP9a: the change path audits after the module record
+    assert (mode_record["action"], mode_record["actor"], mode_record["module"]) == (
+        "module.mode_changed",
+        "dashboard",
+        "aaa",
+    )
+    assert mode_record["detail"]["mode"] == "disabled"
+    assert (change_record["action"], change_record["actor"], change_record["module"]) == (
+        "change.applied",
+        "dashboard",
+        "aaa",
+    )
 
 
 def test_h5_wp3_mode_route_sits_behind_the_write_guard_and_before_the_generic_route(api: Any) -> None:

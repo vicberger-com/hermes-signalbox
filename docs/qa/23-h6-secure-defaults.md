@@ -53,4 +53,4 @@ install, so every module starts after the operator's own grant.
 4. **A warning on a typed command applies at once.** ADR-0019 shows it and raises an Inbox notice; the
    dashboard shows it before Apply.
 
-Decisions: pending (asked 2026-11-30).
+Decisions: pending. They are needed before WP9b, which carries them out.

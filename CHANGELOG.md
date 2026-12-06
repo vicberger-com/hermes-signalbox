@@ -30,6 +30,29 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ### Added
 
+- One change path (H6 WP9a, ADR-0019). Every operation that changes something is checked before it runs:
+  `module grant`, `revoke`, `mode`, `activate`, `deactivate`, `remove`, and `module action` for an action that
+  changes state. The same rules apply in the terminal, in chat, in the dashboard and over the control API:
+  - notes and warnings apply. A warning is printed and also raises an Inbox notice.
+  - a high finding stops the change until it is repeated with `--apply-anyway --reason "<why>"`. The reason is
+    audited and raises a notice.
+  - a critical finding is refused (exit 3, API 403).
+  - a check that cannot run counts as high, never as passed.
+  After the change, every running module's `readiness` is read again, so a change that leaves another module
+  unable to work is reported at once. The result carries `change`: its id, what the check found and whether it
+  can be undone. Each applied change is audited as `change.applied` beside the record of its effect, and a
+  refused one as `change.refused`. A refused grant keeps `policy.grant_refused`.
+  New commands: `change check --op "<operation>" --args '<json>'` (shows what a change would do and changes
+  nothing), `change apply --check-id <id>` (applies exactly what was checked, once, within 15 minutes, and is
+  refused if the change or the state moved since) and `change undo <id>`. The model can do none of the three.
+  Core checks: a grant says what it allows, warns on `llm.paid` and on `process.spawn` for a module that lists
+  no programs, and is refused for a capability the manifest does not request. Start and Stop show the module's
+  stated effect. `module remove` without `keep_data` warns that the data is deleted and cannot be restored.
+  A module can review changes to its own state through a declared read-only `check` action. The resources
+  module has one: binding a pool with no model switched on is a warning.
+  **What you will notice:** removing a module without `keep_data`, granting `llm.paid`, and granting
+  `process.spawn` to a module that lists no programs now each raise an Inbox notice. The JSON result of a change
+  has one more key, `change`, and the operation's own fields are unchanged.
 - `audit tail` filters (H6 WP4, V-7): `--module <id>`, `--action` (one action, or every action under a prefix
   ending in `.`) and `--since` (`30m`, `6h`, `2d`, or a date or time in local time). `--n` counts matching
   records.

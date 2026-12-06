@@ -261,7 +261,9 @@ def test_h6_wp2_k_chat_takes_the_same_words(core: Core) -> None:
     }
     assert json.loads(adapter.command("module action notes bump n=7 name=x json=true"))["n"] == 7
     core.run("module", "activate", {"id": "plain"}, actor="t")
-    assert json.loads(adapter.command("module action plain bump n=3 json=true")) == {"n": 3, "name": ""}
+    plain = json.loads(adapter.command("module action plain bump n=3 json=true"))
+    assert plain.pop("change")["applied"] is True  # H6 WP9a: what the check found
+    assert plain == {"n": 3, "name": ""}
 
 
 # --- readable panels ---------------------------------------------------------------------------------------
