@@ -254,7 +254,12 @@ def test_invalid_inputs_and_settings(core: Core, tmp_path: Path) -> None:
 
 
 def test_without_registry_requests_pass_through(core: Core) -> None:
-    core.run("module", "deactivate", {"id": "resources"}, actor="t")
+    core.run(
+        "module",
+        "deactivate",
+        {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+        actor="t",
+    )
     assert route(core, request()) == "x/default"
     core.run("module", "deactivate", {"id": "router"}, actor="t")
     assert core.bridge.registered("router") == []
@@ -804,7 +809,12 @@ def test_h6_wp5_v11_readiness_says_when_no_model_can_be_chosen(core: Core, clock
     res(core, "bind", consumer="main", pool="main")
     clock.now += 60
     assert rt(core, "readiness")["ok"] is True
-    core.run("module", "deactivate", {"id": "resources"}, actor="t")
+    core.run(
+        "module",
+        "deactivate",
+        {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+        actor="t",
+    )
     assert rt(core, "readiness") == {
         "ok": False,
         "reason": "the resources module is not running, "

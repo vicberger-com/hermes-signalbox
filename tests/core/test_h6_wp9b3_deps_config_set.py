@@ -1,13 +1,13 @@
 """H6 WP9b-3 (ADR-0019, Q-SY-H6-WP9b3-1 1a 2a): declared dependencies between modules, and ``config set``.
 
-A module declares the modules it needs in ``[lifecycle] depends_on``. Stopping or removing a module a running
-module needs is a high finding (ADR-0019's own example); starting a module whose dependency is not running is a
-warning.
+A module declares the modules it needs in ``[lifecycle] depends_on``. Stopping or removing a module a
+running module needs is a high finding (ADR-0019's own example); starting a module whose dependency is not
+running is a warning.
 
 ``config set`` changes one declared setting on the change path. Signalbox writes ``config.toml`` itself: only
-the one key's line changes, the rest of the file stays byte for byte, a backup is kept and the file is replaced
-in one step. A running module is restarted so that it uses the new value; when it refuses the value, the old
-file is put back and the module runs as before. Undo puts the old value back and restarts it again.
+the one key's line changes, the rest of the file stays byte for byte, a backup is kept and the file is
+replaced in one step. A running module is restarted so that it uses the new value; when it refuses the value,
+the old file is put back and the module runs as before. Undo puts the old value back and restarts it again.
 """
 
 from __future__ import annotations
@@ -31,14 +31,12 @@ KNOB = """
         def __init__(self):
             self.ctx = None
             self.seen = None
-            self.starts = 0
         def activate(self, ctx):
             level = ctx.config.get("level", 3)
             if level == 7:
                 raise ValueError("level 7 is not accepted")
             self.ctx = ctx
             self.seen = dict(ctx.config)
-            self.starts += 1
         def deactivate(self):
             self.ctx = None
         def health(self):
@@ -97,7 +95,9 @@ def _no_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _modules(root: Path) -> None:
     d = write_module(root, "knob", KNOB, request=("fs.read",))
-    (d / "module.toml").write_text((d / "module.toml").read_text(encoding="utf-8") + KNOB_SETTINGS, encoding="utf-8")
+    (d / "module.toml").write_text(
+        (d / "module.toml").read_text(encoding="utf-8") + KNOB_SETTINGS, encoding="utf-8"
+    )
     u = write_module(root, "user")
     (u / "module.toml").write_text(
         (u / "module.toml").read_text(encoding="utf-8") + 'depends_on = ["knob"]\n', encoding="utf-8"
@@ -145,19 +145,19 @@ def codes(result: Any) -> set[str]:
     return {f["code"] for f in result["change"]["findings"]}
 
 
-# --- config set on the change path -----------------------------------------------------------------------------
+# --- config set on the change path --------------------------------------------------------------------------
 
 
 def test_h6_wp9b3_config_set_changes_the_setting_and_restarts_the_running_module(core: Core) -> None:
     assert knob(core).seen["level"] == 4
-    starts = knob(core).starts
+    before = knob(core)
     result = config_set(core, "level", "6")
     assert result["change"]["applied"] and result["change"]["can_undo"]
     assert "restarts" in codes(result)
     assert setting(core, "level")["value"] == 6
     assert setting(core, "level")["source"] == "config.toml"
     assert knob(core).seen["level"] == 6  # the module runs with the new value
-    assert knob(core).starts == starts + 1
+    assert knob(core) is not before  # started again, so it read the setting again
     assert core.manager.info("knob").status.value == "active"
 
 
@@ -235,7 +235,8 @@ def test_h6_wp9b3_reset_removes_the_key_so_the_default_applies(core: Core) -> No
 
 def test_h6_wp9b3_a_value_the_module_refuses_leaves_the_old_file_and_the_module_running(core: Core) -> None:
     before = config_file(core).read_bytes()
-    with pytest.raises(SignalboxError, match="level 7 is not accepted"):
+    # the module's own text is not shown (module-supplied free text), only the kind of error
+    with pytest.raises(SignalboxError, match=r"did not accept the new value.*ValueError"):
         config_set(core, "level", "7")
     assert config_file(core).read_bytes() == before
     assert core.manager.info("knob").status.value == "active"
@@ -260,10 +261,15 @@ def test_h6_wp9b3_a_stopped_module_is_not_started_and_the_check_says_when_it_app
 
 def test_h6_wp9b3_a_hand_edit_after_the_check_makes_the_apply_ask_for_a_new_check(core: Core) -> None:
     check = core.run(
-        "change", "check", {"op": "config set", "args": {"module": "knob", "key": "level", "value": "6"}}, actor="cli"
+        "change",
+        "check",
+        {"op": "config set", "args": {"module": "knob", "key": "level", "value": "6"}},
+        actor="cli",
     )
     path = config_file(core)
-    path.write_text(path.read_text(encoding="utf-8").replace('colour = "green"', 'colour = "red"'), encoding="utf-8")
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('colour = "green"', 'colour = "red"'), encoding="utf-8"
+    )
     with pytest.raises(SignalboxError, match="check"):
         core.run("change", "apply", {"check_id": check["check_id"]}, actor="cli")
     assert "level = 4" in path.read_text(encoding="utf-8")
@@ -280,7 +286,9 @@ def test_h6_wp9b3_a_value_the_writer_cannot_place_is_left_for_a_hand_edit(tmp_pa
 def test_h6_wp9b3_a_missing_config_file_is_created(tmp_path: Path) -> None:
     with _core(tmp_path, None) as c:
         config_set(c, "level", "2")
-        assert (tmp_path / "data" / "config.toml").read_text(encoding="utf-8") == "[modules.knob]\nlevel = 2\n"
+        assert (tmp_path / "data" / "config.toml").read_text(
+            encoding="utf-8"
+        ) == "[modules.knob]\nlevel = 2\n"
 
 
 def test_h6_wp9b3_the_model_cannot_set_a_setting(core: Core) -> None:
@@ -288,17 +296,20 @@ def test_h6_wp9b3_the_model_cannot_set_a_setting(core: Core) -> None:
         config_set(core, "level", "6", actor="hermes")
 
 
-# --- the writer on its own -------------------------------------------------------------------------------------
+# --- the writer on its own ----------------------------------------------------------------------------------
 
 
 def test_h6_wp9b3_writer_keeps_windows_line_endings() -> None:
     text = "[modules.knob]\r\nlevel = 4\r\n"
     assert configwrite.set_key(text, "knob", "level", 5) == "[modules.knob]\r\nlevel = 5\r\n"
-    assert configwrite.set_key(text, "knob", "colour", "red") == '[modules.knob]\r\nlevel = 4\r\ncolour = "red"\r\n'
+    assert (
+        configwrite.set_key(text, "knob", "colour", "red")
+        == '[modules.knob]\r\nlevel = 4\r\ncolour = "red"\r\n'
+    )
 
 
 def test_h6_wp9b3_writer_adds_a_table_at_the_end_when_there_is_none() -> None:
-    assert configwrite.set_key("[log]\nlevel = \"INFO\"", "knob", "level", 2) == (
+    assert configwrite.set_key('[log]\nlevel = "INFO"', "knob", "level", 2) == (
         '[log]\nlevel = "INFO"\n\n[modules.knob]\nlevel = 2\n'
     )
 
@@ -323,7 +334,7 @@ def test_h6_wp9b3_writer_escapes_strings_so_they_read_back_the_same() -> None:
     [
         "[modules]\nknob = { level = 4 }\n",  # an inline table
         "[modules]\nknob.level = 4\n",  # dotted keys
-        '[modules.knob]\ntags = """\nmany\n"""\n',  # a multi-line string
+        '[modules.knob]\nlevel = """\n5\n"""\n',  # a value over several lines
     ],
 )
 def test_h6_wp9b3_writer_refuses_a_layout_it_cannot_change_safely(text: str) -> None:
@@ -332,12 +343,12 @@ def test_h6_wp9b3_writer_refuses_a_layout_it_cannot_change_safely(text: str) -> 
 
 
 def test_h6_wp9b3_writer_removes_only_the_key_on_reset() -> None:
-    text = "[modules.knob]\nlevel = 4  # four\ncolour = \"red\"\n"
+    text = '[modules.knob]\nlevel = 4  # four\ncolour = "red"\n'
     assert configwrite.set_key(text, "knob", "level", None) == '[modules.knob]\ncolour = "red"\n'
     assert configwrite.set_key(text, "knob", "loud", None) == text  # nothing to remove
 
 
-# --- declared dependencies -------------------------------------------------------------------------------------
+# --- declared dependencies ----------------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -359,7 +370,7 @@ def test_h6_wp9b3_stopping_a_module_another_running_module_needs_is_high(both: C
 
 
 def test_h6_wp9b3_removing_a_module_another_running_module_needs_is_high(both: Core) -> None:
-    with pytest.raises(ChangeNotApplied, match="apply anyway|apply-anyway"):
+    with pytest.raises(ChangeNotApplied, match=r"apply anyway|apply-anyway"):
         both.run("module", "remove", {"id": "knob", "keep_data": True}, actor="cli")
     assert "knob" in both.manager.ids()
 
@@ -394,7 +405,12 @@ def test_h6_wp9b3_the_router_declares_that_it_needs_the_resources_module() -> No
 
 @pytest.mark.parametrize(
     ("value", "words"),
-    [(["knob", "knob"], "distinct"), (["Bad-Id"], "pattern|module id"), (["self"], "itself"), ("knob", "array|list")],
+    [
+        (["knob", "knob"], "unique"),
+        (["Bad-Id"], "does not match"),
+        (["self"], "itself"),
+        ("knob", "array|list"),
+    ],
 )
 def test_h6_wp9b3_a_bad_dependency_declaration_refuses_the_manifest(value: Any, words: str) -> None:
     doc = {

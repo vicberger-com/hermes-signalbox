@@ -175,6 +175,9 @@ def _section(doc: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+MAX_DEPENDS_ON = 16
+
+
 def cross_field(doc: Mapping[str, Any]) -> list[str]:
     """Rules that span fields. Tolerates missing sections; the schema reports those."""
     errors: list[str] = []
@@ -224,6 +227,12 @@ def cross_field(doc: Mapping[str, Any]) -> list[str]:
         errors.append("$.update: source = 'git' requires 'url' and a full commit SHA in 'ref'")
     if life.get("idle_stop_seconds", 0) and life.get("activation") != "auto":
         errors.append("$.lifecycle: idle_stop_seconds > 0 requires activation = 'auto'")
+    needs = life.get("depends_on")
+    if isinstance(needs, list):  # H6 WP9b-3: the modules this one needs running (ADR-0019)
+        if module.get("id") in needs:
+            errors.append("$.lifecycle.depends_on: a module cannot depend on itself")
+        if len(needs) > MAX_DEPENDS_ON:
+            errors.append(f"$.lifecycle.depends_on: at most {MAX_DEPENDS_ON} modules")
     if "__" in str(module.get("id", "")):
         errors.append("$.module.id: must not contain '__'")
     if module.get("id") in RESERVED_IDS:  # event sources and actors the core uses (M9 review)
@@ -660,6 +669,8 @@ class Manifest:
     stop_effect: str = ""
     # H6 WP5 (ADR-0018): the standard the module's results are measured against; empty when not declared
     results_standard: str = ""
+    # H6 WP9b-3 (ADR-0019): the modules this one needs running to do its work; empty when not declared
+    depends_on: tuple[str, ...] = ()
 
 
 def _entry_file(directory: Path, entry_module: str) -> Path:
@@ -753,4 +764,5 @@ def load_manifest(path: Path) -> Manifest:
         start_effect=life.get("start_effect", ""),
         stop_effect=life.get("stop_effect", ""),
         results_standard=dict(doc.get("results") or {}).get("standard", ""),
+        depends_on=tuple(life.get("depends_on", ())),
     )

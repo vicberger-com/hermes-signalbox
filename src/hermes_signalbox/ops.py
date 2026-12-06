@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import hermes_signalbox
@@ -841,6 +842,83 @@ def _module_settings(core: Core, module_id: str) -> dict[str, Any]:
 def _git_in_use(core: Core) -> str | None:
     executable = getattr(core.updates.fetcher, "executable", None)  # GitFetcher; test fetchers have none
     return executable() if callable(executable) else None
+
+
+# H6 WP9b-3 (ADR-0019, Q-SY-H6-WP9b3-1 1a 2a): one declared setting, on the change path. Only that key's line
+# in config.toml changes (configwrite); a running module restarts to use it, and a value the module refuses
+# puts the old file back. The change desk checks it first: the declared type, range and choices, and a
+# sensitive setting is refused (its value would be kept in the change record and the undo).
+@op(
+    "config", "set", "Change one declared module setting in config.toml; a running module restarts to use "
+    "it.",
+    offline=True,
+    module=Param(str, help="module id"),
+    key=Param(str, help="the setting, as 'config show --module <id>' lists it"),
+    value=Param(str, required=False, default="", help="the new value; a list is a JSON array or a,b,c"),
+    reset=Param(bool, required=False, default=False, help="remove the key, so the default applies"),
+)  # fmt: skip
+def _config_set(core: Core, p: dict[str, Any], actor: str) -> Any:
+    import dataclasses
+    import tomllib
+
+    from hermes_signalbox import configwrite
+    from hermes_signalbox.changes import read_config_text
+    from hermes_signalbox.config import parse_config
+
+    module_id, key = str(p["module"]), str(p["key"])
+    manifest = core.manager.manifest(module_id)
+    spec = manifest.settings.get(key)
+    if spec is None or spec.sensitive:  # the change desk refuses both before this runs
+        raise UsageError(f"{module_id}'s {key[:64]!r} cannot be set here")
+    host = None if core.hosting else core.host_pid()
+    if host is not None:
+        # like module remove (H4 R1-F9): the hosting process runs the module with the settings it read, and
+        # only it can restart the module to use the new value
+        raise SignalboxError(
+            f"process {host} hosts this data directory and runs its modules; change the setting there "
+            f"('/signalbox config set --module {module_id} --key {key}' in a Hermes chat), or stop that "
+            "process"
+        )
+    new = None if p["reset"] else configwrite.parse_setting(spec, str(p["value"]))
+    path = Path(core.config_file)
+    old_text = read_config_text(core)
+    new_text = configwrite.set_key(old_text, module_id, key, new)
+    parsed = parse_config(tomllib.loads(new_text))  # the whole file must still be a valid configuration
+    backups = core.data_dir / "config-backups"
+
+    def use(text: str, modules: Mapping[str, Mapping[str, Any]]) -> None:
+        configwrite.write_atomically(path, text, backups)
+        core.config = dataclasses.replace(core.config, modules=modules)
+
+    old_modules = core.config.modules
+    existed = path.exists()
+    running = core.manager.info(module_id).status.value == "active"
+    use(new_text, parsed.modules)
+    if running:
+        core.manager.deactivate(module_id, actor=actor, reason="setting changed")
+        core.manager.activate(module_id, actor=actor)
+        info = core.manager.info(module_id)
+        if info.status.value != "active":
+            error = info.error or "it did not start"
+            if existed:
+                use(old_text, old_modules)
+            else:
+                path.unlink(missing_ok=True)
+                core.config = dataclasses.replace(core.config, modules=old_modules)
+            core.manager.activate(module_id, actor=actor)
+            back = core.manager.info(module_id).status.value == "active"
+            raise SignalboxError(
+                f"{module_id} did not accept the new value ({error}); config.toml is as it was"
+                + (
+                    f" and {module_id} runs with the old value."
+                    if back
+                    else f", but {module_id} did not start again."
+                )
+            )
+    return {
+        "module": module_id, "key": key, "value": new, "source": "default" if new is None else "config.toml",
+        "restarted": running, "config_file": str(path),
+    }  # fmt: skip
 
 
 def lookup(noun: str, verb: str) -> Operation:

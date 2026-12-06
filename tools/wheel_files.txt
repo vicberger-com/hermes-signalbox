@@ -18,6 +18,7 @@ hermes_signalbox/capabilities.py
 hermes_signalbox/changes.py
 hermes_signalbox/cli.py
 hermes_signalbox/config.py
+hermes_signalbox/configwrite.py
 hermes_signalbox/context.py
 hermes_signalbox/contract.py
 hermes_signalbox/core.py

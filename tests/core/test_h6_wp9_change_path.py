@@ -318,7 +318,13 @@ def test_h6_wp9_verify_reports_a_module_the_change_left_unable_to_work(tmp_path:
     data = tmp_path / "data"
     with Core(data_dir=data, trusted_roots=BUNDLED, module_roots=BUNDLED, hosting=True) as c:
         _routed_registry(c, catalog)
-        out = c.run("module", "deactivate", {"id": "resources"}, actor="cli")
+        # the router declares that it needs resources (WP9b-3), so stopping it needs apply anyway
+        out = c.run(
+            "module",
+            "deactivate",
+            {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+            actor="cli",
+        )
         verify = [f for f in out["change"]["findings"] if f["code"] == "cannot_work"]
         assert verify and verify[0]["severity"] == "warning"
         assert "router" in verify[0]["message"] and "resources module is not running" in verify[0]["message"]
