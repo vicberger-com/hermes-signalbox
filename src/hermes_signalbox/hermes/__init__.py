@@ -6,6 +6,8 @@ A thin layer over ``Core.run``; the core never imports Hermes. What it registers
   ``signalbox_audit`` (verify, tail), ``signalbox_host``. The model can **not** grant or revoke
   capabilities, change modes, stop or remove modules, or start a module the operator keeps ``manual`` (H1
   C-6): a prompt-injected model could otherwise widen its own access. Those stay on human-initiated paths.
+  ``signalbox_request_change`` (H6 WP8) asks for one module change action, which runs only after the person
+  approves that exact call in Hermes's approval prompt (``hermes_signalbox.hermes.approved``).
 * **Slash command** ``/signalbox <noun> <verb> [id] [key=value ...]``: every operation, for the user.
 * **CLI command** ``hermes signalbox ...``: the full ``signalbox`` CLI against the plugin's data directory.
 * **Idle task** ``signalbox-audit-verify`` (daily): re-verifies the audit chain.
@@ -45,6 +47,9 @@ from hermes_signalbox.bridge import OBSERVER_HOOKS
 from hermes_signalbox.capabilities import CORE_ACTOR
 from hermes_signalbox.core import Core
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.hermes.approved import SCHEMA as APPROVAL_SCHEMA
+from hermes_signalbox.hermes.approved import TOOL as APPROVAL_TOOL
+from hermes_signalbox.hermes.approved import ApprovedChanges, hermes_bypassed
 from hermes_signalbox.hermes.config_port import HermesConfigAdapter
 from hermes_signalbox.hermes.delegation import make_provider
 from hermes_signalbox.ops import MODEL_ACTOR, OPERATIONS, UsageError
@@ -164,6 +169,7 @@ class HermesAdapter:
         self._host_mutex = threading.Lock()  # one hosting attempt at a time; also guards _server and _closing
         self._closing = False
         self._turn_attempted = False
+        self.approvals = ApprovedChanges(self.core, bypassed=hermes_bypassed)  # H6 WP8
 
     # registration -------------------------------------------------------------------------------------
 
@@ -175,6 +181,11 @@ class HermesAdapter:
                           description=AUDIT_SCHEMA["description"])  # fmt: skip
         ctx.register_tool("signalbox_host", "signalbox", HOST_SCHEMA, self.tool_host,
                           description=HOST_SCHEMA["description"])  # fmt: skip
+        # H6 WP8: a change the model asks for runs only after the person approves that call in Hermes's prompt
+        ctx.register_tool(APPROVAL_TOOL, "signalbox", APPROVAL_SCHEMA, self.tool_request_change,
+                          description=APPROVAL_SCHEMA["description"])  # fmt: skip
+        ctx.register_hook("pre_tool_call", self._approval_pre_tool_call)
+        ctx.register_hook("post_approval_response", self._approval_answer)
         ctx.register_command(
             "signalbox",
             self.command,
@@ -432,6 +443,27 @@ class HermesAdapter:
 
     def tool_host(self, args: dict[str, Any], **_kw: Any) -> str:
         return self._call("host", "profile", {})
+
+    # H6 WP8 -----------------------------------------------------------------------------------------------
+
+    def _approval_pre_tool_call(self, **kw: Any) -> dict[str, Any] | None:
+        if kw.get("tool_name") != APPROVAL_TOOL:
+            return None
+        self._turn_here()
+        return self.approvals.pre_tool_call(**kw)
+
+    def _approval_answer(self, **kw: Any) -> None:
+        try:
+            self.approvals.post_approval_response(**kw)
+        except Exception as exc:  # never break Hermes's approval flow; an unrecorded yes approves nothing
+            self._adapter_error("post_approval_response", exc)
+
+    def tool_request_change(self, args: dict[str, Any], **kw: Any) -> str:
+        self._turn_here()
+        try:
+            return self.approvals.tool(args, **kw)
+        except Exception as exc:
+            return self.core.redactor.redact(_error(exc))
 
     # human paths --------------------------------------------------------------------------------------
 

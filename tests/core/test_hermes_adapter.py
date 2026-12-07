@@ -90,7 +90,12 @@ def _tool(ctx: FakeCtx, name: str, **args: Any) -> dict[str, Any]:
 
 def test_register_contributes_tools_commands_cli_idle_task_and_patterns(ctx: FakeCtx) -> None:
     register(ctx)
-    assert set(ctx.tools) == {"signalbox_modules", "signalbox_audit", "signalbox_host"}
+    assert set(ctx.tools) == {
+        "signalbox_modules",
+        "signalbox_audit",
+        "signalbox_host",
+        "signalbox_request_change",  # H6 WP8
+    }
     assert all(t["toolset"] == "signalbox" for t in ctx.tools.values())
     for name, tool in ctx.tools.items():
         schema = tool["schema"]
@@ -230,6 +235,8 @@ def test_hooks_and_middleware_are_forwarded_to_the_bridge(
         "subagent_stop",
         "transform_terminal_output",
         "transform_tool_result",
+        "pre_tool_call",  # H6 WP8: approved changes
+        "post_approval_response",
     }
     assert set(ctx.middleware) == {"llm_request"}
     assert ctx.middleware["llm_request"](request={"model": "x"}, provider="p") is None  # no module changed it

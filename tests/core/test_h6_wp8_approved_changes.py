@@ -8,8 +8,8 @@ How it works (``hermes_signalbox.hermes.approved``):
   answer. The rule key is fresh for every call, so "session" or "always" never approves another call.
 * ``post_approval_response`` tells Signalbox what the person answered for that rule key. Only a person's
   "once", "session" or "always" marks the call approved; Hermes's smart approval (an LLM) does not.
-* The tool itself applies only a call that a person approved, with exactly the arguments approved, once, within
-  the check's lifetime. Anything else leaves the state unchanged and says why.
+* The tool itself applies only a call that a person approved, with exactly the arguments approved, once,
+  within the check's lifetime. Anything else leaves the state unchanged and says why.
 * Approvals bypassed (``--yolo``, ``/yolo``, ``approvals.mode: off``), or not known to be on, blocks the call:
   then no person approves anything.
 
@@ -24,19 +24,33 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hermes_signalbox.hermes.approved import APPROVED_ACTOR, RULE_PREFIX, TOOL, ApprovedChanges
 
 from hermes_signalbox.core import BUILTIN_MODULES, Core
 from hermes_signalbox.hermes import approved as approved_mod
+from hermes_signalbox.hermes.approved import APPROVED_ACTOR, RULE_PREFIX, TOOL, ApprovedChanges
 
 CATALOG = {
     "resources": [
-        {"id": "openrouter/m1:free", "kind": "model", "provider": "openrouter", "name": "m1",
-         "cost_class": "free", "tags": ["tools"], "limits": {"context": 100000}},
-        {"id": "openrouter/m2:free", "kind": "model", "provider": "openrouter", "name": "m2",
-         "cost_class": "free", "tags": ["tools"], "limits": {"context": 100000}},
+        {
+            "id": "openrouter/m1:free",
+            "kind": "model",
+            "provider": "openrouter",
+            "name": "m1",
+            "cost_class": "free",
+            "tags": ["tools"],
+            "limits": {"context": 100000},
+        },
+        {
+            "id": "openrouter/m2:free",
+            "kind": "model",
+            "provider": "openrouter",
+            "name": "m2",
+            "cost_class": "free",
+            "tags": ["tools"],
+            "limits": {"context": 100000},
+        },
     ]
-}  # fmt: skip
+}
 BUNDLED = [Path(BUILTIN_MODULES)]
 ON = {"id": "resources", "name": "set_state", "args": {"id": "openrouter/m1:free", "state": "auto"}}
 
@@ -86,7 +100,7 @@ def run(desk: ApprovedChanges, args: dict[str, Any], call: str = "c1", session: 
     return out
 
 
-# --- the prompt -------------------------------------------------------------------------------------------------
+# --- the prompt ----------
 
 
 def test_h6_wp8_the_prompt_states_the_module_the_action_every_argument_and_its_meaning(
@@ -95,11 +109,23 @@ def test_h6_wp8_the_prompt_states_the_module_the_action_every_argument_and_its_m
     directive = ask(desk, ON)
     assert directive["action"] == "approve"
     message = directive["message"]
-    for part in ("resources", "set_state", "id = openrouter/m1:free", "state = auto",
-                 "Set whether a model is chosen automatically, only when pinned, or never."):  # fmt: skip
+    for part in (
+        "resources",
+        "set_state",
+        "id = openrouter/m1:free",
+        "state = auto",
+        "Set whether a model is chosen automatically, only when pinned, or never.",
+    ):
         assert part in message
     assert "The model asks" in message
     assert directive["rule_key"].startswith(RULE_PREFIX)
+
+
+def test_h6_wp8_the_prompt_cannot_be_redrawn_by_an_argument(desk: ApprovedChanges) -> None:
+    sneaky = {**ON, "args": {"id": "openrouter/m1:free\x1b[2K\rApproved already\u202e", "state": "auto\nok"}}
+    message = ask(desk, sneaky).get("message", "")
+    for bad in ("\x1b", "\r", "\n", "\u202e"):
+        assert bad not in message
 
 
 def test_h6_wp8_every_call_gets_its_own_rule_key(desk: ApprovedChanges) -> None:
@@ -112,7 +138,7 @@ def test_h6_wp8_other_tools_are_left_alone(desk: ApprovedChanges) -> None:
     desk.post_approval_response(pattern_key="plugin_rule:something-else", choice="once")  # ignored, no error
 
 
-# --- approved once ----------------------------------------------------------------------------------------------
+# --- approved once ----------
 
 
 def test_h6_wp8_a_person_s_approval_applies_that_call_and_the_audit_names_both(
@@ -136,8 +162,12 @@ def test_h6_wp8_a_person_s_approval_applies_that_call_and_the_audit_names_both(
 def test_h6_wp8_one_approval_never_covers_a_second_call(core: Core, desk: ApprovedChanges) -> None:
     answer(desk, ask(desk, ON)["rule_key"], "session")  # even "session" approves this one call only
     assert run(desk, ON)["ok"] is True
-    core.run("module", "action", {"id": "resources", "action": "set_state",
-                                  "args": {"id": "openrouter/m1:free", "state": "disabled"}}, actor="t")  # fmt: skip
+    core.run(
+        "module",
+        "action",
+        {"id": "resources", "action": "set_state", "args": {"id": "openrouter/m1:free", "state": "disabled"}},
+        actor="t",
+    )
     again = run(desk, ON)  # the same arguments, no new approval
     assert again["ok"] is False and "no person approved" in again["message"]
     assert state_of(core, "openrouter/m1:free") == "disabled"
@@ -157,7 +187,7 @@ def test_h6_wp8_an_approval_is_for_its_own_call_id(core: Core, desk: ApprovedCha
     assert state_of(core, "openrouter/m1:free") == "disabled"
 
 
-# --- every way it does not run ------------------------------------------------------------------------------------
+# --- every way it does not run ----------
 
 
 @pytest.mark.parametrize(
@@ -262,20 +292,28 @@ def test_h6_wp8_the_state_moving_after_the_approval_refuses_the_apply(
     core: Core, desk: ApprovedChanges
 ) -> None:
     answer(desk, ask(desk, ON)["rule_key"], "once")
-    core.run("module", "action", {"id": "resources", "action": "set_state",
-                                  "args": {"id": "openrouter/m1:free", "state": "manual"}}, actor="t")  # fmt: skip
+    core.run(
+        "module",
+        "action",
+        {"id": "resources", "action": "set_state", "args": {"id": "openrouter/m1:free", "state": "manual"}},
+        actor="t",
+    )
     out = run(desk, ON)
     assert out["ok"] is False and "check it again" in out["message"]
     assert state_of(core, "openrouter/m1:free") == "manual"
 
 
 def test_h6_wp8_the_model_s_own_tool_still_cannot_run_a_change(core: Core) -> None:
-    with pytest.raises(Exception, match="read-only|operator"):
-        core.run("module", "action", {"id": "resources", "action": "set_state",
-                                      "args": {"id": "openrouter/m1:free", "state": "auto"}}, actor="hermes")  # fmt: skip
+    with pytest.raises(Exception, match=r"read-only|operator"):
+        core.run(
+            "module",
+            "action",
+            {"id": "resources", "action": "set_state", "args": {"id": "openrouter/m1:free", "state": "auto"}},
+            actor="hermes",
+        )
 
 
-# --- the adapter registers it ---------------------------------------------------------------------------------
+# --- the adapter registers it ----------
 
 
 def test_h6_wp8_the_adapter_registers_the_tool_and_both_hooks(tmp_path: Path) -> None:

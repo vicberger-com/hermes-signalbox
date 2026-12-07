@@ -103,7 +103,7 @@ notice that links to it.
 |---|---|---|---|
 | Dashboard | yes | Check, then the Apply it becomes; a high finding needs "Apply anyway" with a reason | `dashboard` |
 | Terminal and chat | yes | the typed command; a high finding needs `--apply-anyway --reason` | `cli` / `hermes-user` |
-| The model's tool | only with WP8 | Hermes's own approval prompt for that one call; refused when Hermes approvals are bypassed | requested by `hermes`, approved by the user |
+| The model's tool | yes, since WP8 (`signalbox_request_change`, module change actions only) | Hermes's own approval prompt for that one call; refused when Hermes approvals are bypassed, when smart approval answered, and on a high or critical finding | `hermes-approved`: requested by `hermes`, approved by the user |
 
 The model's own tool otherwise stays limited to reads (`MODEL_OPS`), enforced in the core as today.
 
