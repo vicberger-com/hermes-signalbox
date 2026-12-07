@@ -18,7 +18,7 @@ read from.
 | A module without its required grants | cannot start | yes | `lifecycle.py` activate (`missing`) |
 | The model (`hermes` actor) | read-only operations only (`MODEL_OPS`); cannot give consent to a change | yes | `core.py` `run`, `changes.py` `split_consent` |
 | A change on any surface | checked first; high needs "apply anyway" with a reason; critical refused | yes | `changes.py` |
-| A tool gate that raises or answers in another form (WP7) | does not block the tool call; audited (`module.gate_rejected` or a bridge error). A gate that hangs blocks it: Hermes fails `pre_tool_call` closed on its timeout | decision (item 5) | `bridge.py` `dispatch_tool_gate`; `hermes/__init__.py` `_approval_pre_tool_call` |
+| A tool gate that raises or answers in another form (WP7) | does not block the tool call; audited (`module.gate_rejected` or a bridge error). A gate that hangs blocks it: Hermes fails `pre_tool_call` closed on its timeout | decision (item 5): kept | `bridge.py` `dispatch_tool_gate`; `hermes/__init__.py` `_approval_pre_tool_call` |
 | A check that cannot run | counts as high, never as passed | yes | `changes.py` `check_failed` |
 | A held check (dashboard Check, then Apply) | used once, for 15 minutes, refused if the change or the state moved | yes | `changes.py` `_take`, `_apply_checked` |
 | A warning on a typed command | applies at once and is printed (ADR-0019, informed consent) | decision | ADR-0019 |
@@ -57,8 +57,10 @@ install, so every module starts after the operator's own grant.
 5. **A tool gate that fails does not block (WP7, added 2026-12-06).** When a module's tool gate raises an
    error, the tool call runs, and the error is audited. Blocking instead would let one module with a bug stop
    every tool call of every session. A gate that hangs still blocks, because Hermes fails `pre_tool_call`
-   closed on its timeout. The turn gate (ADR-0006) has worked the same way since 1.0. Recommended: keep it.
-   Still to decide.
+   closed on its timeout. The turn gate (ADR-0006) has worked the same way since 1.0.
+
+Decision (operator, 2026-12-06, Q-SY-H6-SD-2): item 5 kept as it is. A tool gate that fails does not block the
+call, and the failure is audited; a gate that hangs blocks it (Hermes's timeout).
 
 Decisions (operator, 2026-12-06, Q-SY-H6-SD-1): all four kept as they are.
 
