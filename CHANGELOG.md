@@ -58,6 +58,13 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- The resources registry on the dashboard (H6 WP10b, the approved mockup). The resources screen's Configuration
+  section shows the catalog with any staged import, every model with what it costs, can do and holds and its
+  state, the pools in order with who uses them, and the router's paid-models card, which says in one sentence what
+  is missing before paid models can be used. Each control (switch a model on or off, reorder, add to or remove from
+  a pool, bind, a new pool, apply or discard an import, the paid permission, rule and budget) only adds a pending
+  change to the WP10a change form, so it is checked and applied like any other change. `resources pools` now also
+  lists each pool's models in order (`models`).
 - The dashboard changes configuration (H6 WP10a, ADR-0019). The module screen's Configuration section has a
   change form: a field for each setting that is not sensitive (a number, a choice, true or false, text or a
   list), a checkbox for each permission the manifest requests, and the start mode. Controls has a form for each

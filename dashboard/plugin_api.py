@@ -138,6 +138,30 @@ async def module_screen(module_id: str, period: str = "7d") -> Any:
         audit=_read("audit", "tail", {"module": target, "n": 20}),  # H6 WP4: the Log section
         log=_read("module", "log", {"id": target, "n": 20}),
         results=_read("module", "results", {"id": target, "period": span}),  # H6 WP5: the Results section
+        registry=_registry(running, panels) if target == "resources" else None,
+    )
+
+
+def _registry(running: bool, panels: dict[str, Any]) -> Any:
+    """H6 WP10b: the resources registry for the resources screen, from reads only: the module's read-only
+    ``list`` and ``pools`` actions (served to the dashboard as the model actor), its status panel, and the
+    router's ``status`` and ``module show`` for the paid-models card."""
+    from hermes_signalbox.errors import SignalboxError
+    from hermes_signalbox.hermes.dashboard import registry_view
+
+    if not running:
+        return registry_view(SignalboxError("The resources module is not running."), {}, {}, {}, {})
+    act = "module", "action"
+
+    def read(action: str, **args: Any) -> Any:
+        return _read(*act, {"id": "resources", "action": action, "args": args})
+
+    return registry_view(
+        models=read("list", limit=1000),
+        pools=read("pools"),
+        status=panels.get("resources.status"),
+        router=_read(*act, {"id": "router", "action": "status", "args": {}}),
+        router_show=_read("module", "show", {"id": "router"}),
     )
 
 

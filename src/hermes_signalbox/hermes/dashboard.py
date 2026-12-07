@@ -603,6 +603,124 @@ def _results_section(module_id: str, results: object, period: str) -> dict[str, 
     return section
 
 
+# H6 WP10b (ADR-0019, the approved mockup): the resources registry on the resources screen. Every control
+# on it adds a pending change to the WP10a change form; nothing here changes anything.
+REGISTRY_STATES = (("auto", "Auto"), ("manual", "Manual"), ("disabled", "Off"))
+TIERS = ("T1", "T2", "T3", "T4", "T5")
+
+
+@_cleaned
+def registry_view(
+    models: object, pools: object, status: object, router: object, router_show: object
+) -> dict[str, Any]:
+    """The registry as the page lays it out: the catalog line and staged imports, each model with what it
+    costs, can do and holds, its state and its pools (switched-on models first), the pools in order with who
+    uses them, and the router's paid-models card."""
+    if isinstance(models, BaseException):
+        return {"error": _error_text(models)}
+    rows_in = [r for r in _list(_map(models).get("resources")) if isinstance(r, Mapping)]
+    pool_list = [p for p in _list(_map(pools).get("pools")) if isinstance(p, Mapping)]
+    state_of = {str(r.get("id", "")): str(r.get("state") or "") for r in rows_in}
+    member_of: dict[str, list[str]] = {}
+    for p in pool_list:
+        for m in _list(p.get("models")):
+            if isinstance(m, Mapping):
+                member_of.setdefault(str(m.get("id", "")), []).append(str(p.get("name", "")))
+    rows = []
+    for r in rows_in:
+        rid = str(r.get("id", ""))
+        context = _map(r.get("limits")).get("context")
+        in_pools = member_of.get(rid, [])
+        state = state_of[rid]
+        rows.append(
+            {
+                "id": rid,
+                "cost": str(r.get("cost_class") or ""),
+                "can": ", ".join(str(t) for t in _list(r.get("tags"))),
+                "context": f"{context:,}"
+                if isinstance(context, int) and not isinstance(context, bool)
+                else "",
+                "state": state,
+                "pools": in_pools,
+                "note": "in a pool, but off" if in_pools and state == "disabled" else "",
+            }
+        )
+    rows.sort(key=lambda m: (m["state"] == "disabled", not m["pools"], m["id"]))
+    on = sum(1 for m in rows if m["state"] != "disabled")
+    n_pools = len(pool_list)
+    shown_pools = []
+    for p in pool_list:
+        members = [
+            {
+                "id": str(m.get("id", "")),
+                "priority": m.get("priority"),
+                "state": state_of.get(str(m.get("id", "")), ""),
+            }
+            for m in _list(p.get("models"))
+            if isinstance(m, Mapping)
+        ]
+        consumers = [str(c) for c in _list(p.get("consumers"))]
+        warning = ""
+        if consumers and not any(m["state"] == "auto" for m in members):
+            warning = (
+                f"Used by {', '.join(consumers)} with no model switched on: the router cannot choose from it."
+            )
+        shown_pools.append(
+            {
+                "name": str(p.get("name", "")),
+                "description": str(p.get("description") or ""),
+                "consumers": consumers,
+                "models": members,
+                "warning": warning,
+            }
+        )
+    st = _map(status)
+    rt, shown = _map(router), _map(router_show)
+    consumer = str(rt.get("consumer") or "main")
+    granted = "llm.paid" in [str(c) for c in _list(shown.get("granted"))]
+    rule = str(_map(rt.get("rules")).get(consumer) or "")
+    budget = rt.get("paid_requests_per_day") if isinstance(rt.get("paid_requests_per_day"), int) else 0
+    missing = []
+    if not granted:
+        missing.append("the router has no llm.paid permission")
+    if not rule:
+        missing.append(f"no paid rule for {consumer}")
+    if not budget:
+        missing.append("a daily budget of 0")
+    if missing:
+        listed = ", ".join(missing[:-1]) + (" and " if len(missing) > 1 else "") + missing[-1]
+        text = f"Paid models are not allowed for {consumer}: {listed}."
+    else:
+        text = (
+            f"Paid models are allowed for {consumer} from size class {rule} up, at most {budget} paid "
+            "requests "
+            "a day."
+        )
+    return {
+        "catalog": {
+            "text": f"{len(rows)} models in the registry, {on} switched on, in {n_pools} "
+            + ("pool." if n_pools == 1 else "pools."),
+            "pending": [
+                {"id": str(i.get("import_id", "")), "source": str(i.get("source") or "")}
+                for i in _list(st.get("pending_imports"))
+                if isinstance(i, Mapping)
+            ],
+        },
+        "models": rows,
+        "states": [{"key": k, "label": label} for k, label in REGISTRY_STATES],
+        "pools": shown_pools,
+        "consumers": sorted({"main", *(c for p in shown_pools for c in p["consumers"])}),
+        "paid": {
+            "consumer": consumer,
+            "granted": granted,
+            "rule": rule,
+            "budget": budget,
+            "tiers": list(TIERS),
+            "text": text,
+        },
+    }
+
+
 _SECURITY_HEADINGS = (
     ("widened", "Wider than before"), ("narrowed", "Narrower than before"),
     ("running", "Modules started or stopped"), ("routing", "Routing"),
@@ -673,6 +791,7 @@ def module_screen(
     audit: object = None,
     log: object = None,
     results: object = None,
+    registry: object = None,
 ) -> dict[str, Any]:
     """The module screen (H6 WP3): a summary line and the five ADR-0016 sections, from ``module show``,
     ``config show --module``, ``module actions``, a probing ``module health`` and the module's panels; H6 WP4
@@ -728,6 +847,8 @@ def module_screen(
     }
     if not rows:
         configuration["empty"] = f"{module_id} declares no settings."
+    if isinstance(registry, Mapping):  # H6 WP10b: only the resources screen is given one
+        configuration["registry"] = dict(registry)
 
     action_rows = [
         _action_row(module_id, a, running) for a in _list(acts.get("actions")) if isinstance(a, Mapping)
