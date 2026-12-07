@@ -315,6 +315,13 @@ def hermes_bypassed() -> bool:
     """Whether Hermes's approvals are bypassed for the current session: Hermes's own canonical check (process
     ``--yolo``, the session's ``/yolo``, ``approvals.mode: off``). Raises when Hermes has no such gate, which
     the caller treats as "cannot tell"."""
-    from approval.gate import is_approval_bypass_active  # type: ignore[import-not-found, import-untyped, unused-ignore]
+    try:  # Hermes after v0.23 moved the gate into the approval package
+        from approval.gate import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
+            is_approval_bypass_active,
+        )
+    except ImportError:  # Hermes v0.23 (the version CI pins)
+        from tools.approval import (  # type: ignore[import-not-found, import-untyped, unused-ignore, no-redef]
+            is_approval_bypass_active,
+        )
 
     return bool(is_approval_bypass_active())
