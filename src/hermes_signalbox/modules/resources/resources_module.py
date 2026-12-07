@@ -238,6 +238,15 @@ class ResourcesModule(StateTables):
         out = []
         for name, description in self._q(f"SELECT name, description FROM {self._t('pools')} ORDER BY name"):  # nosec B608
             members = self._q(f"SELECT count(*) FROM {self._t('pool_members')} WHERE pool = ?", (name,))[0][0]  # nosec B608
+            # H6 WP10b: the pool's models in the order they are tried, for the dashboard's registry
+            models = [
+                {"id": rid, "priority": priority}
+                for rid, priority in self._q(
+                    f"SELECT resource, priority FROM {self._t('pool_members')} WHERE pool = ? "  # nosec B608
+                    "ORDER BY priority, resource",
+                    (name,),
+                )
+            ]
             consumers = [
                 c
                 for (c,) in self._q(
@@ -246,7 +255,8 @@ class ResourcesModule(StateTables):
                     (name,),
                 )
             ]
-            out.append({"name": name, "description": description, "members": members, "consumers": consumers})
+            out.append({"name": name, "description": description, "members": members, "consumers": consumers,
+                        "models": models})  # fmt: skip
         return {"pools": out}
 
     def resolve(self, consumer: str) -> dict[str, Any]:

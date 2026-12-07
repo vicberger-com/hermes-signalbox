@@ -775,6 +775,7 @@
               else putEdit("mode", { op: "module mode", args: { id: id, mode: m }, label: "Start mode: " + (choice ? choice.label : m) });
             } }, (mode.choices || []).map(function (o) { return h("option", { key: o.key, value: o.key }, String(o.label)); })),
           guide("mode", "Auto starts the module when Signalbox starts; Manual only when you start it; Disabled never.")) : null,
+        x.registry ? registryForm(x.registry) : null,
         h("div", { className: "sy-pending", "data-sy": "pending" },
           h("h4", null, "Pending changes"),
           keys.length ? h("ul", null, keys.map(function (k) {
@@ -830,6 +831,127 @@
             }),
             rc.undo && rc.undo.session && rc.session ? h("button", { key: "u", type: "button", className: "sy-button", "data-sy": "undo-session",
               onClick: function () { undoSession(rc.session); } }, "Undo the whole session") : null]) : null);
+    }
+
+    // --- H6 WP10b: the resources registry (the approved mockup) ---------------------------------------------
+    // Each control adds a pending change to the form above; Check and Apply work as for any change.
+    function resChange(key, action, args, label) {
+      putEdit(key, { op: "module action", args: { id: "resources", action: action, args: args }, label: label });
+    }
+    function routerChange(key, action, args, label) {
+      putEdit(key, { op: "module action", args: { id: "router", action: action, args: args }, label: label });
+    }
+    function value(ev) { return String(ev && ev.target ? ev.target.value : ""); }
+    function registryForm(reg) {
+      if (reg.error) return h("div", { "data-sy": "registry" }, h("p", { role: "alert", className: "sy-error" }, "Could not read the registry: " + reg.error));
+      var cat = reg.catalog || {};
+      var paid = reg.paid || {};
+      var newPool = drafts[0]["#pool"] || {};
+      var pendState = function (m) { var e = edits[0]["res:state:" + m.id]; return e ? e.args.args.state : m.state; };
+      return h("div", { className: "sy-registry", "data-sy": "registry" },
+        h("h4", null, "1. Catalog"),
+        guide("catalog", "Models come from the models.dev list Hermes keeps on this computer. Importing adds them switched off; nothing is routed until you switch a model on and put it in a pool."),
+        h("p", null, String(cat.text || ""), " ",
+          h("button", { type: "button", className: "sy-button", "data-sy": "import-again", onClick: function () {
+            resChange("res:import_preview", "import_preview", {}, "Stage an import from the models.dev file");
+          } }, "Import again\u2026")),
+        (cat.pending || []).map(function (p) {
+          return h("p", { key: p.id, className: "sy-desc" }, "Staged import " + p.id + " (" + p.source + "): ",
+            h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "importapply-" + p.id, onClick: function () {
+              resChange("res:import:" + p.id, "import_apply", { import_id: p.id }, "Apply staged import " + p.id);
+            } }, "Apply"), " ",
+            h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "importdiscard-" + p.id, onClick: function () {
+              resChange("res:import:" + p.id, "import_discard", { import_id: p.id }, "Discard staged import " + p.id);
+            } }, "Discard"));
+        }),
+        h("h4", null, "2. Models"),
+        guide("models", "\"Auto\" lets the router choose the model; \"Manual\" only when you pin it; \"Off\" never."),
+        h("table", { className: "sy-table" },
+          h("thead", null, h("tr", null, ["Model", "Cost", "Can", "Context", "State"].map(function (t) { return h("th", { key: t, scope: "col" }, t); }))),
+          h("tbody", null, (reg.models || []).map(function (m) {
+            return h("tr", { key: m.id, "data-sy": "model-" + m.id },
+              h("td", null, String(m.id)), h("td", null, String(m.cost)), h("td", null, String(m.can)), h("td", null, String(m.context)),
+              h("td", null, h("select", { "data-sy": "state-" + m.id, "aria-label": "State of " + m.id, value: pendState(m), onChange: function (ev) {
+                var v = value(ev);
+                if (v === m.state) putEdit("res:state:" + m.id, null);
+                else resChange("res:state:" + m.id, "set_state", { id: m.id, state: v }, m.id + ": " + m.state + " \u2192 " + v);
+              } }, (reg.states || []).map(function (s) { return h("option", { key: s.key, value: s.key }, String(s.label)); })),
+                m.note ? h("span", { className: "sy-desc" }, " " + String(m.note)) : null));
+          }))),
+        h("h4", null, "3. Pools and who uses them"),
+        guide("pools", "A pool is an ordered list of models. Binding \"main\" to a pool lets the router choose from it for your chats; lower order is tried first. Check runs on today's state, so create a new pool and apply it before adding models to it."),
+        (reg.pools || []).map(function (p) {
+          var bound = (p.consumers || [])[0] || "";
+          var inPool = (p.models || []).map(function (m) { return m.id; });
+          return h("div", { key: p.name, className: "sy-pool", "data-sy": "pool-" + p.name },
+            h("p", null, h("strong", null, String(p.name)), " \u00b7 used by ",
+              h("select", { "data-sy": "bind-" + p.name, "aria-label": "Who uses " + p.name, value: bound, onChange: function (ev) {
+                var v = value(ev);
+                if (v === bound) return;
+                if (!v) resChange("res:bind:" + bound, "unbind", { consumer: bound }, "Unbind " + bound + " from " + p.name);
+                else resChange("res:bind:" + v, "bind", { consumer: v, pool: p.name }, "Bind " + v + " to " + p.name);
+              } }, [h("option", { key: "", value: "" }, "not bound")].concat((reg.consumers || []).map(function (c) {
+                return h("option", { key: c, value: c }, c === "main" ? "main (your chats)" : String(c));
+              })))),
+            p.warning ? h("p", { role: "alert", className: "sy-error" }, String(p.warning)) : null,
+            h("table", { className: "sy-table" },
+              h("thead", null, h("tr", null, ["Order", "Model", ""].map(function (t, i) { return h("th", { key: i, scope: "col" }, t); }))),
+              h("tbody", null, (p.models || []).map(function (m) {
+                var key = "res:pool:" + p.name + ":" + m.id;
+                var pend = edits[0][key];
+                return h("tr", { key: m.id },
+                  h("td", null, h("input", { type: "number", size: 4, "data-sy": "prio-" + p.name + "-" + m.id, "aria-label": "Order of " + m.id,
+                    value: pend && pend.args.args.priority !== undefined ? String(pend.args.args.priority) : String(m.priority), onChange: function (ev) {
+                      var v = value(ev);
+                      if (v === String(m.priority)) putEdit(key, null);
+                      else resChange(key, "pool_add", { pool: p.name, id: m.id, priority: v }, m.id + " in " + p.name + ": order " + m.priority + " \u2192 " + v);
+                    } })),
+                  h("td", null, String(m.id) + (m.state === "disabled" ? " (off)" : "")),
+                  h("td", null, h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "poolrm-" + p.name + "-" + m.id, onClick: function () {
+                    resChange(key, "pool_remove", { pool: p.name, id: m.id }, "Remove " + m.id + " from " + p.name);
+                  } }, "Remove")));
+              }))),
+            h("label", null, "Add model ",
+              h("select", { "data-sy": "pooladd-" + p.name, value: "", onChange: function (ev) {
+                var v = value(ev);
+                if (v) resChange("res:pool:" + p.name + ":" + v, "pool_add", { pool: p.name, id: v }, "Add " + v + " to " + p.name);
+              } }, [h("option", { key: "", value: "" }, "choose\u2026")].concat((reg.models || []).filter(function (m) { return inPool.indexOf(m.id) < 0; }).map(function (m) {
+                return h("option", { key: m.id, value: m.id }, String(m.id));
+              })))));
+        }),
+        h("p", { className: "sy-bar" }, h("label", null, "New pool ",
+          h("input", { type: "text", size: 20, "data-sy": "pool-new-name", value: String(newPool.name || ""), onChange: function (ev) {
+            var next = Object.assign({}, drafts[0]); next["#pool"] = { name: value(ev) }; drafts[1](next);
+          } })),
+          h("button", { type: "button", className: "sy-button", "data-sy": "pool-new", onClick: function () {
+            var name = String(newPool.name || "").trim();
+            if (name) resChange("res:pool_create:" + name, "pool_create", { name: name }, "Create pool " + name);
+          } }, "New pool\u2026")),
+        h("h4", null, "Router: paid models"),
+        guide("paid", "Paid models cost money per request. The router uses one only with its llm.paid permission, a rule for the consumer and a daily budget above 0."),
+        h("div", { className: "sy-paid", "data-sy": "paid" },
+          h("p", null, String(paid.text || "")),
+          h("label", { className: "sy-check" }, h("input", { type: "checkbox", "data-sy": "paid-grant",
+            checked: edits[0]["router:grant"] ? edits[0]["router:grant"].op === "module grant" : !!paid.granted, onChange: function (ev) {
+              var want = !!(ev && ev.target && ev.target.checked);
+              if (want === !!paid.granted) { putEdit("router:grant", null); return; }
+              putEdit("router:grant", { op: want ? "module grant" : "module revoke", args: { id: "router", capability: "llm.paid" },
+                label: want ? "Let the router use paid models (llm.paid)" : "Stop the router using paid models (llm.paid)" });
+            } }), " The router may use paid models (llm.paid)"),
+          h("label", null, " Paid from size class ",
+            h("select", { "data-sy": "paid-rule", value: edits[0]["router:rule"] ? (edits[0]["router:rule"].args.args.min_tier || "") : String(paid.rule || ""), onChange: function (ev) {
+              var v = value(ev);
+              if (v === String(paid.rule || "")) { putEdit("router:rule", null); return; }
+              if (!v) routerChange("router:rule", "rule_remove", { consumer: paid.consumer }, "No paid rule for " + paid.consumer);
+              else routerChange("router:rule", "rule_add", { consumer: paid.consumer, min_tier: v }, "Paid for " + paid.consumer + " from " + v);
+            } }, [h("option", { key: "", value: "" }, "never")].concat((paid.tiers || []).map(function (t) { return h("option", { key: t, value: t }, t + " up"); })))),
+          h("label", null, " Daily budget ",
+            h("input", { type: "number", size: 6, min: 0, "data-sy": "paid-budget",
+              value: edits[0]["router:budget"] ? String(edits[0]["router:budget"].args.args.paid_requests_per_day) : String(paid.budget || 0), onChange: function (ev) {
+                var v = value(ev);
+                if (v === String(paid.budget || 0)) { putEdit("router:budget", null); return; }
+                routerChange("router:budget", "budget", { paid_requests_per_day: v }, "Paid budget: " + (paid.budget || 0) + " \u2192 " + v + " a day");
+              } }), " requests")));
     }
 
     function actionForm(a) {

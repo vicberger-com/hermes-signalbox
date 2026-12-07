@@ -149,6 +149,9 @@ def test_filters_pools_bindings_and_resolve(core: Core) -> None:
         "description": "free first",
         "members": 3,
         "consumers": ["main"],
+        "models": act(core, "pools")["pools"][0][
+            "models"
+        ],  # H6 WP10b, ordered: test_h6_wp10b_registry_screen
     }
     assert act(core, "show", id="ollama/qwen3")["pools"] == [{"pool": "cheap", "priority": 2}]
     with pytest.raises(SignalboxError, match="bound"):
