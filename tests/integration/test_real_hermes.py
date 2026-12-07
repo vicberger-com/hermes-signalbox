@@ -48,10 +48,10 @@ def _signalbox(manager: Any) -> dict[str, Any]:
 def test_hermes_loads_signalbox_through_its_entry_point(hermes: Any) -> None:
     info = _signalbox(hermes)
     assert info["enabled"] and info.get("error") in (None, "")
-    assert info["tools"] == 3
+    assert info["tools"] == 4
     from tools.registry import registry
 
-    for name in ("signalbox_modules", "signalbox_audit", "signalbox_host"):
+    for name in ("signalbox_modules", "signalbox_audit", "signalbox_host", "signalbox_request_change"):
         assert registry.get_entry(name) is not None, name
 
 
@@ -182,3 +182,24 @@ def test_hermes_installs_nothing_for_the_plugin() -> None:
     declarations = pytest.importorskip("pm.plugin_declarations")
     declaration = declarations.read_python_declaration(Path(__file__).resolve().parents[2])
     assert declaration.external and not declaration.installs_packages
+
+
+def test_h6_wp8_a_requested_change_goes_through_hermes_s_own_pre_tool_call_gate(hermes: Any) -> None:
+    """H6 WP8: Signalbox's hook answers through Hermes's dispatch, and it reads Hermes's own approval-bypass
+    check (a read-only action is refused only after that check, so "cannot tell" would show here)."""
+    directive, message = plugins.get_pre_tool_call_directive(
+        "signalbox_request_change", {"id": "resources", "name": "list", "args": {}}
+    )
+    assert directive == "block"
+    assert "cannot tell" not in (message or "")
+    assert "signalbox_modules" in (message or "") or "bypassed" in (message or "")
+    assert plugins.get_pre_tool_call_directive("signalbox_host", {}) == (None, None)
+
+
+def test_h6_wp8_a_request_without_approval_is_refused_by_the_tool(hermes: Any) -> None:
+    from tools.registry import registry
+
+    entry = registry.get_entry("signalbox_request_change")
+    args = {"id": "resources", "name": "set_state", "args": {"id": "x/y", "state": "auto"}}
+    out = json.loads(entry.handler(args, task_id="integration"))
+    assert out["ok"] is False and "no person approved" in out["message"]

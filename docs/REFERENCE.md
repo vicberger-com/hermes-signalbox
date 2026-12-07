@@ -160,6 +160,7 @@ Grants, installs, updates, removal and settings are not served: use the command 
 | `signalbox_modules` | `action`: list, show, activate, health, run; `id`; `name` and `args` for run | `run` reaches read-only module actions only; results are wrapped as `{"untrusted_data": ..., "note": ...}` |
 | `signalbox_audit` | `action`: verify, tail; `n` | |
 | `signalbox_host` | none | Host profile |
+| `signalbox_request_change` | `id`, `name`, `args` | Since 1.2. Asks for one module action that changes state. A `pre_tool_call` hook checks it on the change path and hands it to Hermes's approval prompt (module, action and its meaning, every argument, the check's findings), with a fresh rule key per call; it runs only after a person answers once, session or always for that call, with exactly those arguments, within 15 minutes. Blocked before the prompt: approvals bypassed or not known to be on, a read-only action, a request that cannot be checked, a high or critical finding. Audited as actor `hermes-approved` (`requested_by` hermes, `approved_by` the user) |
 | `/signalbox <noun> <verb> [args]` | as the CLI, `key=value` arguments; `json=true` for the payload | Runs as the operator (`user` actor); replies in Markdown |
 
 ## Core settings (`<data_dir>/config.toml`)

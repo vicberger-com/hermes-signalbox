@@ -54,7 +54,10 @@ MAX_REASON = 300
 _STORE = "#changes"  # kv owner for change records; '#' cannot start a module id
 _TEXT = {"summary": 300, "message": 400, "fix": 300, "code": 40}
 MODEL_ACTOR = "hermes"
-__all__ = ["SESSION_IDLE_S", "ChangeDesk"]
+# H6 WP8: a module change action the model asked for and the user approved in Hermes's approval prompt
+APPROVED_ACTOR = "hermes-approved"
+APPROVED_BY = "the user, in Hermes's approval prompt"
+__all__ = ["APPROVED_ACTOR", "SESSION_IDLE_S", "ChangeDesk"]
 
 _clock: Callable[[], float] = time.time
 
@@ -594,6 +597,9 @@ class ChangeDesk:
             detail["reason"] = reason
         if undoes:
             detail["undoes"] = undoes
+        if actor == APPROVED_ACTOR:  # H6 WP8: the model asked, the person approved
+            detail["requested_by"] = MODEL_ACTOR
+            detail["approved_by"] = APPROVED_BY
         self.core.audit.append(actor=actor, action="change.applied", module=plan.module, detail=detail)
         self._notify(plan, findings, highest, how, reason)
         public = {

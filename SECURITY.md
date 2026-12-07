@@ -42,6 +42,12 @@ Signalbox is **Beta** (H1 D-14): 1.x has one operator so far and no external rev
   `modules/`. Whoever could write that directory could write the new one.
 - **The model reads module output.** Tool results that carry module-written text are marked as untrusted
   data, and chat replies show that text as words. Neither can stop a model from acting on what it reads.
+- **The model can ask for a module change (since 1.2, ADR-0019 and H6 WP8).** It runs only after a person
+  approves that one call in Hermes's own approval prompt, which shows the module, the action, every argument and
+  the check's findings. Signalbox relies on Hermes's gate to show the prompt to a person and report the answer;
+  it cannot tell whether the prompt was read. A prompt-injected model can ask; it cannot approve. Requests are
+  refused when Hermes's approvals are bypassed, when Hermes's smart approval rather than a person answered, and
+  when the check finds anything high or critical.
 - **Look-alike characters** (for example mathematical digits) in module-written text are shown as written.
 
 ## Baseline

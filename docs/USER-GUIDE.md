@@ -148,11 +148,21 @@ The tools reach the model in the next chat after you enable the plugin: Hermes a
 sessions only (`hermes plugins enable` prints `deferred: tools (next session)`), so start a new chat before
 asking the model to use them. `/signalbox` commands work at once.
 
-Hermes's model gets three tools: `signalbox_modules` (list, show, activate, health, and read-only module
-actions), `signalbox_audit` (verify, tail) and `signalbox_host`. The model may start only modules you set to
+Hermes's model gets four tools: `signalbox_modules` (list, show, activate, health, and read-only module
+actions), `signalbox_audit` (verify, tail), `signalbox_host`, and since 1.2 `signalbox_request_change`. The model may start only modules you set to
 `auto` mode whose required capabilities you granted; a module you keep `manual` is yours to start. Everything else (grants, modes, removal,
 deactivation, updates, budgets, settings, acknowledgements) is for you only, and the core refuses it for the
 model actor. Module output reaches the model labelled as untrusted data.
+
+**A change the model asks for (since 1.2).** With `signalbox_request_change` the model can ask for one module
+action that changes state, for example switching a model on in the resources registry. Hermes shows you its
+own approval prompt with the module, the action and what it means, every argument, and what Signalbox's check
+found. It runs only if you approve, and only that one call: answering "session" or "always" does not approve the
+next one. Denying, not answering in time, or having nobody there to answer leaves everything as it was. When
+Hermes's approvals are bypassed (`--yolo`, `/yolo`, `approvals.mode: off`) Signalbox refuses these requests,
+because then no person approves them; Hermes's smart approval does not count as a person either. A change the
+check finds risky (high or critical) is never offered for approval; apply it yourself with `--apply-anyway
+--reason`. The audit log records you as approver and the model as requester, and `change undo <id>` undoes it.
 
 These rules apply to the Signalbox tools. A model that also has an unrestricted shell running as your user can
 do what your user can, including running `signalbox` itself; use Hermes's own command approval or sandboxing

@@ -58,6 +58,13 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- A module change the model asks for, approved in Hermes's own prompt (H6 WP8, ADR-0019). New model tool
+  `signalbox_request_change` (module, action, arguments). Signalbox checks the change first and hands it to
+  Hermes's approval prompt, which shows the module, the action and its meaning, every argument and the check's
+  findings; it runs only after a person approves that one call (a fresh rule key per call, so "session" or
+  "always" never approves another). Refused when Hermes's approvals are bypassed or smart approval answered, and
+  never offered on a high or critical finding. Audited as `hermes-approved` with `requested_by` and
+  `approved_by`. **What you will notice:** the model can now ask; nothing changes until you approve.
 - The resources registry on the dashboard (H6 WP10b, the approved mockup). The resources screen's Configuration
   section shows the catalog with any staged import, every model with what it costs, can do and holds and its
   state, the pools in order with who uses them, and the router's paid-models card, which says in one sentence what

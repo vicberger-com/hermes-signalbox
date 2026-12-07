@@ -28,6 +28,7 @@ hermes_signalbox/events.py
 hermes_signalbox/fsread.py
 hermes_signalbox/gitfetch.py
 hermes_signalbox/hermes/__init__.py
+hermes_signalbox/hermes/approved.py
 hermes_signalbox/hermes/config_port.py
 hermes_signalbox/hermes/dashboard.py
 hermes_signalbox/hermes/delegation.py
