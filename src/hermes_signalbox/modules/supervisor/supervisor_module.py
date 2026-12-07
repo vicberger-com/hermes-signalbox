@@ -23,7 +23,7 @@ from functools import partial
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables, int_setting
+from hermes_signalbox.modkit import StateTables, Tally, int_setting, plural, results_answer
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 KEEP_RUNS = 500
@@ -93,6 +93,10 @@ class SupervisorModule(StateTables):
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("supervisor.status", self.report)
         self.ctx = ctx
         rows = self._q(f"SELECT value FROM {self._t('kv')} WHERE key = 'last_audit_check'")  # nosec B608
@@ -241,6 +245,11 @@ class SupervisorModule(StateTables):
                 (now, duration, len(checks), open_count, errors),
             )
             self._prune()
+            self.tally.add("pass")  # H6 WP5b
+            if errors:
+                self.tally.add("pass_with_error")
+            for _key, severity, _message in opened:
+                self.tally.add("finding", severity)
         for key, severity, message in opened:
             if severity in ("high", "critical"):
                 self.ctx.audit("alert", finding=key[:200], severity=severity)
@@ -351,3 +360,39 @@ class SupervisorModule(StateTables):
 
     def run_now(self) -> dict[str, Any]:
         return self.run_checks()
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): the passes over the period, those where a check failed, the findings raised
+        (new or escalated) by severity, and the findings open now. The standard is met when every check ran
+        on every pass."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        passes, failed = Tally.total(counts, "pass"), Tally.total(counts, "pass_with_error")
+        raised = Tally.keys(counts, "finding")
+        n_raised = sum(raised.values())
+        sql = f"SELECT count(*) FROM {self._t('findings')} WHERE state != 'resolved'"  # nosec B608
+        open_now = int(self._q(sql)[0][0])
+        if not passes:
+            summary = "The supervisor made no pass in this period."
+        else:
+            summary = (
+                f"{plural(passes, 'pass', 'passes')}; {plural(n_raised, 'finding')} raised; "
+                f"{open_now} open now."
+            )
+            if failed:
+                summary += f" On {plural(failed, 'pass', 'passes')} a check failed to run."
+        rows = [[s, raised[s]] for s in reversed(SEVERITIES) if raised.get(s)]
+        return results_answer(
+            summary,
+            None if not passes else failed == 0,
+            [
+                ("Passes", passes, ""),
+                ("Passes with a check that failed", failed, ""),
+                ("New findings", n_raised, ""),
+                ("Open findings now", open_now, ""),
+            ],
+            [{"title": "Findings raised by severity", "columns": ["Severity", "Raised"], "rows": rows}]
+            if rows
+            else None,
+        )

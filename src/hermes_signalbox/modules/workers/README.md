@@ -41,6 +41,12 @@ Refusals reach the model as a core-written sentence with a code: `worker_role_re
   model to be able to use.
 - Loop detection ignores case, spacing and punctuation; a reworded goal is a new task.
 
+## Results (`module results workers`)
+
+Standard: Every delegated task goes to a declared role's worker, and no worker is left stuck.
+
+`results` counts the delegations over the period, routed and refused (by reason: unknown role, no role given, a loop, no model, paid not granted), and the workers started, finished, failed and marked stuck. The standard is met when no worker was stuck.
+
 ## Log (`module log workers`)
 
 Stream `workers`. The task text and the worker's answer are never logged.

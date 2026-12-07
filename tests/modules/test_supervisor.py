@@ -354,3 +354,43 @@ def test_ack_long_key_and_audit_retry(core: Core, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(inst.ctx.core._facade, "verify_audit", lambda: 1 / 0)
     sv(core, "run_now")
     assert inst._last_audit_check == 0.0  # failed verification stays due
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_supervisor_results_count_passes_failed_checks_and_findings(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    clock.now = time.time()
+    assert _results(core, "supervisor")["met"] is None
+    sv(core, "run_now")
+    inst = core.manager._entry("supervisor").instance
+
+    def broken() -> list[Any]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(inst, "_check_router", broken)
+    sv(core, "run_now")
+    answer = _results(core, "supervisor")
+    m = _measures(answer)
+    assert m["Passes"] == 2 and m["Passes with a check that failed"] == 1
+    assert m["New findings"] >= 1  # the failed check is itself a finding
+    assert answer["met"] is False and "failed" in answer["summary"]

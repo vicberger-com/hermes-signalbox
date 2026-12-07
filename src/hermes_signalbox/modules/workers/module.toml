@@ -19,7 +19,7 @@ request = ["hermes.hooks", "hermes.delegation", "schedule", "ui.panel", "llm.pai
 
 [contributes]
 hooks = ["subagent_start", "subagent_stop"]
-commands = ["report", "roles", "teams", "ledger", "role_set", "role_remove", "team_set", "team_remove"]
+commands = ["report", "roles", "teams", "ledger", "role_set", "role_remove", "team_set", "team_remove", "results"]
 panels = ["workers.status"]
 log_streams = ["workers"]
 
@@ -105,3 +105,13 @@ default = 60
 minimum = 10
 maximum = 3600
 meaning = "Seconds between checks for delegated tasks that seem stuck."
+
+[actions.results]
+meaning = "Delegations routed and refused over the period, and the workers started, finished, failed and stuck."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every delegated task goes to a declared role's worker, and no worker is left stuck."

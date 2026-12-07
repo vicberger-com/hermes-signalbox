@@ -27,7 +27,7 @@ from functools import partial
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables, int_setting
+from hermes_signalbox.modkit import StateTables, Tally, int_setting, plural, results_answer
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 _PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
@@ -138,6 +138,10 @@ class WorkersModule(StateTables):
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("workers.status", self.report)
         self.ctx = ctx
         ctx.hermes_hook("subagent_start", self.on_start)
@@ -171,6 +175,7 @@ class WorkersModule(StateTables):
         )
         # H6 WP4b: one line per delegation decision; the role, the answer and the model, never the task text
         self.ctx.log("workers", "route", role=role[:64], outcome=outcome, target=target[:200])
+        self.tally.add("route", outcome)  # H6 WP5b
         count = self._q(f"SELECT count(*) FROM {routes}")[0][0]  # nosec B608
         if count > KEEP_ROUTES:
             sql = f"DELETE FROM {routes} WHERE id IN (SELECT id FROM {routes} ORDER BY at LIMIT ?)"  # nosec B608
@@ -202,11 +207,13 @@ class WorkersModule(StateTables):
         with self._lock:
             if not role_name:
                 self.ctx.log("workers", "route", role="", outcome="worker_role_required", target="")
+                self.tally.add("route", "worker_role_required")
                 return {"refuse": "worker_role_required"}
             role = self._role(role_name)
             if role is None:
                 # logged, not recorded: the routes table counts real attempts for loop detection
                 self.ctx.log("workers", "route", role=str(role_name)[:64], outcome="unknown_role", target="")
+                self.tally.add("route", "unknown_role")
                 return {"refuse": "unknown_role"}
             since = self.clock() - self.settings["loop_window_minutes"] * 60
             if goal:
@@ -287,6 +294,7 @@ class WorkersModule(StateTables):
                     "WHERE status != 'running' ORDER BY started_at LIMIT ?)"
                 )
                 self._q(sql, (count - KEEP_RUNS,))
+        self.tally.add("started", role)
         self.ctx.log("workers", "started", child=child[:64], role=role)
 
     def on_stop(self, meta: dict[str, Any]) -> None:
@@ -300,6 +308,7 @@ class WorkersModule(StateTables):
         with self._lock:
             sql = f"UPDATE {self._t('runs')} SET ended_at = ?, status = ?, duration_ms = ? WHERE child = ?"  # nosec B608
             self._q(sql, (self.clock(), final, duration, child))
+        self.tally.add(final)
         self.ctx.log("workers", "stopped", child=child[:64], status=final, duration_ms=duration)
 
     def check_stuck(self) -> int:
@@ -317,6 +326,7 @@ class WorkersModule(StateTables):
                 if now - started > limits.get(role, 60) * 60:
                     self._q(f"UPDATE {self._t('runs')} SET status = 'stuck' WHERE child = ?", (child,))  # nosec B608
                     self.ctx.audit("stuck", role=role or "-", child=child[:64])
+                    self.tally.add("stuck", role or "")
                     self.ctx.log("workers", "stuck", child=child[:64], role=role,
                                  minutes=int((now - started) // 60))  # fmt: skip
                     self.ctx.emit(
@@ -462,3 +472,44 @@ class WorkersModule(StateTables):
             self._q(f"DELETE FROM {self._t('teams')} WHERE name = ?", (name,))  # nosec B608
         self.ctx.audit("team_remove", team=name)
         return {"removed": name}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): delegations over the period, routed and refused (by reason), and the workers
+        started, finished, failed and stuck. The standard is met when no worker was stuck."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        routes = Tally.keys(counts, "route")
+        routed = routes.get("routed", 0)
+        refused = {k: v for k, v in routes.items() if k != "routed"}
+        started, done, failed, stuck = (
+            Tally.total(counts, e) for e in ("started", "done", "failed", "stuck")
+        )
+        if not routes and not started:
+            summary = "No task was delegated in this period."
+        else:
+            summary = (
+                f"{plural(routed, 'delegation')} routed, {sum(refused.values())} refused; "
+                f"{plural(started, 'worker')} started, {done} finished, {failed} failed, {stuck} stuck."
+            )
+        return results_answer(
+            summary,
+            None if not routes and not started else stuck == 0,
+            [
+                ("Delegations routed", routed, ""),
+                ("Delegations refused", sum(refused.values()), ""),
+                ("Workers started", started, ""),
+                ("Finished", done, ""),
+                ("Failed", failed, ""),
+                ("Stuck", stuck, ""),
+            ],
+            [
+                {
+                    "title": "Refused, by reason",
+                    "columns": ["Reason", "Times"],
+                    "rows": [[k, v] for k, v in sorted(refused.items())],
+                }
+            ]
+            if refused
+            else None,
+        )

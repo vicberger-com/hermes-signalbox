@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.modkit import Tally, plural, results_answer
 
 MAX_FIELD = 32_000
 MAX_RESULT = 20_000
@@ -146,6 +147,10 @@ class OffloadModule:
         ctx.register_action("connectors", self.connectors, params={}, read_only=True)
         ctx.register_action("report", self.report, params={}, read_only=True)
         ctx.register_action("run", self.run, params={"connector": str, "payload": str}, read_only=False)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("offload.status", self.report)
         self.ctx = ctx
 
@@ -227,6 +232,9 @@ class OffloadModule:
                 row = self._stats.setdefault(connector, [0, 0])
                 row[0] += 1
                 row[1] += 0 if ok else 1
+            self.tally.add("run", connector)  # H6 WP5b
+            if not ok:
+                self.tally.add("failed", connector)
             # H6 WP4b: the run, its outcome and how long it took; field names only, never the data or answer
             self.ctx.log("offload", "run", connector=connector, fields=",".join(sorted(data)),
                          outcome="ok" if ok else "failed", error=error or None,
@@ -280,6 +288,7 @@ class OffloadModule:
                 error = exc
             if delay is not None:
                 time.sleep(delay)
+        self.tally.add("workdir_left", connector)
         self.ctx.log("offload", "workdir_cleanup_failed", connector=connector, error=type(error).__name__,
                      path=path)  # fmt: skip
 
@@ -295,3 +304,36 @@ class OffloadModule:
                     os.rmdir(entry)
             except OSError:
                 continue
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): runs over the period per connector, those that failed (the other side's answer
+        or exit), and working directories a process run could not remove. The standard is met when none was
+        left behind."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        runs, failed, left = (Tally.keys(counts, e) for e in ("run", "failed", "workdir_left"))
+        n, n_failed, n_left = sum(runs.values()), sum(failed.values()), sum(left.values())
+        if not n and not n_left:
+            summary = "Nothing was handed off in this period."
+        else:
+            summary = f"{plural(n, 'run')}, {n_failed} failed."
+            if n_left:
+                summary += (
+                    f" {plural(n_left, 'working directory was', 'working directories were')} left behind; "
+                    "Signalbox removes empty ones on a later run."
+                )
+        rows = [[c, runs.get(c, 0), failed.get(c, 0), left.get(c, 0)] for c in sorted({*runs, *left})]
+        return results_answer(
+            summary,
+            None if not n and not n_left else n_left == 0,
+            [("Runs", n, ""), ("Failed runs", n_failed, ""), ("Working directories left behind", n_left, "")],
+            [
+                {
+                    "title": "By connector",
+                    "columns": ["Connector", "Runs", "Failed", "Directories left"],
+                    "rows": rows,
+                }
+            ],
+            "Counted by whole days in UTC. Field names are recorded, never the data sent or the answer.",
+        )

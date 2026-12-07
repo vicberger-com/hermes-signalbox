@@ -294,3 +294,35 @@ def test_h6_wp4b_each_scan_and_each_full_run_is_logged(core: Core) -> None:
     assert len(scans) == out["runs"] == 6
     assert {"scanner", "outcome", "findings", "new"} <= set(scans[0])
     assert events[-1] == ("scan_finished", {"runs": 6, "failures": out["failures"], "new": out["new"]})
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_scanner_results_count_runs_failures_and_new_findings(core: Core, fakes: Path) -> None:
+    assert _results(core, "scanner")["met"] is None
+    sc(core, "run_now")
+    fake_tool(fakes, "semgrep", None, code=2, text="fatal: rules could not be fetched")
+    sc(core, "run_now")
+    answer = _results(core, "scanner")
+    m = _measures(answer)
+    assert m["Scanner runs"] == 12 and m["Failed runs"] == 1
+    assert m["New findings"] >= 5 and m["Open findings now"] >= 1
+    assert answer["met"] is False and "semgrep" in answer["summary"]
+    rows = {r[0]: r[1:] for r in answer["tables"][0]["rows"]}
+    assert rows["semgrep"][:2] == [2, 1]

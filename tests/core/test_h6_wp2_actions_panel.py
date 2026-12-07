@@ -163,9 +163,9 @@ def test_h6_wp2_f_every_printed_bundled_command_parses_as_written(tmp_path: Path
     with Core(data_dir=tmp_path / "data", hosting=False) as c:
         ids = c.manager.ids()
         listed = [a for m in ids for a in c.run("module", "actions", {"id": m}, actor="t")["actions"]]
-    # H6 WP5: router results, readiness, meter results; WP9a/WP9b-1: resources, router check; WP5b-1: five
-    # results actions
-    assert len(listed) == 80
+    # H6 WP5: router results, readiness, meter results; WP9a/WP9b-1: resources, router check;
+    # WP5b-1 and WP5b-2: ten results actions
+    assert len(listed) == 85
     parser = cli._parser(prog)
     for action in listed:
         text = render("module", "actions", {"module": "x", "declared": True, "actions": [action]},

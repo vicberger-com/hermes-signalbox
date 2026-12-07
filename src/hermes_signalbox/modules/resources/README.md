@@ -43,6 +43,12 @@ kept; API URLs and environment variable names are dropped.
 
 Own catalog format: `{"resources": [{"id", "kind", "provider", "name", "cost_class", "tags", "limits"}]}`.
 
+## Results (`module results resources`)
+
+Standard: Every lookup the router makes finds a model in a bound pool, and every catalog import is reviewed before it is applied.
+
+`results` counts the lookups over the period (the router's requests and its readiness checks) and how many found no model, the imports applied and discarded, the other registry changes, and the models switched on and the pools in use now. The standard is met when every lookup found a model.
+
 ## Log (`module log resources`)
 
 Stream `resources`. Every catalog change is logged and audited with the same fields.

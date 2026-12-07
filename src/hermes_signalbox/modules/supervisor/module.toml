@@ -17,7 +17,7 @@ entry = "supervisor_module:SupervisorModule"
 request = ["schedule", "core.read", "ui.panel"]
 
 [contributes]
-commands = ["report", "findings", "ack", "run_now"]
+commands = ["report", "findings", "ack", "run_now", "results"]
 panels = ["supervisor.status"]
 log_streams = ["supervisor"]
 
@@ -70,3 +70,13 @@ default = 80
 minimum = 1
 maximum = 100
 meaning = "Percent of a meter quota at which a warning finding is raised."
+
+[actions.results]
+meaning = "Passes over the period, those where a check failed, the findings raised, and the findings open now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every check runs on each pass, and each problem it finds is raised until it is resolved."

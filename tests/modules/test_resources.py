@@ -302,3 +302,39 @@ def test_cost_class_change_is_shown_and_demotes_to_manual(core: Core, tmp_path: 
     act(core, "import_apply", import_id=preview["import_id"])
     big = act(core, "show", id="openrouter/big/paid")
     assert big["cost_class"] == "free" and big["state"] == "manual"
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_resources_results_count_lookups_without_a_model_and_imports(core: Core) -> None:
+    assert _results(core, "resources")["met"] is None
+    act(core, "resolve", consumer="main")  # no pool bound: nothing to offer
+    staged = act(core, "import_preview")["import_id"]
+    act(core, "import_apply", import_id=staged)
+    rid = act(core, "list", limit=1)["resources"][0]["id"]
+    act(core, "pool_create", name="main-free")
+    act(core, "set_state", id=rid, state="auto")
+    act(core, "pool_add", pool="main-free", id=rid, priority=1)
+    act(core, "bind", consumer="main", pool="main-free")
+    act(core, "resolve", consumer="main")
+    answer = _results(core, "resources")
+    m = _measures(answer)
+    assert m["Lookups"] == 2 and m["Lookups with no model"] == 1
+    assert m["Imports applied"] == 1 and m["Models switched on now"] == 1 and m["Pools in use now"] == 1
+    assert answer["met"] is False and "no model" in answer["summary"]
