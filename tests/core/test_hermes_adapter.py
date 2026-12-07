@@ -235,8 +235,9 @@ def test_hooks_and_middleware_are_forwarded_to_the_bridge(
         "subagent_stop",
         "transform_terminal_output",
         "transform_tool_result",
-        "pre_tool_call",  # H6 WP8: approved changes
+        "pre_tool_call",  # H6 WP8: approved changes; H6 WP7: the tool gate
         "post_approval_response",
+        "post_tool_call",  # H6 WP7: forwarded to modules as metadata
     }
     assert set(ctx.middleware) == {"llm_request"}
     assert ctx.middleware["llm_request"](request={"model": "x"}, provider="p") is None  # no module changed it
@@ -367,3 +368,24 @@ def test_h1_c14_tool_results_are_not_parsed_without_a_transform(
     monkeypatch.setattr(adapter_mod.json, "loads", counting)
     assert ctx.hooks["transform_tool_result"](result=payload, tool_name="t") is None
     assert parsed == []
+
+
+def test_h6_wp7_pre_tool_call_asks_the_tool_gate_for_every_tool_before_anything_else(
+    ctx: FakeCtx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(ctx)
+    bridge = adapter_mod.current().core.bridge
+    hook = ctx.hooks["pre_tool_call"]
+    assert hook(tool_name="read_file", args={}, session_id="s", turn_id="t") is None  # no gate: no opinion
+    monkeypatch.setattr(bridge, "dispatch_tool_gate", lambda meta: "[signalbox] stopped by breaker")
+    for tool in ("read_file", "signalbox_request_change"):
+        assert hook(tool_name=tool, args={}, session_id="s", turn_id="t") == {
+            "action": "block",
+            "message": "[signalbox] stopped by breaker",
+        }
+
+    def broken(meta: Any) -> str:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(bridge, "dispatch_tool_gate", broken)
+    assert hook(tool_name="read_file", args={}) is None  # a bug in a gate does not stop every tool call
