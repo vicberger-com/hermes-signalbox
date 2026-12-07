@@ -30,8 +30,9 @@ from typing import Any
 from hermes_signalbox.errors import SignalboxError
 from hermes_signalbox.modkit import StateTables, Tally, plural, results_answer
 
-RULES = {"same_error": "repeated tool error", "token_rate": "token rate"}
-CODES = {"same_error": "repeated_tool_error", "token_rate": "token_rate_over_limit"}
+# Rule names and the reason codes the gates return; not secrets (bandit B105 reads "token" as a password).
+RULES = {"same_error": "repeated tool error", "token_rate": "token rate"}  # nosec B105
+CODES = {"same_error": "repeated_tool_error", "token_rate": "token_rate_over_limit"}  # nosec B105
 MAX_SESSIONS = 1000
 WINDOW_S = 60.0
 
