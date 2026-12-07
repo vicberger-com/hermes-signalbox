@@ -31,6 +31,12 @@ scanner runs cleanly again.
 
 Grant `process.spawn`, `schedule`, `ui.panel` (and `notify` for inbox alerts), set `targets`, then activate.
 
+## Results (`module results scanner`)
+
+Standard: Every configured scanner runs on every target on schedule; a run that fails says so, and each new finding is raised.
+
+`results` counts, per scanner, the runs over the period, those that failed (exit code, output it could not read, missing tool) and the new findings they raised, plus the findings open now. The standard is met when no run failed.
+
 ## Log (`module log scanner`)
 
 Stream `scanner`. Finding text from the repositories is never logged; the findings are in `findings`.

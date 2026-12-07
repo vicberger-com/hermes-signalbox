@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables, default_models_dev_cache
+from hermes_signalbox.modkit import StateTables, Tally, default_models_dev_cache, plural, results_answer
 
 from .catalog import ID, STATES, TAG, diff, from_file, from_models_dev
 
@@ -104,7 +104,7 @@ class ResourcesModule(StateTables):
             primary_key=["id"],
         )
         # import_preview replaces the pending import from the same source, so it is not read-only (R1 review)
-        read_only = {"list", "show", "pools", "resolve", "check"}
+        read_only = {"list", "show", "pools", "resolve", "check", "results"}
         params: dict[str, dict[str, type]] = {
             "list": {
                 "state": str,
@@ -134,7 +134,9 @@ class ResourcesModule(StateTables):
             "import_apply": {"import_id": str},
             "import_discard": {"import_id": str},
             "check": {"action": str, "args": str},
+            "results": {"since": int, "until": int},  # H6 WP5b
         }
+        self.tally = Tally(state)
         for name, spec in params.items():
             handler = self.list_resources if name == "list" else getattr(self, name)
             ctx.register_action(name, handler, params=spec, read_only=name in read_only)
@@ -172,6 +174,7 @@ class ResourcesModule(StateTables):
             raise SignalboxError(f"unknown pool {name!r}")
 
     def _record(self, event: str, **detail: str) -> None:
+        self.tally.add("change", event)  # H6 WP5b
         self.ctx.log("resources", event, **detail)
         self.ctx.audit(event, **detail)
 
@@ -263,6 +266,7 @@ class ResourcesModule(StateTables):
         _check(_CONSUMER, consumer, "consumer")
         bound = self._q(f"SELECT pool FROM {self._t('bindings')} WHERE consumer = ?", (consumer,))  # nosec B608
         if not bound:
+            self.tally.add("lookup", "none")  # H6 WP5b
             return {"consumer": consumer, "pool": None, "resources": []}
         pool = bound[0][0]
         cols = ", ".join("r." + c.strip() for c in _COLS.split(","))
@@ -271,11 +275,9 @@ class ResourcesModule(StateTables):
             "ON m.resource = r.id WHERE m.pool = ? AND r.state != 'disabled' "
             "ORDER BY m.priority, r.priority, r.id LIMIT 1000"
         )
-        return {
-            "consumer": consumer,
-            "pool": pool,
-            "resources": [self._row(r) for r in self._q(sql, (pool,))],
-        }
+        found = [self._row(r) for r in self._q(sql, (pool,))]
+        self.tally.add("lookup", "model" if found else "none")
+        return {"consumer": consumer, "pool": pool, "resources": found}
 
     # H6 WP9a (ADR-0019): review a registry change before it is applied --------------------------------------
 
@@ -613,7 +615,56 @@ class ResourcesModule(StateTables):
     def import_discard(self, import_id: str) -> dict[str, Any]:
         self._pending(import_id)
         self._q(f"DELETE FROM {self._t('imports')} WHERE id = ?", (import_id,))  # nosec B608
+        self.tally.add("change", "import_discarded")
         return {"import_id": import_id, "discarded": True}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): lookups over the period (the router's requests and its readiness checks ask
+        ``resolve``) and how many found no model, the imports applied and discarded, the other registry
+        changes, and what is switched on and bound now. The standard is met when every lookup found a
+        model."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        lookups = Tally.keys(counts, "lookup")
+        n, none = sum(lookups.values()), lookups.get("none", 0)
+        changes = Tally.keys(counts, "change")
+        applied, discarded = changes.get("import_applied", 0), changes.get("import_discarded", 0)
+        other = sum(v for k, v in changes.items() if k not in ("import_applied", "import_discarded"))
+        on = int(self._q(f"SELECT count(*) FROM {self._t('resources')} WHERE state != 'disabled'")[0][0])  # nosec B608
+        bound = int(self._q(f"SELECT count(DISTINCT pool) FROM {self._t('bindings')}")[0][0])  # nosec B608
+        if not n:
+            summary = "No model was looked up in this period."
+        elif none:
+            summary = (
+                f"{plural(n, 'lookup')}, {none} with no model to offer (no pool bound, or no model "
+                "switched on in it)."
+            )
+        else:
+            summary = f"{plural(n, 'lookup')}, each found a model."
+        summary += f" {plural(on, 'model')} switched on now, {plural(bound, 'pool')} in use."
+        return results_answer(
+            summary,
+            None if not n else none == 0,
+            [
+                ("Lookups", n, ""),
+                ("Lookups with no model", none, ""),
+                ("Imports applied", applied, ""),
+                ("Imports discarded", discarded, ""),
+                ("Other registry changes", other, ""),
+                ("Models switched on now", on, ""),
+                ("Pools in use now", bound, ""),
+            ],
+            [
+                {
+                    "title": "Registry changes",
+                    "columns": ["Change", "Times"],
+                    "rows": [[k, v] for k, v in sorted(changes.items())],
+                }
+            ]
+            if changes
+            else None,
+        )
 
 
 __all__ = ["ID", "ResourcesModule"]

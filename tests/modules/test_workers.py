@@ -424,7 +424,7 @@ def test_h6_wp4b_routes_runs_and_stuck_workers_are_logged(core: Core, clock: Clo
     assert "fix the parser" not in json.dumps(events)  # no task text
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

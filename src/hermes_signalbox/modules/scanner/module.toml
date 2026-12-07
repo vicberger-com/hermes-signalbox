@@ -19,7 +19,7 @@ request = ["process.spawn", "schedule", "notify", "ui.panel"]
 programs = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
 
 [contributes]
-commands = ["report", "findings", "run_now"]
+commands = ["report", "findings", "run_now", "results"]
 panels = ["scanner.status"]
 log_streams = ["scanner"]
 
@@ -75,3 +75,13 @@ meaning = "Seconds one scanner may run on one target before it is stopped."
 type = "string"
 default = "p/security-audit"
 meaning = "Semgrep rule set name or path."
+
+[actions.results]
+meaning = "Scanner runs over the period, those that failed, the new findings, and the findings open now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every configured scanner runs on every target on schedule; a run that fails says so, and each new finding is raised."

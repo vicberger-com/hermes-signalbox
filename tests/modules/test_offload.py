@@ -355,7 +355,7 @@ def test_h6_wp4b_each_run_is_logged_with_its_outcome_and_never_its_data(core: Co
     assert "doc" not in json.dumps(fields)
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

@@ -22,6 +22,12 @@ notifications (M9): injecting alerts as model input would be a prompt-injection 
 No model is called. Every check is deterministic, so the supervisor makes zero LLM calls; it does not request
 `llm.*`, so paid use cannot even be granted.
 
+## Results (`module results supervisor`)
+
+Standard: Every check runs on each pass, and each problem it finds is raised until it is resolved.
+
+`results` counts the passes over the period, the passes on which a check failed to run, the findings raised (new or escalated) by severity, and the findings open now. The standard is met when every check ran on every pass.
+
 ## Log (`module log supervisor`)
 
 Stream `supervisor`.

@@ -20,7 +20,7 @@ programs = ["claude", "codex"]
 net_hosts = ["127.0.0.1", "localhost"]
 
 [contributes]
-commands = ["connectors", "run", "report"]
+commands = ["connectors", "run", "report", "results"]
 panels = ["offload.status"]
 log_streams = ["offload"]
 
@@ -71,3 +71,13 @@ default = 60
 minimum = 5
 maximum = 600
 meaning = "Seconds one offloaded job may run before it is stopped."
+
+[actions.results]
+meaning = "Runs over the period per connector, those that failed, and working directories left behind."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Each task handed to an outside agent or service is sent with only the fields its connector allows, and a process run leaves no working directory behind."

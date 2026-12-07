@@ -58,6 +58,11 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- Results and a stated standard for the last five bundled modules (H6 WP5b part 2, ADR-0018): offload (runs,
+  failed runs and working directories left behind, per connector), resources (lookups and those that found no
+  model, imports, registry changes, what is on now), scanner (runs, failed runs and new findings, per scanner),
+  supervisor (passes, passes where a check failed, findings raised by severity) and workers (delegations routed
+  and refused by reason; workers started, finished, failed and stuck). Every bundled module now reports results.
 - Results and a stated standard for five more bundled modules (H6 WP5b part 1, ADR-0018): activation (presets
   applied, how each ended, one past its end time), inbox (notices that arrived, still open, dropped), secrets
   (rotations, expiry dates set, secrets past or near their date), trimmer (outputs shortened and characters

@@ -296,7 +296,7 @@ def test_h6_wp4b_each_scan_and_each_full_run_is_logged(core: Core) -> None:
     assert events[-1] == ("scan_finished", {"runs": 6, "failures": out["failures"], "new": out["new"]})
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

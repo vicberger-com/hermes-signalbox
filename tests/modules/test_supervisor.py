@@ -356,7 +356,7 @@ def test_ack_long_key_and_audit_retry(core: Core, monkeypatch: pytest.MonkeyPatc
     assert inst._last_audit_check == 0.0  # failed verification stays due
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

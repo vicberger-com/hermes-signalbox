@@ -1,5 +1,6 @@
 """H6 WP5b (V-9; ADR-0018): results and a stated standard for the other bundled modules. Part 1: activation,
-inbox, secrets, trimmer and updates; part 2: offload, resources, scanner, supervisor and workers, counted with the shared daily tally in ``modkit``. Each module's own
+inbox, secrets, trimmer and updates; part 2: offload, resources, scanner, supervisor and
+workers; all counted with the shared daily tally in ``modkit``. Each module's own
 results are tested on known fixtures in its test file under ``tests/modules``.
 """
 

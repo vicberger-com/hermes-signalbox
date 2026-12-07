@@ -304,7 +304,7 @@ def test_cost_class_change_is_shown_and_demotes_to_manual(core: Core, tmp_path: 
     assert big["cost_class"] == "free" and big["state"] == "manual"
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

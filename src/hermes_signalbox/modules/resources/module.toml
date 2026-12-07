@@ -22,6 +22,7 @@ commands = [
   "set_state", "set_priority", "tag", "untag",
   "pool_create", "pool_delete", "pool_add", "pool_remove",
   "bind", "unbind", "import_file", "import_apply", "import_discard", "check",
+  "results",
 ]
 panels = ["resources.status"]
 log_streams = ["resources"]
@@ -162,3 +163,13 @@ default = 16
 minimum = 1
 maximum = 32
 meaning = "Largest catalog file, in megabytes, the module will read."
+
+[actions.results]
+meaning = "Lookups over the period and those with no model, imports applied and discarded, other registry changes, and what is on now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every lookup the router makes finds a model in a bound pool, and every catalog import is reviewed before it is applied."
