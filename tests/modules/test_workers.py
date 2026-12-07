@@ -422,3 +422,46 @@ def test_h6_wp4b_routes_runs_and_stuck_workers_are_logged(core: Core, clock: Clo
         ("stuck", {"child": "child-2", "role": "", "minutes": 61}),
     ]
     assert "fix the parser" not in json.dumps(events)  # no task text
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_workers_results_count_routes_runs_and_stuck_workers(core: Core, clock: Clock) -> None:
+    import time
+
+    clock.now = time.time()
+    assert _results(core, "workers")["met"] is None
+    pool(core, "coder", f"{OR}/free/coder:free")
+    wk(core, "role_set", name="coder", description="Writes code", tier="T3")
+    core.bridge.dispatch_delegation(task("coder"))
+    core.bridge.dispatch_delegation(task("nobody", goal="other"))
+    core.bridge.dispatch_hook(
+        "subagent_start", {"child_session_id": "kid", "child_goal": "summarise the report"}
+    )
+    core.bridge.dispatch_hook("subagent_stop", {"child_session_id": "kid", "child_status": "completed"})
+    answer = _results(core, "workers")
+    m = _measures(answer)
+    assert m["Delegations routed"] == 1 and m["Delegations refused"] == 1
+    assert m["Workers started"] == 1 and m["Finished"] == 1 and m["Stuck"] == 0
+    assert answer["met"] is True
+    core.bridge.dispatch_hook("subagent_start", {"child_session_id": "kid2", "child_goal": "x"})
+    clock.now += 10 * 3600
+    core.manager._entry("workers").instance.check_stuck()
+    answer = _results(core, "workers")
+    assert _measures(answer)["Stuck"] == 1 and answer["met"] is False

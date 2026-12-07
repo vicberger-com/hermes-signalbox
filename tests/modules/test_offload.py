@@ -353,3 +353,43 @@ def test_h6_wp4b_each_run_is_logged_with_its_outcome_and_never_its_data(core: Co
     assert event == "run" and fields["connector"] == "jevk5" and fields["outcome"] == "ok"
     assert fields["fields"] == "questions,state" and isinstance(fields["duration_ms"], int)
     assert "doc" not in json.dumps(fields)
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_offload_results_count_runs_failures_and_left_workdirs(
+    core: Core, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert _results(core, "offload")["met"] is None
+    off(core, "run", connector="jevk5", payload=json.dumps({"state": "doc"}))
+    answer = _results(core, "offload")
+    assert _measures(answer)["Runs"] == 1 and answer["met"] is True
+    inst = core.manager._entry("offload").instance
+    mod = _offload_mod()
+    monkeypatch.setattr(mod, "CLEANUP_RETRY_DELAYS", ())
+
+    def held(path: str) -> None:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(mod.shutil, "rmtree", held)
+    inst._remove_workdir(str(tmp_path / "held"), "codex")
+    answer = _results(core, "offload")
+    m = _measures(answer)
+    assert m["Working directories left behind"] == 1 and m["Failed runs"] == 0
+    assert answer["met"] is False and "working director" in answer["summary"]

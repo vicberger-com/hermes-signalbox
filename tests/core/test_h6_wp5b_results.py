@@ -1,5 +1,5 @@
 """H6 WP5b (V-9; ADR-0018): results and a stated standard for the other bundled modules. Part 1: activation,
-inbox, secrets, trimmer and updates, counted with the shared daily tally in ``modkit``. Each module's own
+inbox, secrets, trimmer and updates; part 2: offload, resources, scanner, supervisor and workers, counted with the shared daily tally in ``modkit``. Each module's own
 results are tested on known fixtures in its test file under ``tests/modules``.
 """
 
@@ -11,10 +11,25 @@ from pathlib import Path
 from hermes_signalbox.core import BUILTIN_MODULES, Core
 from hermes_signalbox.modkit import Tally
 
-REPORTING = {"router", "meter", "activation", "inbox", "secrets", "trimmer", "updates"}  # WP5, WP5b part 1
+REPORTING = {  # every bundled module (WP5, WP5b-1, WP5b-2)
+    "router",
+    "meter",
+    "activation",
+    "inbox",
+    "secrets",
+    "trimmer",
+    "updates",
+    "offload",
+    "resources",
+    "scanner",
+    "supervisor",
+    "workers",
+}
 
 
-def test_h6_wp5b_these_bundled_modules_state_a_standard_and_declare_results() -> None:
+def test_h6_wp5b_every_bundled_module_states_a_standard_and_declares_results() -> None:
+    bundled = {d.name for d in Path(BUILTIN_MODULES).iterdir() if (d / "module.toml").is_file()}
+    assert bundled == REPORTING
     for module_id in sorted(REPORTING):
         doc = tomllib.loads((Path(BUILTIN_MODULES) / module_id / "module.toml").read_text(encoding="utf-8"))
         assert doc.get("results", {}).get("standard"), module_id
