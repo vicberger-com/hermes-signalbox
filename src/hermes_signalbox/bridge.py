@@ -37,6 +37,7 @@ OBSERVER_HOOKS = frozenset(
         "post_llm_call",
         "subagent_start",
         "subagent_stop",
+        "post_tool_call",  # H6 WP7 (ADR-0020): the tool's name and status, and a digest of its error
     }
 )
 # Allowlist of metadata keys forwarded to observer modules (ADR-0004 decision 6). Anything else, including
@@ -45,6 +46,8 @@ _SCALAR_KEYS = frozenset(
     {
         "task_id",
         "turn_id",
+        "tool_name",
+        "status",
         "api_request_id",
         "session_id",
         "parent_session_id",
@@ -80,8 +83,6 @@ _SCALAR_KEYS = frozenset(
         "child_subagent_id",
         "returncode",
         "env_type",
-        "tool_name",
-        "status",
         "parent_subagent_id",
         "duration_ms",
     }
@@ -163,7 +164,18 @@ def metadata_only(kwargs: Mapping[str, Any]) -> dict[str, Any]:
         out["error"] = {"type": error["type"][:_MAX_STR]}
     if "child_goal" in kwargs:
         out["goal_sha"] = goal_sha(kwargs.get("child_goal"))
+    if kwargs.get("status") == "error" and isinstance(kwargs.get("tool_name"), str):
+        out["error_sha"] = error_sha(
+            kwargs["tool_name"], kwargs.get("error_type"), kwargs.get("error_message")
+        )
     return out
+
+
+def error_sha(tool: str, error_type: object, message: object) -> str:
+    """H6 WP7 (ADR-0020): a short digest of one tool error, so a module can tell the same error repeating
+    without seeing its text (an error message can quote paths, arguments or output)."""
+    raw = "\0".join((tool, str(error_type or ""), str(message or "")[:2000]))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 MIDDLEWARE_KINDS = frozenset({"llm_request"})
@@ -235,6 +247,11 @@ class HermesBridge:
     def add_gate(self, module_id: str, fn: Callable[..., Any]) -> None:
         with self._lock:
             self._middleware.setdefault("gate:pre_llm_call", []).append((module_id, fn))
+
+    def add_tool_gate(self, module_id: str, fn: Callable[..., Any]) -> None:
+        """H6 WP7 (ADR-0020): ``fn(metadata) -> reason code | None`` before each Hermes tool call."""
+        with self._lock:
+            self._middleware.setdefault("gate:pre_tool_call", []).append((module_id, fn))
 
     def set_delegation(self, module_id: str, route: Callable[..., Any], roles: Callable[[], Any]) -> None:
         """One module at a time routes Hermes delegation (ADR-0007)."""
@@ -593,6 +610,34 @@ class HermesBridge:
         self._audit.append(
             actor=CORE_ACTOR, action="module.transform_paused", module=module_id, detail={"seconds": "300"}
         )
+
+    def dispatch_tool_gate(self, kwargs: Mapping[str, Any]) -> str | None:
+        """H6 WP7 (ADR-0020): run ``pre_tool_call`` gates on metadata (the tool's name and the call's ids,
+        never its arguments). Like the turn gate: the first valid reason code blocks the call with a
+        core-written sentence; a gate that fails or answers in another form does not block (fail open,
+        audited). Hermes itself fails the whole ``pre_tool_call`` callback closed when it times out."""
+
+        with self._lock:
+            entries = list(self._middleware.get("gate:pre_tool_call", ()))
+        meta = metadata_only(kwargs)
+        for module_id, fn in entries:
+            ok, code = self._run(module_id, "gate:pre_tool_call", fn, meta)
+            if not ok or code is None:
+                continue
+            if not isinstance(code, str) or not _GATE_CODE.match(code):
+                self._audit.append(actor=CORE_ACTOR, action="module.gate_rejected", module=module_id,
+                                   detail={"turn": str(kwargs.get("turn_id", ""))[:64]})  # fmt: skip
+                continue
+            self._audit.append(actor=CORE_ACTOR, action="module.tool_blocked", module=module_id, detail={
+                "turn": str(kwargs.get("turn_id", ""))[:64], "tool": str(kwargs.get("tool_name", ""))[:64],
+                "code": code,
+            })  # fmt: skip
+            words = code.replace("_", " ")
+            return (
+                f"[signalbox] This tool call was stopped by the {module_id} module ({words}). "
+                "Do not retry it; ask the operator to check Signalbox."
+            )
+        return None
 
     def dispatch_gate(self, kwargs: Mapping[str, Any]) -> str | None:
         """Run ``pre_llm_call`` gates (ADR-0006) on metadata. A gate returns ``None`` or a reason **code**

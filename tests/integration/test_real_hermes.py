@@ -48,7 +48,7 @@ def _signalbox(manager: Any) -> dict[str, Any]:
 def test_hermes_loads_signalbox_through_its_entry_point(hermes: Any) -> None:
     info = _signalbox(hermes)
     assert info["enabled"] and info.get("error") in (None, "")
-    assert info["tools"] == 4
+    assert info["tools"] == 4  # H6 WP7 adds a hook, not a tool
     from tools.registry import registry
 
     for name in ("signalbox_modules", "signalbox_audit", "signalbox_host", "signalbox_request_change"):
@@ -203,3 +203,32 @@ def test_h6_wp8_a_request_without_approval_is_refused_by_the_tool(hermes: Any) -
     args = {"id": "resources", "name": "set_state", "args": {"id": "x/y", "state": "auto"}}
     out = json.loads(entry.handler(args, task_id="integration"))
     assert out["ok"] is False and "no person approved" in out["message"]
+
+
+def test_h6_wp7_a_tool_gate_that_hangs_blocks_the_tool_call_as_hermes_defines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0020: Hermes bounds ``pre_tool_call`` callbacks by ``plugins.hook_callback_timeout`` and fails them
+    closed. Signalbox's tool gate runs inside that callback, so a gate that hangs blocks the call."""
+    import time
+
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        "plugins:\n  enabled:\n    - signalbox\n  hook_callback_timeout: 1\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.delenv("SIGNALBOX_DATA_DIR", raising=False)
+    plugins._reset_plugin_managers_for_tests()
+    plugins.discover_plugins(force=True)
+    import hermes_signalbox.hermes as adapter
+
+    try:
+        bridge = adapter.current().core.bridge
+        monkeypatch.setattr(bridge, "dispatch_tool_gate", lambda meta: time.sleep(3) or None)
+        directive, message = plugins.get_pre_tool_call_directive("read_file", {"path": "x"})
+        assert directive == "block"
+        assert "timed out" in (message or "") or "still running" in (message or "")
+    finally:
+        plugins._reset_plugin_managers_for_tests()
+        adapter.shutdown()

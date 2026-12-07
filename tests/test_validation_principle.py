@@ -45,6 +45,6 @@ def test_the_gap_analysis_names_every_bundled_module() -> None:
         for p in (ROOT / "src" / "hermes_signalbox" / "modules").iterdir()
         if (p / "module.toml").is_file()
     )
-    assert len(modules) == 12
+    assert len(modules) == 13  # H6 WP7 adds breaker
     for module in modules:
         assert f"| {module} |" in gap, module

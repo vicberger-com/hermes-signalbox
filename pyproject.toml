@@ -79,6 +79,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM", "RUF"]
 "src/hermes_signalbox/modules/trimmer/trimmer_module.py" = ["S608"]
 "src/hermes_signalbox/modules/inbox/inbox_module.py" = ["S608"]
 "src/hermes_signalbox/modules/scanner/scanner_module.py" = ["S608"]
+"src/hermes_signalbox/modules/breaker/breaker_module.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.11"

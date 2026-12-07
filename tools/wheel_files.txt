@@ -47,6 +47,9 @@ hermes_signalbox/modkit.py
 hermes_signalbox/modules/activation/activation_module.py
 hermes_signalbox/modules/activation/module.toml
 hermes_signalbox/modules/activation/README.md
+hermes_signalbox/modules/breaker/breaker_module.py
+hermes_signalbox/modules/breaker/module.toml
+hermes_signalbox/modules/breaker/README.md
 hermes_signalbox/modules/inbox/inbox_module.py
 hermes_signalbox/modules/inbox/module.toml
 hermes_signalbox/modules/inbox/README.md

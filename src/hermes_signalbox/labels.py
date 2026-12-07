@@ -28,6 +28,7 @@ CAPABILITIES = _table({
     "hermes.delegation": ("Run sub-agents", "Hand tasks to Hermes sub-agents and choose which model they use."),
     "hermes.hooks": ("Watch and steer Hermes requests", "See Hermes events and act before a model call is made."),
     "hermes.output": ("Edit Hermes output", "Shorten or transform tool output before the model sees it."),
+    "hermes.tool_gate": ("Stop tool calls", "Block Hermes tool calls, with a stated reason, before they run."),
     "hermes.tools": ("Add Hermes tools", "Offer its own tools to the model."),
     "llm.free": ("Use free models", "Make model calls on the free pool. No spend."),
     "llm.paid": ("Use paid models", "Make model calls on paid providers. This can cost money."),

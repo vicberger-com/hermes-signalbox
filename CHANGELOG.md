@@ -4,6 +4,15 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Loop and runaway-spend circuit breakers (H6 WP7, ADR-0020): the bundled `breaker` module. When the same tool
+  fails with the same error several times in a row (`same_error_limit`, default 5), or tokens in the last minute
+  go above `tokens_per_minute` (default off), it blocks every further tool call and the next turns, with a stated
+  reason, and raises one Inbox notice; `module action breaker --action acknowledge` lifts it. Off until you
+  grant it and start it. New for module authors: the capability `hermes.tool_gate` with `ctx.hermes_tool_gate`,
+  and `post_tool_call` forwarded to modules as metadata (tool name, status, an error digest).
+
 ### Fixed
 
 - Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the

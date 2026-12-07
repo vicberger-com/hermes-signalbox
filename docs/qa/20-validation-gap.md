@@ -40,6 +40,7 @@ typing an action name or reading JSON.
 | trimmer | yes | no | yes | no | `trimmer.status` | no | no | no |
 | updates | 1 | no | yes | no | `updates.status` | no | Update state in About | no |
 | workers | 4 | no | yes | no | `workers.status` | no | Ledger action only | no |
+| breaker | added in H6 WP7 (ADR-0020), after this analysis, with all five parts from the start | | | | `breaker.status` | | `results` | `breaker` stream |
 
 The "Results over time" column is read from what the Reports and Inbox views are described to show; it was
 not checked module by module on the install. Not examined: what each status panel contains and whether it answers "was it done right"; whether each

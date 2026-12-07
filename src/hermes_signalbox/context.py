@@ -68,6 +68,7 @@ class BridgePort(Protocol):
 
     def add_hook(self, module_id: str, name: str, fn: Callable[..., Any]) -> None: ...
     def add_gate(self, module_id: str, fn: Callable[..., Any]) -> None: ...
+    def add_tool_gate(self, module_id: str, fn: Callable[..., Any]) -> None: ...
     def add_transform(self, module_id: str, kind: str, fn: Callable[..., Any]) -> None: ...
     def add_middleware(
         self, module_id: str, kind: str, fn: Callable[..., Any], fallback: Callable[..., Any] | None = None
@@ -388,6 +389,13 @@ class ModuleContext:
         ``contributes.hooks``."""
         gate = "gate:pre_llm_call"
         self._hermes_port("hermes.hooks", gate, hook=gate).add_gate(self.module_id, fn)
+
+    def hermes_tool_gate(self, fn: Callable[[dict[str, Any]], str | None]) -> None:
+        """H6 WP7 (ADR-0020): register a tool gate: ``fn(metadata) -> reason code | None`` runs before each
+        Hermes tool call; a code blocks that call with a core-written sentence. Needs ``hermes.tool_gate`` and
+        ``gate:pre_tool_call`` declared in ``contributes.hooks``."""
+        gate = "gate:pre_tool_call"
+        self._hermes_port("hermes.tool_gate", gate, hook=gate).add_tool_gate(self.module_id, fn)
 
     def hermes_transform(self, kind: str, fn: Callable[[tuple[str, ...], dict[str, Any]], Any]) -> None:
         """Shorten Hermes output (ADR-0008): ``kind`` is ``terminal_output`` or ``tool_result``;

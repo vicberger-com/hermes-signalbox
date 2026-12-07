@@ -44,7 +44,7 @@ def _events_in_code(module_id: str) -> tuple[set[str], list[str]]:
 
 
 def test_h6_wp4b_every_bundled_module_logs_something() -> None:
-    assert len(MODULES) == 12
+    assert len(MODULES) == 13  # H6 WP7 adds breaker
     silent = [m for m in MODULES if not _events_in_code(m)[0]]
     assert silent == []
 
