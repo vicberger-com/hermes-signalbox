@@ -16,3 +16,4 @@ htmlcov/
 *.dpapi
 sbom*.json
 !dashboard/dist/
+.superpowers/
