@@ -56,3 +56,27 @@ Settled in [21-h6-prework.md](21-h6-prework.md), section 4, which assigns each f
 3. Results over a period per module, and the standard each is measured against (V-9).
 4. Controls: confirmation with the stated effect (V-10); then, per operation and by recorded operator
    decision, which further operations the dashboard may perform itself.
+
+## Status after H6 (1.2.0)
+
+Each finding above was assigned a work package in [21-h6-prework.md](21-h6-prework.md); its section 6 has the
+full disposition. Checked against the code and its tests; the operator's check on a real install of the 1.2.0
+release candidate is the plan's usability gate and is still to come.
+
+| # | Closed by | How |
+|---|---|---|
+| **V-1** | WP3 #254, #255 | A screen per module (`#module=<id>`) with the five ADR-0016 sections, and a core screen |
+| **V-2** | WP3 #254, #255 | The module screen's Status section shows every panel as labelled fields and tables |
+| **V-3** | WP2 #253 | `module panel` prints through the shared formatter: labelled fields, local times, tables |
+| **V-4** | WP1 #251 | `[settings.<key>]` in every manifest; `config show --module <id>`; the screen's Configuration section |
+| **V-5** | WP1 #252, WP2 #253 | `[actions.<name>]` for every action; `module actions <id>` with the exact command; `--arg KEY=VALUE` |
+| **V-6** | WP10a #265 | The module screen's change form grants and revokes requested permissions, checked before Apply |
+| **V-7** | WP4 #256 | `audit tail --module --action --since` |
+| **V-8** | WP4 #256, WP4b #257 | `module log <id>`; every bundled module logs its main work, and its README lists the events |
+| **V-9** | WP5 #258, WP5b #268, #269 | `module results <id>`: every bundled module states a standard and reports against it |
+| **V-10** | WP3 #254, #255 | Start and Stop show the module's stated effect and act only after confirmation |
+| **V-11** | WP5 #258 | A declared read-only `readiness` action; the supervisor raises a notice when a running module cannot work |
+
+Per module: every bundled module, `breaker` included, now has declared settings shown on its screen, declared
+actions listed with their commands, its status panel on its screen, results against its standard, and a
+readable log.

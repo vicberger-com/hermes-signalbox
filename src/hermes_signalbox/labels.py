@@ -101,6 +101,7 @@ ACTIONS = _table({
     "module.delegation_refused": ("Sub-agent routing refused", "A sub-agent request was refused by a rule."),
     "module.failed": ("Module failed", "A module could not start or crashed."),
     "module.gate_blocked": ("Request blocked", "A module blocked a Hermes request by rule."),
+    "module.tool_blocked": ("Tool call blocked", "A module's tool gate stopped a Hermes tool call before it ran."),
     "module.gate_rejected": ("Block ignored", "A module tried to block a request without the right to."),
     "module.hook_failed": ("Hook failed", "A module failed while watching a Hermes event."),
     "module.hook_timeout": ("Hook too slow", "A module took too long on a Hermes event and was skipped."),

@@ -104,6 +104,7 @@ on extra features and can be granted later.
 | Module | Needed to start | Optional | Default mode |
 |---|---|---|---|
 | `activation` | `hermes.config.write`, `hermes.hooks`, `ui.panel` | | auto |
+| `breaker` | `hermes.hooks`, `hermes.tool_gate`, `notify`, `ui.panel` | | manual |
 | `inbox` | `core.read`, `ui.panel` | | auto |
 | `meter` | `hermes.hooks`, `ui.panel` | `fs.read` | auto |
 | `offload` | `net.outbound`, `ui.panel` | `process.spawn` | manual |
@@ -139,8 +140,12 @@ are complete.
 module from starting. Removing a module (`module remove`) always drops its grants; `--keep-data` keeps only its
 stored data.
 
-Module settings live in `<data_dir>/config.toml` under `[modules.<id>]`; each module README lists its keys.
-Restart the hosting process after editing them.
+Module settings live in `<data_dir>/config.toml` under `[modules.<id>]`; each module README lists its keys, and
+`config show --module <id>` prints each one with its value, default, source and meaning. Since 1.2,
+`config set --module <id> --key <key> --value <value>` (or the module screen's change form, section 5) checks
+the value against the declaration, changes only that line, keeps a backup and restarts the module with it; when
+the module does not start with the new value, the old file is put back. `change undo <id>` reverses it. If you
+edit the file by hand instead, restart the hosting process.
 
 ## 4. What the model may do
 
@@ -163,6 +168,19 @@ Hermes's approvals are bypassed (`--yolo`, `/yolo`, `approvals.mode: off`) Signa
 because then no person approves them; Hermes's smart approval does not count as a person either. A change the
 check finds risky (high or critical) is never offered for approval; apply it yourself with `--apply-anyway
 --reason`. The audit log records you as approver and the model as requester, and `change undo <id>` undoes it.
+
+**Stopping a runaway turn (since 1.2).** The `breaker` module stops a turn that keeps calling a tool that fails
+with the same error (5 times in a row by default) or that spends tokens faster than a rate you set
+(`tokens_per_minute`, off by default). It then blocks every further tool call, with a sentence that tells the
+model why, and every next turn, and raises one Inbox notice. Nothing more runs until you lift it:
+
+```bash
+hermes-signalbox module action breaker --action acknowledge
+```
+
+The model cannot lift its own stop. The breaker starts `manual` and needs its own permission,
+`hermes.tool_gate`, so it does nothing until you grant it and start it. It sees only a fingerprint of each error,
+never the error text, the tool's arguments or its output. Its README has the details.
 
 These rules apply to the Signalbox tools. A model that also has an unrestricted shell running as your user can
 do what your user can, including running `signalbox` itself; use Hermes's own command approval or sandboxing
@@ -210,10 +228,10 @@ on the module's state, then five sections:
 
 | Section | What it shows |
 |---|---|
-| Configuration | Every setting the module reads: the value in effect, its default, where it came from and what it means. A sensitive setting shows only "set" or "not set". The file to edit (`[modules.<id>]` in `config.toml`), with the command that shows the settings; a change takes effect when Hermes (or the Signalbox daemon) restarts |
+| Configuration | Every setting the module reads: the value in effect, its default, where it came from and what it means. A sensitive setting shows only "set" or "not set". Since 1.2 also the change form: a field per setting that is not sensitive, the permissions the module requests (grant or revoke) and its start mode. Each change you make is added to a pending list; **Check** shows what it does and what the check found, and nothing changes until **Apply** (see "What the page cannot do" below). The resources screen also shows its registry: the catalog and staged imports, each model with its state, the pools in order with who uses them, and the router's paid-models card; each control there adds a pending change too |
 | Controls | **Start** and **Stop** (they ask first, as in the list). Each of the module's actions with what it does and whether it changes anything. An action that only reads and needs no values has a **Run** button and shows its result here; every other action is a command for a terminal and the same command for chat, each with a **Copy** button. Permissions, updates and removal are commands too |
 | Status | The state, start mode, health, permissions and the process it runs in, then each of the module's panels as labelled fields and tables |
-| Results | What the module did over a period, measured against the standard it states: one sentence first (whether the standard is met), the standard itself, the numbers and any tables, with **24 hours**, **7 days** and **30 days** to choose (7 days at first), and the same as a command: `module results <id> --period 7d`. The router shows requests routed and not routed, with the reason for each one not routed; the meter shows responses, tokens, estimated cost and cache use per model and day. A module that does not report results yet says so |
+| Results | What the module did over a period, measured against the standard it states: one sentence first (whether the standard is met), the standard itself, the numbers and any tables, with **24 hours**, **7 days** and **30 days** to choose (7 days at first), and the same as a command: `module results <id> --period 7d`. The router shows requests routed and not routed, with the reason for each one not routed; the meter shows responses, tokens, estimated cost and cache use per model and day. Every bundled module reports results; each README states its standard and what it counts. A module that is not running says so |
 | Log and report | The newest audit records about the module (who did what, when) and the newest lines of its own log (the event and its details), each newest first, with the commands that show more: `audit tail --module <id>` and `module log <id>` |
 
 ### Signalbox core
@@ -562,6 +580,7 @@ you see.
 | `module.reloaded` | Module reloaded | A module's files were read again. |
 | `module.removed` | Module removed | A module was uninstalled. |
 | `module.rolled_back` | Update rolled back | A module was restored to its previous version. |
+| `module.tool_blocked` | Tool call blocked | A module's tool gate stopped a Hermes tool call before it ran. |
 | `module.transform_paused` | Output edits paused | A module's output edits were paused after failures. |
 | `module.update_check_failed` | Update check failed | Checking a module's update source failed. |
 | `module.update_previewed` | Update previewed | An update was staged for review; nothing was applied. |
