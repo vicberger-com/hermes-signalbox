@@ -239,3 +239,37 @@ def test_h6_wp4b_what_was_trimmed_is_logged_per_tool_when_counts_are_written(cor
     assert fields["chars_in"] > fields["chars_out"] > 0
     tr(core, "report")
     assert len(log_events(core, "trimmer")) == 1  # nothing new: nothing logged
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_trimmer_results_count_what_was_shortened_and_by_how_much(core: Core) -> None:
+    assert _results(core, "trimmer")["met"] is None
+    inst = core.manager._entry("trimmer").instance
+    text = (FIXTURES / "pytest_fail.txt").read_text(encoding="utf-8")
+    lines = tuple(trim.normalise(text).split("\n"))
+    inst.on_terminal(lines, {})
+    inst.on_terminal(lines, {})
+    answer = _results(core, "trimmer")
+    m = _measures(answer)
+    size = sum(len(line) + 1 for line in lines)
+    assert m["Outputs shortened"] == 2 and m["Characters in"] == 2 * size
+    assert 0 < m["Characters out"] < m["Characters in"]
+    assert m["Saved"] > 50 and answer["met"] is True
+    assert answer["tables"][0]["rows"][0][0] == "terminal"

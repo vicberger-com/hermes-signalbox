@@ -453,3 +453,37 @@ def test_expiry_warning_days_is_capped(tmp_path: Path) -> None:
             c.run("module", "grant", {"id": "secrets", "capability": cap}, actor="t")
         c.run("module", "activate", {"id": "secrets"}, actor="t")
         assert c.run("module", "show", {"id": "secrets"}, actor="t")["status"] == "failed"
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_secrets_results_count_rotations_and_report_what_is_past_its_date(core: Core) -> None:
+    core.run("module", "activate", {"id": "secrets"}, actor="t")
+    assert _results(core, "secrets")["met"] is None  # nothing tracked yet
+    act = {"id": "secrets", "action": "expire", "args": {"name": "api.key", "date": "2999-01-01"}}
+    core.run("module", "action", act, actor="t")
+    answer = _results(core, "secrets")
+    assert answer["met"] is True and _measures(answer)["Past their expiry date"] == 0
+    act["args"]["date"] = "2000-01-01"
+    core.run("module", "action", act, actor="t")
+    answer = _results(core, "secrets")
+    m = _measures(answer)
+    assert m["Tracked"] == 1 and m["Past their expiry date"] == 1 and m["Expiry dates set"] == 2
+    assert m["Rotated"] == 0
+    assert answer["met"] is False and "api.key" in answer["summary"]
