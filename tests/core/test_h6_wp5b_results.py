@@ -12,7 +12,8 @@ from pathlib import Path
 from hermes_signalbox.core import BUILTIN_MODULES, Core
 from hermes_signalbox.modkit import Tally
 
-REPORTING = {  # every bundled module (WP5, WP5b-1, WP5b-2)
+REPORTING = {  # every bundled module (WP5, WP5b-1, WP5b-2; WP7 breaker, built with results)
+    "breaker",
     "router",
     "meter",
     "activation",

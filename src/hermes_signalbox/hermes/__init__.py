@@ -447,6 +447,15 @@ class HermesAdapter:
     # H6 WP8 -----------------------------------------------------------------------------------------------
 
     def _approval_pre_tool_call(self, **kw: Any) -> dict[str, Any] | None:
+        """``pre_tool_call`` for every tool: first the modules' tool gates (H6 WP7, ADR-0020), whose block
+        wins; then, for the change-request tool only, the approval step (H6 WP8)."""
+        try:
+            reason = self.core.bridge.dispatch_tool_gate(kw)
+        except Exception as exc:  # a bug in the gate path must not stop every tool call (Hermes times it out)
+            self._adapter_error("pre_tool_call", exc)
+            reason = None
+        if reason:
+            return {"action": "block", "message": reason}
         if kw.get("tool_name") != APPROVAL_TOOL:
             return None
         self._turn_here()

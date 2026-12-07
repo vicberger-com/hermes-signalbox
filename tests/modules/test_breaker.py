@@ -1,11 +1,12 @@
 """H6 WP7 (#223 idea 8, #249; ADR-0020): loop and runaway-spend circuit breakers.
 
-The breaker module counts on two Hermes hooks that already fire, ``post_tool_call`` and ``post_api_request``.
-Rule 1: the same tool fails with the same error ``same_error_limit`` times in a row in one session. Rule 2: the
-tokens of the last 60 seconds go above ``tokens_per_minute``. When a rule trips, every further tool call is
-blocked (the new ``pre_tool_call`` tool gate, capability ``hermes.tool_gate``), one Inbox notice is raised, and
-every next turn is blocked (``pre_llm_call`` gate) until the operator acknowledges it. Nothing is blocked while
-the module is not running, and it is ``manual`` with a capability of its own, so it is off until granted.
+The breaker module counts on two Hermes hooks that already fire, ``post_tool_call`` and
+``post_api_request``. Rule 1: the same tool fails with the same error ``same_error_limit`` times in a row in
+one session. Rule 2: the tokens of the last 60 seconds go above ``tokens_per_minute``. When a rule trips,
+every further tool call is blocked (the new ``pre_tool_call`` tool gate, capability ``hermes.tool_gate``),
+one Inbox notice is raised, and every next turn is blocked (``pre_llm_call`` gate) until the operator
+acknowledges it. Nothing is blocked while the module is not running, and it is ``manual`` with a capability
+of its own, so it is off until granted.
 """
 
 from __future__ import annotations
@@ -66,7 +67,8 @@ def tool_error(core: Core, tool: str = "terminal", message: str = "command not f
                session: str = "s1", turn: str = "t1") -> None:  # fmt: skip
     core.bridge.dispatch_hook("post_tool_call", {
         "tool_name": tool, "status": "error", "error_type": "ToolError", "error_message": message,
-        "args": {"command": "foo --secret-arg"}, "result": "full output", "session_id": session, "turn_id": turn,
+        "args": {"command": "foo --secret-arg"}, "result": "full output",
+        "session_id": session, "turn_id": turn,
     })  # fmt: skip
 
 
@@ -95,7 +97,7 @@ def inbox(core: Core) -> list[dict[str, Any]]:
     return items
 
 
-# --- the bridge: a new observer hook and a tool gate --------------------------------------------------------
+# --- the bridge: a new observer hook and a tool gate ----------
 
 
 def test_h6_wp7_post_tool_call_reaches_modules_as_metadata_only() -> None:
@@ -118,8 +120,10 @@ def test_h6_wp7_post_tool_call_reaches_modules_as_metadata_only() -> None:
 
 
 def test_h6_wp7_the_tool_gate_needs_its_own_capability(tmp_path: Path) -> None:
-    c = start(tmp_path / "d", caps=("hermes.hooks", "notify", "ui.panel"))
+    c = start(tmp_path / "d", caps=())
     try:
+        for cap in ("hermes.hooks", "notify", "ui.panel"):
+            c.run("module", "grant", {"id": "breaker", "capability": cap}, actor="t")
         assert c.run("module", "show", {"id": "breaker"}, actor="t")["missing_grants"] == ["hermes.tool_gate"]
         with pytest.raises(SignalboxError, match=r"hermes\.tool_gate"):
             c.run("module", "activate", {"id": "breaker"}, actor="t")
@@ -148,7 +152,7 @@ def test_h6_wp7_contract_suite() -> None:
     assert report.ok, report.summary()
 
 
-# --- rule 1: the same tool error in a row ----------------------------------------------------------------
+# --- rule 1: the same tool error in a row ----------
 
 
 def test_h6_wp7_the_same_error_in_a_row_stops_tool_calls_and_the_next_turn(core: Core) -> None:
@@ -183,7 +187,7 @@ def test_h6_wp7_sessions_are_counted_apart(core: Core) -> None:
     assert tool_gate(core) is None
 
 
-# --- rule 2: tokens per minute ---------------------------------------------------------------------------
+# --- rule 2: tokens per minute ----------
 
 
 def test_h6_wp7_tokens_over_the_limit_in_a_minute_stop_tool_calls(core: Core) -> None:
@@ -216,7 +220,7 @@ def test_h6_wp7_a_zero_limit_turns_a_rule_off(tmp_path: Path) -> None:
         c.close()
 
 
-# --- acknowledging, status, results, log -----------------------------------------------------------------
+# --- acknowledging, status, results, log ----------
 
 
 def test_h6_wp7_acknowledging_lets_tool_calls_and_turns_run_again(core: Core) -> None:

@@ -86,7 +86,7 @@ def test_h5_wp5_install_commands_name_the_repository_as_it_is_called_now() -> No
 
 def test_h5_wp5_every_bundled_module_links_to_its_documentation_in_this_repository() -> None:
     manifests = sorted(MODULES.glob("*/module.toml"))
-    assert len(manifests) == 12
+    assert len(manifests) == 13  # H6 WP7 adds breaker
     for path in manifests:
         module = tomllib.loads(path.read_text(encoding="utf-8"))["module"]
         readme = f"src/hermes_signalbox/modules/{path.parent.name}/README.md"

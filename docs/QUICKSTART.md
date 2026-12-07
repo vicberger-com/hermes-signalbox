@@ -49,6 +49,10 @@ hermes -p default signalbox module grant workers --capability schedule
 hermes -p default signalbox module grant workers --capability ui.panel
 
 # Modules you start yourself (step 4)
+hermes -p default signalbox module grant breaker --capability hermes.hooks
+hermes -p default signalbox module grant breaker --capability hermes.tool_gate
+hermes -p default signalbox module grant breaker --capability notify
+hermes -p default signalbox module grant breaker --capability ui.panel
 hermes -p default signalbox module grant offload --capability net.outbound
 hermes -p default signalbox module grant offload --capability ui.panel
 hermes -p default signalbox module grant scanner --capability process.spawn

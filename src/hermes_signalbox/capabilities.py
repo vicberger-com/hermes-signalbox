@@ -26,7 +26,7 @@ from hermes_signalbox.manifest import Manifest
 CAPABILITIES: frozenset[str] = frozenset({
     "fs.read", "fs.write", "net.outbound", "secrets.read", "process.spawn",
     "hermes.hooks", "hermes.tools", "hermes.config.write", "hermes.delegation", "hermes.output",
-    "llm.free", "llm.paid", "ui.panel", "schedule", "notify", "core.read",
+    "hermes.tool_gate", "llm.free", "llm.paid", "ui.panel", "schedule", "notify", "core.read",
 })  # fmt: skip
 
 CORE_ACTOR = "core"

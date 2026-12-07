@@ -161,7 +161,7 @@ def test_h6_wp1_e_declared_defaults_and_ranges_match_the_code(module: str) -> No
 
 
 def test_h6_wp1_f_every_bundled_module_is_checked() -> None:
-    assert len(BUNDLED) == 12
+    assert len(BUNDLED) == 13  # H6 WP7 adds breaker
     assert sum(len(_declared(m)) for m in BUNDLED) >= 30  # the settings counted in the H6 inventory
 
 
