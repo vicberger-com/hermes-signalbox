@@ -13,6 +13,12 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   grant it and start it. New for module authors: the capability `hermes.tool_gate` with `ctx.hermes_tool_gate`,
   and `post_tool_call` forwarded to modules as metadata (tool name, status, an error digest).
 
+### Documentation
+
+- H6 WP6: the user guide, the reference, the core module notes and the module catalog cover what 1.2 adds
+  (the breaker, the tool gate, the dashboard's change form and registry, results for every module); the
+  validation gap analysis now shows which change closed each finding.
+
 ### Fixed
 
 - Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the

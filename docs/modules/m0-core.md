@@ -346,6 +346,11 @@ secrets, state and audit) given only the M0 diff and the threat table, then tria
   (`gate:pre_llm_call` declared; blocks a turn with a prefixed reason; fails open).
 - ADR-0007: `ctx.hermes_delegation(route, roles)` (`hermes.delegation`; one module); Hermes backend `signalbox`.
 - ADR-0008: `ctx.hermes_transform(kind, fn)` (`hermes.output`; returns kept line ranges; core rebuilds).
+- ADR-0020 (1.2): `ctx.hermes_tool_gate(fn)` (`hermes.tool_gate`, `gate:pre_tool_call` declared): `fn(metadata)`
+  returns a reason code or None before each Hermes tool call; a code blocks the call with a core-written
+  sentence and `module.tool_blocked`. A gate that raises does not block; Hermes fails the whole `pre_tool_call`
+  callback closed on its timeout. `post_tool_call` reaches modules with `hermes.hooks` as metadata: `tool_name`,
+  `status` and, on an error, `error_sha` (a digest; never the error text, the arguments or the output).
 - ADR-0009: `ctx.notify.send(severity, title, detail)` (`notify`); `report show`; dashboard tab via the control API.
 - ADR-0010: `ctx.net.request(...)` (`net.outbound`; manifest `net_hosts`; bare host = any port).
 - ADR-0011: `module preview`, `module check_updates`, update `digest`/`accept_wider`, manifest `[update] channel`, `CoreView.update_checks()`.

@@ -112,7 +112,7 @@ payload alone, so the same data always gives the same text.
 | `module health` | `id`, `--probe` (optional) | Run a module's health check. A check that raises stops the module (fails closed); with `--probe` it is only reported, which is how the dashboard reads health (#242 A-7). | yes | yes |
 | `module list` |  | List every discovered module with status, mode and capabilities. | yes | yes |
 | `module log` | `id`, `--stream` (optional), `--n` (optional), `--since` (optional) | Show a module's own log records, oldest first, with the time, the event and its fields as labelled words (1.2). Reads only the log streams the module declares (`<stream>.jsonl` and the rotated `<stream>.1.jsonl` in the data directory's `logs` folder) and only records Signalbox wrote for that module; anything there that is not a regular file is refused. `--n` (default 50) keeps the newest. No running module needed. |  | yes |
-| `module results` | `id`, `--period` (optional) | What a module did over a period, measured against the standard it states in its manifest (1.2, ADR-0018): one sentence first (with whether the standard is met), then the standard, the numbers and any tables. `--period` is a length back from now, `1h` to `90d` (default `7d`). Says plainly when the module does not report results yet or is not running. In 1.2 the router (routed and not routed, with each reason) and the meter (responses, tokens, cost, and cache use per model and day) report results, and so do the other ten bundled modules (each module's README, section Results, states its standard and what it counts). |  | yes |
+| `module results` | `id`, `--period` (optional) | What a module did over a period, measured against the standard it states in its manifest (1.2, ADR-0018): one sentence first (with whether the standard is met), then the standard, the numbers and any tables. `--period` is a length back from now, `1h` to `90d` (default `7d`). Says plainly when the module does not report results yet or is not running. In 1.2 the router (routed and not routed, with each reason) and the meter (responses, tokens, cost, and cache use per model and day) report results, and so does every other bundled module (each module's README, section Results, states its standard and what it counts). |  | yes |
 | `module mode` | `id`, `--mode` | Set activation mode: manual, auto or disabled. |  | yes |
 | `module panel` | `id`, `--panel` | Show one of a running module's panels: a summary line, labelled fields (times in local time, yes or no, lists as words) and a table for each list of records. `--json` gives the data as the module returned it. | yes | yes |
 | `module preview` | `id`, `--ref` | Stage a commit without applying it: SBOM delta, patch notes and tree digest. |  |  |
@@ -151,7 +151,7 @@ Writes are refused for requests that do not come from the dashboard page itself.
 | `POST /inbox/{id}/ack`, `/inbox/ack_all` | Acknowledge one notice or all open ones |
 | `GET /panel/{id}/{panel}` | A module's panel data |
 
-Grants, installs, updates, removal and settings are not served: use the command line or `/signalbox` in a chat.
+Since 1.2 settings, grants of requested permissions and module actions that change state are served, only through `POST /change/check` and `/change/apply`. Installs, updates, removal, sensitive settings and grants a manifest does not request are not served: use the command line or `/signalbox` in a chat.
 
 ## Hermes tools and command
 
@@ -161,6 +161,7 @@ Grants, installs, updates, removal and settings are not served: use the command 
 | `signalbox_audit` | `action`: verify, tail; `n` | |
 | `signalbox_host` | none | Host profile |
 | `signalbox_request_change` | `id`, `name`, `args` | Since 1.2. Asks for one module action that changes state. A `pre_tool_call` hook checks it on the change path and hands it to Hermes's approval prompt (module, action and its meaning, every argument, the check's findings), with a fresh rule key per call; it runs only after a person answers once, session or always for that call, with exactly those arguments, within 15 minutes. Blocked before the prompt: approvals bypassed or not known to be on, a read-only action, a request that cannot be checked, a high or critical finding. Audited as actor `hermes-approved` (`requested_by` hermes, `approved_by` the user) |
+| (tool gate) | | Since 1.2 (ADR-0020). Not a tool: Signalbox's `pre_tool_call` callback first asks every running module with `hermes.tool_gate` (the bundled `breaker`) whether the tool call may run. A block reaches the model as "This tool call was stopped by the <module> module (<reason>)", is audited as `module.tool_blocked`, and wins over the approval step above |
 | `/signalbox <noun> <verb> [args]` | as the CLI, `key=value` arguments; `json=true` for the payload | Runs as the operator (`user` actor); replies in Markdown |
 
 ## Core settings (`<data_dir>/config.toml`)
@@ -179,13 +180,14 @@ Grants, installs, updates, removal and settings are not served: use the command 
 
 Core actions (detail values are redacted before writing):
 
-`api.start_failed`, `audit.acknowledged`, `audit.verify_failed`, `change.applied`, `change.refused`, `core.hosting_acquired`, `core.migrated`, `core.not_hosting`, `core.tick_failed`, `event.depth_exceeded`, `event.handler_failed`, `fs.read`, `fs.read_failed`, `hermes.config.rollback`, `hermes.config.write`, `module.action`, `module.activated`, `module.auto_skipped`, `module.deactivate_failed`, `module.deactivated`, `module.delegation_failed`, `module.delegation_refused`, `module.failed`, `module.gate_blocked`, `module.gate_rejected`, `module.hook_failed`, `module.hook_timeout`, `module.job_skipped`, `module.job_timeout`, `module.middleware_rejected`, `module.mode_changed`, `module.notify`, `module.rejected`, `module.reloaded`, `module.removed`, `module.rolled_back`, `module.transform_paused`, `module.update_check_failed`, `module.update_previewed`, `module.update_rejected`, `module.updated`, `module.verified`, `net.request`, `policy.denied`, `policy.grant_refused`, `policy.granted`, `policy.grants_removed`, `policy.revoked`, `process.spawned`, `secret.backend_added`, `secret.backend_removed`, `secret.leak_blocked`, `secret.unavailable`, `secret.used`, `trigger.failed`.
+`api.start_failed`, `audit.acknowledged`, `audit.verify_failed`, `change.applied`, `change.refused`, `core.hosting_acquired`, `core.migrated`, `core.not_hosting`, `core.tick_failed`, `event.depth_exceeded`, `event.handler_failed`, `fs.read`, `fs.read_failed`, `hermes.config.rollback`, `hermes.config.write`, `module.action`, `module.activated`, `module.auto_skipped`, `module.deactivate_failed`, `module.deactivated`, `module.delegation_failed`, `module.delegation_refused`, `module.failed`, `module.gate_blocked`, `module.gate_rejected`, `module.hook_failed`, `module.hook_timeout`, `module.job_skipped`, `module.job_timeout`, `module.middleware_rejected`, `module.mode_changed`, `module.notify`, `module.rejected`, `module.reloaded`, `module.removed`, `module.rolled_back`, `module.tool_blocked`, `module.transform_paused`, `module.update_check_failed`, `module.update_previewed`, `module.update_rejected`, `module.updated`, `module.verified`, `net.request`, `policy.denied`, `policy.grant_refused`, `policy.granted`, `policy.grants_removed`, `policy.revoked`, `process.spawned`, `secret.backend_added`, `secret.backend_removed`, `secret.leak_blocked`, `secret.unavailable`, `secret.used`, `trigger.failed`.
 
 Module actions are recorded as `module.<id>.<name>`:
 
 | Module | Actions |
 |---|---|
 | `activation` | `module.activation.drift`, `module.activation.expired`, `module.activation.preset_add`, `module.activation.preset_remove` |
+| `breaker` | `module.breaker.acknowledged`, `module.breaker.tripped` |
 | `inbox` | `module.inbox.ack_all` |
 | `meter` | `module.meter.quota_add`, `module.meter.quota_remove`, `module.meter.threshold` |
 | `offload` | `module.offload.offload` |
