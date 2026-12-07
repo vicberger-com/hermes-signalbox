@@ -317,3 +317,48 @@ def test_h6_wp4b_notices_and_acknowledgements_are_logged_without_their_text(core
         ("acked_all", {"count": 0}),
     ]
     assert "Disk" not in json.dumps(events) and "detail text" not in json.dumps(events)
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_inbox_results_count_what_arrived_what_is_open_and_what_was_dropped(core: Core) -> None:
+    assert _results(core, "inbox")["met"] is None  # nothing arrived: nothing to judge
+    core.bus.publish("supervisor", "supervisor.alert", {"key": "audit:chain", "severity": "critical"})
+    core.bus.publish("meter", "meter.threshold", {"quota": "day"})
+    core.bus.publish("meter", "meter.threshold", {"quota": "week"})
+    quota = next(i for i in ib(core, "list")["items"] if i["type"] == "meter.threshold")
+    ib(core, "ack", id=quota["id"])
+    answer = _results(core, "inbox")
+    m = _measures(answer)
+    assert m["Notices arrived"] == 3 and m["Still open"] == 2 and m["Acknowledged"] == 1
+    assert m["Open and high or critical"] == 1 and m["Dropped to stay within the limit"] == 0
+    assert answer["met"] is True
+    assert answer["summary"].startswith("3 notices arrived")
+    assert answer["standard"]
+    rows = {r[0]: r[1:] for r in answer["tables"][0]["rows"]}
+    assert rows["critical"] == [1, 1] and rows["medium"] == [2, 1]
+
+
+def test_h6_wp5b_inbox_results_say_when_notices_were_dropped(core: Core) -> None:
+    core.manager._entry("inbox").instance.on_event.__globals__["KEEP"] = 2
+    for i in range(4):
+        core.bus.publish("meter", "meter.threshold", {"quota": f"q{i}"})
+    answer = _results(core, "inbox")
+    assert _measures(answer)["Dropped to stay within the limit"] == 2
+    assert answer["met"] is False and "dropped" in answer["summary"]

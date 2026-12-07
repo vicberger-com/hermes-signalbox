@@ -336,3 +336,42 @@ def test_h6_wp4b_applying_restoring_and_undoing_a_preset_is_logged(
     assert [e for e, _ in events] == ["preset_applied", "preset_restored", "undone"]
     assert events[0][1] == {"preset": "coding", "disabled": out["disabled"], "refused": 0, "ttl_minutes": 5}
     assert events[1][1]["preset"] == "coding" and events[2][1] == {"backup": out["backup"]}
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_activation_results_count_presets_and_flag_one_that_did_not_end_on_time(
+    core: Core, clock: Clock
+) -> None:
+    assert _results(core, "activation")["met"] is None
+    act(core, "preset_add", name="lean", disable="category:creative")
+    act(core, "apply", name="lean", ttl_minutes=10)
+    clock.now += 11 * 60
+    core.manager._entry("activation").instance.on_turn({})  # the next turn ends it
+    act(core, "apply", name="lean")
+    act(core, "restore")
+    answer = _results(core, "activation")
+    m = _measures(answer)
+    assert m["Presets applied"] == 2 and m["Ended at their time"] == 1 and m["Ended by hand"] == 1
+    assert m["Overdue now"] == 0 and answer["met"] is True
+    act(core, "apply", name="lean", ttl_minutes=1)
+    clock.now += 30 * 60  # no turn since: still applied, past its end
+    answer = _results(core, "activation")
+    assert _measures(answer)["Overdue now"] == 1 and answer["met"] is False
+    assert "lean" in answer["summary"]

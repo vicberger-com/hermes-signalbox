@@ -17,6 +17,7 @@ import time
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.modkit import Tally, plural, results_answer
 
 
 class UpdatesModule:
@@ -38,6 +39,10 @@ class UpdatesModule:
             raise SignalboxError("[modules.updates] interval_hours must be an integer from 1 to 168")
         ctx.register_action("report", self.report, params={}, read_only=True)
         ctx.register_action("check_now", self.check_now, params={}, read_only=False)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("updates.status", self.report)
         ctx.schedule.every("check", hours * 3600, self.check_now)
         self.ctx = ctx
@@ -77,6 +82,7 @@ class UpdatesModule:
             if key in self._announced:
                 continue
             self._announced.add(key)
+            self.tally.add("announced", str(row["id"])[:64])
             ctx.log("updates", "update_available", module=str(row["id"]), channel=str(row.get("channel", "")),
                     commit=key[1][:12])  # fmt: skip
             if ctx.has("notify"):
@@ -84,5 +90,45 @@ class UpdatesModule:
         with self._lock:
             self._last = {"checked_at": int(time.time()), "modules": rows}
         ctx.audit("checked", modules=str(len(rows)), available=str(available), errors=str(errors))
+        self.tally.add("checked")
+        if errors:
+            self.tally.add("checked_with_error")
         ctx.log("updates", "checked", modules=len(rows), available=available, errors=errors)
         return {"modules": len(rows), "available": available, "errors": errors}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): the update checks over the period, those with an error, and the updates
+        announced. The standard is met when every check ran without an error."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        checks, failed = Tally.total(counts, "checked"), Tally.total(counts, "checked_with_error")
+        announced = Tally.keys(counts, "announced")
+        n_announced = sum(announced.values())
+        if not checks:
+            summary = "No update check ran in this period."
+        else:
+            summary = (
+                f"{plural(checks, 'check')} ran, {failed} with an error; "
+                f"{plural(n_announced, 'update')} announced."
+            )
+            if failed:
+                summary += " A check with an error leaves some modules unchecked; see module log updates."
+        return results_answer(
+            summary,
+            None if not checks else failed == 0,
+            [
+                ("Checks", checks, ""),
+                ("Checks with an error", failed, ""),
+                ("Updates announced", n_announced, ""),
+            ],
+            [
+                {
+                    "title": "Updates announced",
+                    "columns": ["Module", "Times"],
+                    "rows": [[k, v] for k, v in sorted(announced.items())],
+                }
+            ]
+            if announced
+            else None,
+        )

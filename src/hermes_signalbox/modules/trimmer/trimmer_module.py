@@ -27,7 +27,7 @@ from functools import partial
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import int_setting
+from hermes_signalbox.modkit import Tally, int_setting, plural, results_answer
 
 _DIGITS = re.compile(r"\d+")
 # Only progress-shaped lines collapse when their numbers differ; other lines collapse only when identical,
@@ -105,6 +105,10 @@ class TrimmerModule:
         )
         ctx.register_action("report", self.report, params={}, read_only=True)
         ctx.register_action("preview", self.preview, params={"text": str}, read_only=False)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("trimmer.status", self.report)
         self.ctx = ctx
         ctx.hermes_transform("terminal_output", self.on_terminal)
@@ -156,6 +160,9 @@ class TrimmerModule:
                 "chars_out = chars_out + excluded.chars_out",
                 (tool, calls, chars_in, chars_out),
             )
+            self.tally.add("shortened", tool, calls)  # H6 WP5b
+            self.tally.add("chars_in", tool, chars_in)
+            self.tally.add("chars_out", tool, chars_out)
             # H6 WP4b: what was trimmed since the last write, per tool; counts only, never the text
             self.ctx.log("trimmer", "trimmed", tool=tool, calls=calls, chars_in=chars_in, chars_out=chars_out)
 
@@ -190,3 +197,51 @@ class TrimmerModule:
         )
         result = out if out is not None else "\n".join(lines)
         return {"chars_in": len(text), "chars_out": len(result), "text": result}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): the outputs shortened over the period, per tool, and the characters saved.
+        Nothing here can fail in a way the counts would show, so the standard is met whenever it worked."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        self.flush()
+        counts = self.tally.between(since, until)
+        calls, cin, cout = (Tally.keys(counts, e) for e in ("shortened", "chars_in", "chars_out"))
+        n, total_in, total_out = sum(calls.values()), sum(cin.values()), sum(cout.values())
+        saved = round(100 * (total_in - total_out) / total_in, 1) if total_in else 0.0
+        if not n:
+            summary = "No output was shortened in this period."
+        else:
+            summary = (
+                f"Shortened {plural(n, 'output')}: {total_in:,} characters became {total_out:,} "
+                f"({saved} % saved)."
+            )
+        rows = [
+            [
+                tool,
+                calls[tool],
+                cin.get(tool, 0),
+                cout.get(tool, 0),
+                round(100 * (cin.get(tool, 0) - cout.get(tool, 0)) / cin[tool], 1) if cin.get(tool) else 0.0,
+            ]
+            for tool in sorted(calls)
+        ]
+        return results_answer(
+            summary,
+            None if not n else True,
+            [
+                ("Outputs shortened", n, ""),
+                ("Characters in", total_in, ""),
+                ("Characters out", total_out, ""),
+                ("Saved", saved, "%"),
+            ],
+            [
+                {
+                    "title": "By tool",
+                    "columns": ["Tool", "Outputs", "Characters in", "Characters out", "Saved %"],
+                    "rows": rows,
+                }
+            ],
+            "Counted by whole days in UTC, when the trimmer writes its counts. Output shorter than "
+            "min_chars, "
+            "and tools not listed, are not shortened and not counted.",
+        )

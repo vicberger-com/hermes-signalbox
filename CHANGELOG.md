@@ -58,6 +58,12 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
   missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
   cleared cool-down cannot be put back, and the result says so.
+- Results and a stated standard for five more bundled modules (H6 WP5b part 1, ADR-0018): activation (presets
+  applied, how each ended, one past its end time), inbox (notices that arrived, still open, dropped), secrets
+  (rotations, expiry dates set, secrets past or near their date), trimmer (outputs shortened and characters
+  saved, per tool) and updates (checks, checks with an error, updates announced). `module results <id>` and the
+  Results section on each module's screen show them. Counts are kept per UTC day in each module's own state (the
+  shared `modkit.Tally`, at most 100 days).
 - A module change the model asks for, approved in Hermes's own prompt (H6 WP8, ADR-0019). New model tool
   `signalbox_request_change` (module, action, arguments). Signalbox checks the change first and hands it to
   Hermes's approval prompt, which shows the module, the action and its meaning, every argument and the check's

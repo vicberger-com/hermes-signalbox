@@ -181,7 +181,7 @@ def test_h6_wp5_each_bundled_readme_states_the_standard_its_manifest_declares() 
                 readme = " ".join((d / "README.md").read_text(encoding="utf-8").split())
                 assert f"## Results (`module results {d.name}`) Standard: {standard}" in readme, d.name
                 assert "results" in doc["actions"] and doc["actions"]["results"]["changes_state"] is False
-    assert sorted(declared) == ["meter", "router"]  # WP5b adds the other ten
+    assert {"meter", "router"} <= set(declared)  # WP5b adds the other ten (test_h6_wp5b_results)
 
 
 def test_h6_wp5_the_text_answer_leads_with_the_summary_and_states_the_standard(core: Core) -> None:

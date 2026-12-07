@@ -126,3 +126,37 @@ def test_rights_and_settings(setup: tuple[Core, Heads], tmp_path: Path) -> None:
             assert c.run("module", "show", {"id": "updates"}, actor="t")["status"] == "failed"
         finally:
             c.close()
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_updates_results_count_checks_errors_and_announcements(
+    setup: tuple[Core, Heads], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, heads = setup
+    monkeypatch.setattr("hermes_signalbox.updates.CHECK_MIN_SECONDS", 0.0)
+    assert _results(core, "updates")["met"] is None
+    act = {"id": "updates", "action": "check_now", "args": {}}
+    core.run("module", "action", act, actor="t")  # channel unknown: an error
+    heads.heads[(URL, "stable")] = NEW
+    core.manager._entry("updates").instance.check_now()
+    answer = _results(core, "updates")
+    m = _measures(answer)
+    assert m["Checks"] == 2 and m["Checks with an error"] == 1 and m["Updates announced"] == 1
+    assert answer["met"] is False and "error" in answer["summary"]

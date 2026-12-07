@@ -18,7 +18,7 @@ request = ["hermes.output", "ui.panel"]
 
 [contributes]
 hooks = ["transform:terminal_output", "transform:tool_result"]
-commands = ["report", "preview"]
+commands = ["report", "preview", "results"]
 panels = ["trimmer.status"]
 log_streams = ["trimmer"]
 
@@ -72,3 +72,13 @@ meaning = "Lines kept from the end of a long output."
 type = "list"
 default = []
 meaning = "Tools whose results may be trimmed besides terminal output; file-writing tools cannot be listed."
+
+[actions.results]
+meaning = "Outputs shortened over the period, per tool, and the characters saved."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Long tool output is shortened before the model reads it, keeping its start, its end and every line that must stay."
