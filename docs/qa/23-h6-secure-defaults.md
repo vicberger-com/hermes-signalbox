@@ -1,7 +1,7 @@
 # H6 WP9: secure defaults review
 
 DESIGN section 4, principle 1: start secure and turn down. This lists every setting and capability default of
-the core and the 12 bundled modules, and says whether each is the safe choice. A default that is not is either
+the core and the bundled modules (12, and since H6 WP7 also `breaker`), and says whether each is the safe choice. A default that is not is either
 changed or kept by a recorded operator decision with the reason (acceptance item "Secure defaults",
 `21-h6-prework.md`).
 
@@ -18,6 +18,7 @@ read from.
 | A module without its required grants | cannot start | yes | `lifecycle.py` activate (`missing`) |
 | The model (`hermes` actor) | read-only operations only (`MODEL_OPS`); cannot give consent to a change | yes | `core.py` `run`, `changes.py` `split_consent` |
 | A change on any surface | checked first; high needs "apply anyway" with a reason; critical refused | yes | `changes.py` |
+| A tool gate that raises or answers in another form (WP7) | does not block the tool call; audited (`module.gate_rejected` or a bridge error). A gate that hangs blocks it: Hermes fails `pre_tool_call` closed on its timeout | decision (item 5) | `bridge.py` `dispatch_tool_gate`; `hermes/__init__.py` `_approval_pre_tool_call` |
 | A check that cannot run | counts as high, never as passed | yes | `changes.py` `check_failed` |
 | A held check (dashboard Check, then Apply) | used once, for 15 minutes, refused if the change or the state moved | yes | `changes.py` `_take`, `_apply_checked` |
 | A warning on a typed command | applies at once and is printed (ADR-0019, informed consent) | decision | ADR-0019 |
@@ -38,6 +39,7 @@ read from.
 | trimmer | manual | `hermes.output`, `ui.panel` | `tools = []` (terminal output only) | yes |
 | updates | manual | `schedule`, `core.read`, `ui.panel`; `notify` optional | checks only; nothing is applied | yes |
 | workers | auto | `hermes.hooks`, `hermes.delegation`, `schedule`, `ui.panel`; `llm.paid` optional | `default_role = ""` | yes |
+| breaker (WP7) | manual | `hermes.hooks`, `hermes.tool_gate`, `notify`, `ui.panel`; none granted | `same_error_limit = 5`; `tokens_per_minute = 0` (off: no rate suits every install); a stop lasts until the operator acknowledges it, and the model cannot | yes: it only ever stops work, and it is off until granted and started |
 
 "auto" starts a module at load only once its required capabilities are granted; nothing is granted at
 install, so every module starts after the operator's own grant.
@@ -52,6 +54,11 @@ install, so every module starts after the operator's own grant.
    runs; the scanner is manual and scans nothing until targets are set.
 4. **A warning on a typed command applies at once.** ADR-0019 shows it and raises an Inbox notice; the
    dashboard shows it before Apply.
+5. **A tool gate that fails does not block (WP7, added 2026-12-06).** When a module's tool gate raises an
+   error, the tool call runs, and the error is audited. Blocking instead would let one module with a bug stop
+   every tool call of every session. A gate that hangs still blocks, because Hermes fails `pre_tool_call`
+   closed on its timeout. The turn gate (ADR-0006) has worked the same way since 1.0. Recommended: keep it.
+   Still to decide.
 
 Decisions (operator, 2026-12-06, Q-SY-H6-SD-1): all four kept as they are.
 
