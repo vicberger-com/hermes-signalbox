@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.modkit import Tally, plural, results_answer
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 KEEP = 1000
@@ -75,6 +76,10 @@ class InboxModule:
         for name, params in actions.items():
             ctx.register_action(name, getattr(self, name), params=params, read_only=False)
         ctx.register_panel("inbox.status", self.status)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         self.ctx = ctx
         for event_type in SOURCES:
             ctx.subscribe(event_type, self.on_event)
@@ -134,6 +139,8 @@ class InboxModule:
                     f"ORDER BY state = 'open', {rank}, at LIMIT ?)"
                 )
                 self.ctx.state.execute(sql, (count - KEEP,))
+                self.tally.add("dropped", n=count - KEEP)
+            self.tally.add("notice", str(severity))
         # H6 WP4b: what arrived, never its title or detail (the notice itself is in the Inbox)
         self.ctx.log("inbox", "notice", type=event_type[:64], severity=severity, module=module)
 
@@ -155,6 +162,7 @@ class InboxModule:
             if not found:
                 raise SignalboxError("no such notification")
             self.ctx.state.execute(f"UPDATE {self._t()} SET state = 'acked' WHERE id = ?", (id[:32],))  # nosec B608
+        self.tally.add("acked")
         self.ctx.log("inbox", "acked", id=id[:32])
         return {"acked": id[:32]}
 
@@ -162,6 +170,8 @@ class InboxModule:
         with self._lock:
             n = self._count("open")
             self.ctx.state.execute(f"UPDATE {self._t()} SET state = 'acked' WHERE state = 'open'")  # nosec B608
+        if n:
+            self.tally.add("acked", n=n)
         self.ctx.audit("ack_all", count=str(n))
         self.ctx.log("inbox", "acked_all", count=n)
         return {"acked": n}
@@ -169,3 +179,49 @@ class InboxModule:
     def status(self) -> dict[str, Any]:
         sql = f"SELECT severity, count(*) FROM {self._t()} WHERE state = 'open' GROUP BY severity"  # nosec B608
         return {"open": dict(self.ctx.state.execute(sql)), "latest": self.list("open", 20)["items"]}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): notices that arrived over the period by severity, how many are still open, and
+        how many were dropped to stay within ``KEEP``. The standard is met when none was dropped."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        arrived = Tally.keys(counts, "notice")
+        n, dropped, acked = (
+            sum(arrived.values()),
+            Tally.total(counts, "dropped"),
+            Tally.total(counts, "acked"),
+        )
+        sql = (
+            f"SELECT severity, count(*) FROM {self._t()} WHERE state = 'open' AND at >= ? AND at < ? "  # nosec B608
+            "GROUP BY severity"
+        )
+        open_by = {str(s): int(c) for s, c in self.ctx.state.execute(sql, Tally.span(since, until))}
+        still_open = sum(open_by.values())
+        serious = open_by.get("high", 0) + open_by.get("critical", 0)
+        if not n:
+            summary = "No notices arrived in this period."
+        else:
+            summary = (
+                f"{plural(n, 'notice')} arrived: {still_open} still open ({serious} high or critical), "
+                f"{acked} acknowledged."
+            )
+            if dropped:
+                summary += (
+                    f" {plural(dropped, 'notice was', 'notices were')} dropped to stay within the "
+                    f"{KEEP} the Inbox keeps."
+                )
+        rows = [[s, arrived.get(s, 0), open_by.get(s, 0)] for s in reversed(SEVERITIES) if arrived.get(s)]
+        return results_answer(
+            summary,
+            None if not n else dropped == 0,
+            [
+                ("Notices arrived", n, ""),
+                ("Still open", still_open, ""),
+                ("Acknowledged", acked, ""),
+                ("Open and high or critical", serious, ""),
+                ("Dropped to stay within the limit", dropped, ""),
+            ],
+            [{"title": "By severity", "columns": ["Severity", "Arrived", "Still open"], "rows": rows}],
+            "Counted by whole days in UTC. Notices below min_severity are not collected, so not counted.",
+        )

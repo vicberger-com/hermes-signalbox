@@ -128,7 +128,7 @@ def test_rights_and_settings(setup: tuple[Core, Heads], tmp_path: Path) -> None:
             c.close()
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:
@@ -146,8 +146,11 @@ def _measures(answer: dict[str, Any]) -> dict[str, Any]:
     return {m["label"]: m["value"] for m in answer["measures"]}
 
 
-def test_h6_wp5b_updates_results_count_checks_errors_and_announcements(setup: tuple[Core, Heads]) -> None:
+def test_h6_wp5b_updates_results_count_checks_errors_and_announcements(
+    setup: tuple[Core, Heads], monkeypatch: pytest.MonkeyPatch
+) -> None:
     core, heads = setup
+    monkeypatch.setattr("hermes_signalbox.updates.CHECK_MIN_SECONDS", 0.0)
     assert _results(core, "updates")["met"] is None
     act = {"id": "updates", "action": "check_now", "args": {}}
     core.run("module", "action", act, actor="t")  # channel unknown: an error

@@ -338,7 +338,7 @@ def test_h6_wp4b_applying_restoring_and_undoing_a_preset_is_logged(
     assert events[1][1]["preset"] == "coding" and events[2][1] == {"backup": out["backup"]}
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:
@@ -360,7 +360,7 @@ def test_h6_wp5b_activation_results_count_presets_and_flag_one_that_did_not_end_
     core: Core, clock: Clock
 ) -> None:
     assert _results(core, "activation")["met"] is None
-    act(core, "preset_add", name="lean", disable="creative/*")
+    act(core, "preset_add", name="lean", disable="category:creative")
     act(core, "apply", name="lean", ttl_minutes=10)
     clock.now += 11 * 60
     core.manager._entry("activation").instance.on_turn({})  # the next turn ends it

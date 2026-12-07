@@ -18,6 +18,12 @@ Updates containing compiled Python files (`__pycache__`, `.pyc`, `.pyo`) or `.pt
 would run without appearing in the reviewed source. Checks run at most one at a time, and modules with
 `core.read` get a cached result (at most one fresh check a minute).
 
+## Results (`module results updates`)
+
+Standard: Every installed module with an update source is checked on schedule, and each available update is announced once.
+
+`results` counts the checks that ran over the period, those that ended with an error (a module left unchecked), and the updates announced, per module. The standard is met when every check ran without an error.
+
 ## Log (`module log updates`)
 
 Stream `updates`.

@@ -18,7 +18,7 @@ optional = ["notify"]
 request = ["schedule", "core.read", "notify", "ui.panel"]
 
 [contributes]
-commands = ["report", "check_now"]
+commands = ["report", "check_now", "results"]
 panels = ["updates.status"]
 log_streams = ["updates"]
 
@@ -45,3 +45,13 @@ default = 24
 minimum = 1
 maximum = 168
 meaning = "Hours between update checks."
+
+[actions.results]
+meaning = "Update checks over the period, those with an error, and the updates announced."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every installed module with an update source is checked on schedule, and each available update is announced once."

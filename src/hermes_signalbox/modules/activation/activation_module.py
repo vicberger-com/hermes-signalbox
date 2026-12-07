@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables
+from hermes_signalbox.modkit import StateTables, Tally, plural, results_answer
 
 KEY = "skills.disabled"
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
@@ -86,7 +86,7 @@ class ActivationModule(StateTables):
             [("slot", text), ("preset", text), ("baseline", text), ("until", "REAL"), ("applied_at", "REAL")],
             primary_key=["slot"],
         )
-        read_only = {"inventory", "presets", "benchmark", "history"}
+        read_only = {"inventory", "presets", "benchmark", "history", "results"}
         params: dict[str, dict[str, type]] = {
             "inventory": {"category": str},
             "presets": {},
@@ -97,7 +97,9 @@ class ActivationModule(StateTables):
             "apply": {"name": str, "ttl_minutes": int},
             "restore": {},
             "undo": {"backup": str},
+            "results": {"since": int, "until": int},  # H6 WP5b
         }
+        self.tally = Tally(ctx.state)
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
         ctx.register_panel("activation.status", self.status)
@@ -171,6 +173,7 @@ class ActivationModule(StateTables):
         if active and active["until"] and self.clock() >= active["until"]:
             self._undo_preset(active, actor="activation:ttl")
             self.ctx.audit("expired", preset=active["preset"])
+            self.tally.add("ended_on_time", active["preset"])
             self.ctx.log("activation", "preset_expired", preset=active["preset"])
 
     def _expire(self) -> None:
@@ -288,6 +291,7 @@ class ActivationModule(StateTables):
             state = json.dumps({"backup": first_backup, "before": before, "applied": result["stored"]})
             sql = f"INSERT OR REPLACE INTO {self._t('active')} VALUES ('skills', ?, ?, ?, ?)"  # nosec B608
             self._q(sql, (name, state, until, now))
+        self.tally.add("applied", name)
         self.ctx.log("activation", "preset_applied", preset=name, disabled=len(result["stored"]),
                      refused=len(result["refused"]), ttl_minutes=ttl_minutes)  # fmt: skip
         return {
@@ -306,11 +310,57 @@ class ActivationModule(StateTables):
             if not active:
                 raise SignalboxError("no preset is active")
             result = self._undo_preset(active, actor="activation")
+        self.tally.add("ended_by_hand", active["preset"])
         self.ctx.log("activation", "preset_restored", preset=active["preset"], disabled=len(result["stored"]))
         return {"restored": active["preset"], "backup": result["backup"], "disabled": result["stored"]}
 
     def undo(self, backup: str) -> dict[str, Any]:
         """Restore the value recorded before any single change (itself backed up)."""
         result: dict[str, Any] = self.ctx.hermes_config.revert(backup, actor="activation")
+        self.tally.add("undone")
         self.ctx.log("activation", "undone", backup=backup)
         return result
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): presets applied over the period and how each ended (at its time, by hand), and
+        whether one is past its end time now. An expired preset ends at the next turn; until then the skills
+        it switched off stay off, which is what the standard counts as not met."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        applied, on_time = Tally.total(counts, "applied"), Tally.total(counts, "ended_on_time")
+        by_hand, undone = Tally.total(counts, "ended_by_hand"), Tally.total(counts, "undone")
+        active = self._active()
+        overdue = bool(active and active["until"] and self.clock() >= active["until"])
+        if not applied and not active:
+            summary = "No preset was applied in this period."
+        else:
+            summary = f"{plural(applied, 'preset')} applied; {on_time} ended at its time, {by_hand} by hand."
+            if overdue and active:
+                summary += (
+                    f" Preset {active['preset']} is past its end time and still applied; it ends at the "
+                    "next turn."
+                )
+            elif active:
+                summary += f" Preset {active['preset']} is applied now."
+        per = Tally.keys(counts, "applied")
+        return results_answer(
+            summary,
+            None if not applied and not active else not overdue,
+            [
+                ("Presets applied", applied, ""),
+                ("Ended at their time", on_time, ""),
+                ("Ended by hand", by_hand, ""),
+                ("Single changes undone", undone, ""),
+                ("Overdue now", int(overdue), ""),
+            ],
+            [
+                {
+                    "title": "Presets applied",
+                    "columns": ["Preset", "Times"],
+                    "rows": [[k, v] for k, v in sorted(per.items())],
+                }
+            ]
+            if per
+            else None,
+        )

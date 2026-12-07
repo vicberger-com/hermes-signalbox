@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.modkit import Tally, plural, results_answer
 
 from .backends import build, check_name, default_order
 
@@ -39,6 +40,7 @@ class SecretsModule:
         self.ctx: Any = None
         self.backends: list[Any] = []
         self.settings: dict[str, Any] = {}
+        self.tally: Tally | None = None  # H6 WP5b: set on activate
 
     # lifecycle ----------------------------------------------------------------------------------------
 
@@ -73,6 +75,10 @@ class SecretsModule:
         ctx.register_action("rotate", self.rotate, params={"name": str, "backend": str})
         ctx.register_action("expire", self.expire, params={"name": str, "date": str})
         ctx.register_panel("secrets.status", self.status)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         self.ctx = ctx
 
     def deactivate(self) -> None:
@@ -158,6 +164,8 @@ class SecretsModule:
         self._upsert(
             name, backend=target.name, created_at=(row[2] if row and row[2] else stamp), rotated_at=stamp
         )
+        if self.tally is not None:
+            self.tally.add("rotated")
         self.ctx.log("secrets", "rotated", secret=name, backend=target.name)
         self.ctx.audit("rotated", secret=name, backend=target.name)
         return {"name": name, "backend": target.name, "rotated_at": stamp}
@@ -191,6 +199,43 @@ class SecretsModule:
         except ValueError:
             raise SignalboxError("date must be a real calendar date") from None
         self._upsert(name, expires_at=date)
+        if self.tally is not None:
+            self.tally.add("expiry_set")
         self.ctx.log("secrets", "expiry_set", secret=name, expires=date)
         self.ctx.audit("expiry_set", secret=name, expires=date)
         return {"name": name, "expires_at": date}
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): rotations and expiry dates set over the period, and the secrets tracked now:
+        those past their expiry date and those expiring soon. Names only, never values. The standard is met
+        when no tracked secret is past its date."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until) if self.tally is not None else {}
+        today = datetime.now(UTC).date()
+        rows = self.status()["secrets"]
+        past = [r["name"] for r in rows if r["expires_at"] and date.fromisoformat(r["expires_at"]) < today]
+        soon = [r["name"] for r in rows if r["expiring"] and r["name"] not in past]
+        rotated, dated = Tally.total(counts, "rotated"), Tally.total(counts, "expiry_set")
+        if not rows:
+            summary = "Signalbox tracks no secret's dates yet (set one with the expire action)."
+        elif past:
+            summary = f"{plural(len(rows), 'secret')} tracked; past its expiry date: {', '.join(past[:20])}."
+        else:
+            summary = f"{plural(len(rows), 'secret')} tracked, none past its expiry date."
+        if rows and soon:
+            summary += f" Expiring soon: {', '.join(soon[:20])}."
+        if rotated:
+            summary += f" {plural(rotated, 'rotation')} in this period."
+        return results_answer(
+            summary,
+            None if not rows else not past,
+            [
+                ("Tracked", len(rows), ""),
+                ("Past their expiry date", len(past), ""),
+                ("Expiring soon", len(soon), ""),
+                ("Rotated", rotated, ""),
+                ("Expiry dates set", dated, ""),
+            ],
+            note="Rotations and dates set are counted by whole days in UTC; the expiry state is today's.",
+        )

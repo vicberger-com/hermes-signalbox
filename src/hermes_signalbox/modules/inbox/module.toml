@@ -17,7 +17,7 @@ entry = "inbox_module:InboxModule"
 request = ["core.read", "ui.panel"]
 
 [contributes]
-commands = ["list", "ack", "ack_all"]
+commands = ["list", "ack", "ack_all", "results"]
 panels = ["inbox.status"]
 log_streams = ["inbox"]
 
@@ -49,3 +49,13 @@ type = "string"
 default = "low"
 choices = ["info", "low", "medium", "high", "critical"]
 meaning = "Notices below this severity are dropped instead of kept in the Inbox."
+
+[actions.results]
+meaning = "Notices that arrived over the period, by severity, how many are still open, and how many were dropped."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every notice a module raises is kept in the Inbox until someone acknowledges it; none is dropped unseen."

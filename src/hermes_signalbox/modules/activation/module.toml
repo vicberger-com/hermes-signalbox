@@ -18,7 +18,7 @@ request = ["hermes.config.write", "hermes.hooks", "ui.panel"]
 
 [contributes]
 hooks = ["pre_llm_call"]
-commands = ["inventory", "presets", "benchmark", "history", "preset_add", "preset_remove", "apply", "restore", "undo"]
+commands = ["inventory", "presets", "benchmark", "history", "preset_add", "preset_remove", "apply", "restore", "undo", "results"]
 panels = ["activation.status"]
 log_streams = ["activation"]
 
@@ -80,3 +80,13 @@ changes_state = true
 meaning = "Restore the value from before one recorded change; the undo itself is backed up."
 changes_state = true
 args.backup = { type = "string", meaning = "The backup to restore, as listed by history.", required = true }
+
+[actions.results]
+meaning = "Presets applied over the period, how each ended, and whether one is past its end time now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "A preset changes only the skills it names, and a preset with an end time ends at that time."

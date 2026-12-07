@@ -319,7 +319,7 @@ def test_h6_wp4b_notices_and_acknowledgements_are_logged_without_their_text(core
     assert "Disk" not in json.dumps(events) and "detail text" not in json.dumps(events)
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:
@@ -342,8 +342,8 @@ def test_h6_wp5b_inbox_results_count_what_arrived_what_is_open_and_what_was_drop
     core.bus.publish("supervisor", "supervisor.alert", {"key": "audit:chain", "severity": "critical"})
     core.bus.publish("meter", "meter.threshold", {"quota": "day"})
     core.bus.publish("meter", "meter.threshold", {"quota": "week"})
-    first = ib(core, "list")["items"][-1]
-    ib(core, "ack", id=first["id"])
+    quota = next(i for i in ib(core, "list")["items"] if i["type"] == "meter.threshold")
+    ib(core, "ack", id=quota["id"])
     answer = _results(core, "inbox")
     m = _measures(answer)
     assert m["Notices arrived"] == 3 and m["Still open"] == 2 and m["Acknowledged"] == 1
@@ -352,7 +352,7 @@ def test_h6_wp5b_inbox_results_count_what_arrived_what_is_open_and_what_was_drop
     assert answer["summary"].startswith("3 notices arrived")
     assert answer["standard"]
     rows = {r[0]: r[1:] for r in answer["tables"][0]["rows"]}
-    assert rows["critical"] == [1, 1] and rows["low"] == [2, 1]
+    assert rows["critical"] == [1, 1] and rows["medium"] == [2, 1]
 
 
 def test_h6_wp5b_inbox_results_say_when_notices_were_dropped(core: Core) -> None:

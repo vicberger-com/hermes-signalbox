@@ -33,6 +33,12 @@ The module starts automatically (`activation = "auto"`) once all three are grant
 A locked backend (bw locked or signed out, keyring error) fails closed: the lookup stops with an error instead
 of falling through to the next backend. A backend that does not hold the name passes to the next one.
 
+## Results (`module results secrets`)
+
+Standard: Every secret whose dates Signalbox tracks is within its expiry date; rotations are recorded by name, never by value.
+
+`results` counts the rotations and expiry dates set over the period, and lists the tracked secrets that are past their expiry date or expiring soon (`expiry_warning_days`), by name only. The standard is met when no tracked secret is past its date.
+
 ## Log (`module log secrets`)
 
 Stream `secrets`. Names only: a secret's value is never logged.

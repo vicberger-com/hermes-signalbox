@@ -455,7 +455,7 @@ def test_expiry_warning_days_is_capped(tmp_path: Path) -> None:
         assert c.run("module", "show", {"id": "secrets"}, actor="t")["status"] == "failed"
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:

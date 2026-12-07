@@ -241,7 +241,7 @@ def test_h6_wp4b_what_was_trimmed_is_logged_per_tool_when_counts_are_written(cor
     assert len(log_events(core, "trimmer")) == 1  # nothing new: nothing logged
 
 
-# --- H6 WP5b (ADR-0018): results against the stated standard -------------------------------------------------
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
 
 
 def _period(hours: int = 24) -> dict[str, int]:
