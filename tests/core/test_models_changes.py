@@ -9,6 +9,7 @@ from hermes_signalbox.hermes.models_changes import (
     change_subagent_model,
     replace_and_remove,
     set_spending,
+    use_label,
 )
 
 QWEN = "openrouter/qwen/qwen3-coder:free"
@@ -78,5 +79,21 @@ def test_replace_and_remove_primary_and_subagent() -> None:
 
 
 def test_replace_and_remove_needs_every_replacement() -> None:
-    with pytest.raises(ValueError, match=re.escape("Choose a replacement for primary.")):
+    with pytest.raises(ValueError, match=re.escape("Choose a replacement for your primary model.")):
         replace_and_remove("a/old", ["primary"], {})
+    with pytest.raises(ValueError, match=re.escape("Choose a replacement for the Coding subagent.")):
+        replace_and_remove("a/old", ["subagent:coding"], {})
+
+
+def test_use_label_is_plain_words() -> None:
+    assert use_label("primary") == "your primary model"
+    assert use_label("subagent:coding") == "the Coding subagent"
+
+
+def test_the_same_model_is_not_a_change() -> None:
+    with pytest.raises(ValueError, match=re.escape("Choose a different model.")):
+        change_subagent_model("coding", "a/old", "a/old")
+    with pytest.raises(ValueError, match=re.escape("Choose a different model.")):
+        replace_and_remove("a/old", ["subagent:coding"], {"subagent:coding": "a/old"})
+    with pytest.raises(ValueError, match=re.escape("Choose a different model.")):
+        replace_and_remove("a/old", ["primary"], {"primary": "a/old"})

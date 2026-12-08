@@ -20,6 +20,14 @@ def _pool(name: str) -> str:
     return f"role-{name}"
 
 
+def use_label(use: str) -> str:
+    """A use as words: ``primary`` is "your primary model", ``subagent:coding`` is "the Coding subagent"."""
+    if use == "primary":
+        return "your primary model"
+    name = use.removeprefix("subagent:")
+    return f"the {name[:1].upper()}{name[1:]} subagent"
+
+
 def add_subagent(name: str, purpose: str, model_id: str, existing_pools: set[str]) -> list[dict[str, Any]]:
     pool = _pool(name)
     steps: list[dict[str, Any]] = []
@@ -34,6 +42,8 @@ def add_subagent(name: str, purpose: str, model_id: str, existing_pools: set[str
 def change_subagent_model(name: str, old_id: str, new_id: str) -> list[dict[str, Any]]:
     """Add the new model first, so the pool is never empty."""
     pool = _pool(name)
+    if new_id == old_id:
+        raise ValueError("Choose a different model.")
     return [
         _action("resources", "pool_add", pool=pool, id=new_id),
         _action("resources", "pool_remove", pool=pool, id=old_id),
@@ -52,8 +62,10 @@ def replace_and_remove(model_id: str, uses: list[str], replacements: dict[str, s
     steps: list[dict[str, Any]] = []
     for use in uses:
         if use not in replacements:
-            raise ValueError(f"Choose a replacement for {use}.")
+            raise ValueError(f"Choose a replacement for {use_label(use)}.")
         new = replacements[use]
+        if new == model_id:
+            raise ValueError("Choose a different model.")
         if use == "primary":
             steps.append(_action("router", "primary_set", id=new))
         else:
