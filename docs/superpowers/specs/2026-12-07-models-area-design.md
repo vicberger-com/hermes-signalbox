@@ -58,6 +58,8 @@ Decided by the operator; applies to this area now and to every other area later.
 - G5. Switching rules as plain sentences with on/off switches and clickable values (section 7).
 - G6. A spending limit in **dollars per day** across paid models, with what happens after it is reached.
 - G7. History of every switch: when, from what to what, and why, in plain words.
+- G9. The operator decides, in Settings, the order and use of every instance (main, subagents only,
+  fallback only, off), and any project can override that.
 - G8. Every change made here is checked before it applies, shows what it will do, and can be undone (the
   existing change path, ADR-0019), without the operator seeing the word "command".
 
@@ -220,6 +222,31 @@ for later). Rules may be switched off; an off rule leaves the router's current b
 - Filters: today, 7 days, 30 days.
 - Every change the operator made in this area also appears, with **Undo** where the change path allows it.
 
+### 7.6 Settings tab (last tab)
+
+**Instances.** Every place a model can run, one row each, named by the operator: for example "Self-hosted
+(office server)", "Self-hosted (GPU box)", "Claude subscription", "Hugging Face", "OpenRouter". Each row:
+
+- **Order**: dragged into rank. This is the priority Signalbox follows whenever it picks or falls back:
+  which instance's model becomes primary when the current one is unavailable, and which instance a new
+  subagent is offered first.
+- **Use**: one of *main conversation*, *subagents only*, *fallback only*, *off*.
+- **Who may use it**: *everyone* for now; per person once piece 3 exists (the control is shown disabled with
+  "comes with people" until then, or hidden; builder's call).
+- Its light and one line of state (reachable, limit reached, not set up in Hermes).
+
+An instance Hermes is not set up for (no key, no endpoint) is shown with "not set up" and cannot be given a
+use; setting up keys and endpoints stays outside this area in piece 1.
+
+**Projects.** A list of named projects, plus **Default**. Each project shows only what it changes from
+Default: instance order, instance use, primary, subagents, rules on or off. **Use this project** makes new
+conversations use it; the strip names the active project. Editing a project is the same screen as Default
+with "changed from Default" marked on each altered row and a **Reset to Default** per row.
+
+**Precedence**: a project's setting wins over Default; within either, the primary must be a model on an
+instance whose use is *main conversation*, and the GUI refuses (with one sentence) a combination that leaves
+no main instance.
+
 ## 8. Approaches considered
 
 **Layout.** A, everything on one page; B, a status strip plus tabs. The operator chose **B**: cleaner, more
@@ -247,15 +274,15 @@ Signalbox agree even when Signalbox is stopped. Earlier options considered: rout
 but only while Signalbox runs, and cannot cross providers) and Hermes's setting only (never applies to the
 current conversation).
 
-**Primary per project** (from the operator: "configurable"). The default is set once: for the operator, the
-self-hosted model as primary once it exists, with subagents on the other providers. A **project** carries its
-own primary and its own subagents, for example "Claude as primary for this project". Switching project
-switches both; the strip names the project when one is active ("Project: Book draft · Claude Sonnet 4.5").
-Projects are listed under Settings in this area (a fifth tab, after History), each with its primary, its
-subagents and which rules apply. My call, for the operator to check: a project is implemented as a Hermes
-profile (profiles already carry their own model, provider, skills and history, and are kept apart from
-each other), and choosing one in the GUI means new conversations use it. The builder must confirm how
-Hermes lets a running gateway or desktop app switch profile.
+**Instances and projects are the operator's settings, not design decisions.** Which instance is main, the
+order the others are tried in, and what each is used for are set by the operator in the Settings tab
+(section 7.6). The operator's own default (self-hosted as main once it exists, everything else for
+subagents) is just one way to fill those settings in. A **project** overrides any of them for that project,
+for example "Claude subscription first for the main conversation in Book draft". How a project is stored is
+plumbing the operator never sees: my call is a Hermes profile (profiles already carry their own model,
+provider, skills and history, kept apart from each other), and choosing a project in the GUI means new
+conversations use it. The builder must confirm how Hermes lets a running gateway or desktop app switch
+profile.
 
 **Writing Hermes's settings.** ADR-0005 lets Signalbox write exactly one Hermes setting, `skills.disabled`.
 Setting the primary, creating persona subagents and creating projects need Hermes's model, provider and
@@ -279,7 +306,11 @@ needs its own ADR, superseding ADR-0005's allow-list, with a fresh security revi
   the strip and History read.
 - **Workers**: creating a role with one model from the GUI, hiding pool and binding; for a model on another
   provider, creating the persona's Hermes profile with that provider and model.
-- **Projects**: a named primary plus subagents, stored as a Hermes profile, chosen from Settings.
+- **Instances**: a stored, ordered list of instances with a use each (main, subagents only, fallback only,
+  off), read by the router for fallback order and by the GUI for what it offers. An instance maps to a
+  Hermes provider (and, for self-hosted, its endpoint).
+- **Projects**: overrides of Default (instance order and use, primary, subagents, rules), stored as a
+  Hermes profile, chosen from Settings.
 - **Hermes settings writes**: a new ADR widening ADR-0005's allow-list to model, provider and profile
   creation, each write confirmed by the operator before it applies (section 8), with a security review.
 - **Readiness**: anything that stops a rule from working (no quota on the primary, meter not running, no
@@ -320,5 +351,4 @@ Each function in the area has its own way to see it was done and done right:
 The builder check's two questions are answered (providers and quota windows: section 1 and rule 1; writing
 Hermes's settings: section 8). Still open, smaller:
 
-- Whether a project is a Hermes profile (my call in section 8) fits how the operator thinks of a project.
 - Whether the strip's colour marker for a new switch is enough, or a desktop notification is wanted later.
