@@ -280,15 +280,17 @@ is offered first, because the deep work rule uses it.
 together. Requests already running when it is reached finish, so today's spend can show a little more than the
 limit; no new paid request starts. After the limit is reached you choose one of two things. With **stay on free
 models**, Signalbox goes on with free and subscribed models. With **stop and ask me**, new turns in the main
-conversation are blocked with a message until you raise the limit (subagents cannot be blocked). A paid model with
+conversation are blocked with a message until you raise the limit (subagents cannot be blocked). Whichever you
+choose, a new turn in the main conversation is also blocked with that message when Signalbox cannot keep it off
+paid models: no free model on your list can take it right now (for example, they are resting after errors), or
+Hermes is set to a paid model or to one that is not on your list. The same holds while today's spend is unknown. A paid model with
 no known price cannot be used while a limit is set, because its cost could not be counted; enter its price on the
 model's row. Spend counts only while Signalbox has a fresh total from the meter. After more than 30 seconds without
 one, today's spend counts as unknown, so paid models are paused until it is read again. Paid models also need your
-permission to use them: setting the first limit takes two **Apply** steps, because the page can only warn about the
-money once the permission step is done. The first Apply gives the permission ("Let Signalbox use paid models"); the
-page then checks the limit again and shows the warning, and the second Apply sets the limit. If you stop after the
-first, paid models are allowed but no limit is set, and the rule says so; enter an amount to finish, or **Undo**
-the permission.
+permission to use them: setting the first limit is one change with two steps, applied with one **Apply**. The limit
+is set first, then the permission ("Let Signalbox use paid models"), whose money warning the page shows before you
+apply. If the change stops after the first step, the limit is set but paid models are not allowed yet, so nothing is
+paid for; set the amount again to finish, or **Undo** the limit.
 
 Every change goes through the same steps: the page shows what will change, checks it, and applies nothing until you
 press **Apply**; a finding that needs a reason asks for one, and **Cancel** drops the whole set. Each applied step has

@@ -1216,6 +1216,7 @@
     switched_off: "This model is switched off; it is used only after you switch it on.",
     unbound: "Signalbox stops choosing the model for this job; Hermes chooses instead.",
     in_use: "This model is still in use. It can come off your list once everything that uses it has another model.",
+    relabel_paid: "This model costs money at its provider. Marked this way, Signalbox won't count it toward your daily limit or ask before using it.",
     no_undo: "This step can't be undone from here.",
     check_failed: "Signalbox couldn't check this step. Apply it anyway only if you know what it changes.",
     unchecked: "This step isn't checked before it is applied, and it can't be undone from here.",
@@ -1284,10 +1285,10 @@
     return [modelAction("resources", "pool_add", { pool: pool, id: newId }),
       modelAction("resources", "pool_remove", { pool: pool, id: oldId })];
   }
+  // The limit first, then the grant (security review M-2): stopping in between leaves a limit and no paid use.
   function setSpending(centsPerDay, after, paidGranted) {
-    var steps = [];
+    var steps = [modelAction("router", "spend_limit", { cents_per_day: centsPerDay, after: after })];
     if (centsPerDay > 0 && !paidGranted) steps.push({ op: OP_GRANT, args: { id: "router", capability: CAP_PAID } });
-    steps.push(modelAction("router", "spend_limit", { cents_per_day: centsPerDay, after: after }));
     return steps;
   }
   function replaceAndRemove(modelId, uses, replacements) {
@@ -1319,8 +1320,8 @@
       {"op": "module action", "args": {"id": "resources", "action": "pool_remove", "args": {"pool": "role-coding", "id": "a/old"}}}
     ],
     set_spending: /* case: set_spending */ [
-      {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}},
-      {"op": "module action", "args": {"id": "router", "action": "spend_limit", "args": {"cents_per_day": 500, "after": "free"}}}
+      {"op": "module action", "args": {"id": "router", "action": "spend_limit", "args": {"cents_per_day": 500, "after": "free"}}},
+      {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}}
     ],
     replace_and_remove: /* case: replace_and_remove */ [
       {"op": "module action", "args": {"id": "router", "action": "primary_set", "args": {"id": "b/n"}}},

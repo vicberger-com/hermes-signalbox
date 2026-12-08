@@ -51,10 +51,11 @@ def change_subagent_model(name: str, old_id: str, new_id: str) -> list[dict[str,
 
 
 def set_spending(cents_per_day: int, after: str, paid_granted: bool) -> list[dict[str, Any]]:
-    steps: list[dict[str, Any]] = []
+    """The limit first, then the ``llm.paid`` grant (security review M-2): a set that stops in between
+    leaves a limit without the grant, so nothing is paid, never paid use with no ceiling."""
+    steps = [_action("router", "spend_limit", cents_per_day=cents_per_day, after=after)]
     if cents_per_day > 0 and not paid_granted:
         steps.append({"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}})
-    steps.append(_action("router", "spend_limit", cents_per_day=cents_per_day, after=after))
     return steps
 
 

@@ -1147,7 +1147,10 @@ def test_after_ask_blocks_new_main_turns(core: Core, clock: Clock) -> None:
         "Today's paid limit is reached. Raise it in Signalbox to continue on paid models."
     )
     rt(core, "spend_limit", cents_per_day=100, after="free")
-    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g4"}) is None  # "free" never blocks
+    route(core, request(), turn="g4")  # the router remembers the candidates
+    # "free" does not block a turn that routing keeps on free models (H-1: an unregistered one counts as paid)
+    assert core.bridge.dispatch_gate({"model": "free/small:free", "turn_id": "g4"}) is None
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g5"}) is not None
 
 
 def test_ask_gate_blocks_main_turns_only(core: Core, clock: Clock) -> None:
@@ -1529,21 +1532,22 @@ def test_gate_reads_inline_only_without_a_usable_value_or_fresh_failure(
     with_meter(core, clock)
     inst = _router(core)
     rt(core, "spend_limit", cents_per_day=100, after="ask")
+    route(core, request(), turn="warm")  # candidates remembered: a free turn is kept off paid (H-1)
     inst.refresh_inline = False
     reads: list[int] = []
     real = inst._refresh_spend
     monkeypatch.setattr(inst, "_refresh_spend", lambda: (reads.append(1), real())[1])
     clock.now += 12  # a usable total, in its renewal window: the gate neither reads nor starts a thread
     inst._refresher = None
-    assert inst.gate({"model": "x/unknown"}) is None
+    assert inst.gate({"model": "free/small:free"}) is None
     assert not reads and inst._refresher is None
     with inst._fast:
         inst._spend_cache = (clock.now, None, 0)  # a fresh failure: back-off applies
-    assert inst.gate({"model": "x/unknown"}) is None
+    assert inst.gate({"model": "free/small:free"}) is None
     assert not reads and inst._refresher is None
     with inst._fast:
         inst._spend_cache = None  # nothing usable, no failure: one inline read, no extra thread
-    assert inst.gate({"model": "x/unknown"}) is None
+    assert inst.gate({"model": "free/small:free"}) is None
     assert len(reads) == 1 and inst._refresher is None
 
 
@@ -1863,3 +1867,158 @@ def test_spend_read_failure_is_logged_on_the_change_only(
     for _ in range(7):
         inst._refresh_spend()
     assert lines == ["spend_read_failed", "spend_read_recovered", "spend_read_failed"]
+
+
+# Security review H-1: under a dollar limit, paid use stops at the limit in every case. Middleware cannot
+# refuse a request, so the turn gate blocks a main turn when the limit is reached or the total is unknown
+# and routing could not keep that turn off paid models (whatever ``after`` is).
+
+
+def _reached(core: Core, clock: Clock, after: str = "free") -> Any:
+    """A $1 limit, $3 spent today and read: the limit is reached. The candidates are warm."""
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after=after)
+    seed(core, "paid/big", inp=1_000_000)  # $3.00
+    inst._refresh_spend()
+    route(core, request(), turn="warm")  # the router remembers the main consumer's candidates
+    return inst
+
+
+def test_h1_limit_reached_free_cooling_blocks_the_main_turn(core: Core, clock: Clock) -> None:
+    inst = _reached(core, clock)
+    _cool_free(core)  # both free auto models answered 429: nothing free is left to stay on
+    assert route(core, request(model="paid/big"), turn="h1") == "paid/big"  # middleware lets it through ...
+    assert inst.gate({"model": "free/small:free"}) == PAID_LIMIT_CODE  # ... so the turn gate stops the turn
+    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE
+    assert inst.gate({"model": "free/small:free", "parent_session_id": "s0"}) is None  # main turns only
+    assert _audits(core, "module.router.hard_stop")[-1]["detail"]["reason"] == "paid limit reached"
+
+
+def test_h1_unregistered_main_model_under_a_reached_limit_is_blocked(core: Core, clock: Clock) -> None:
+    inst = _reached(core, clock)
+    assert inst.gate({"model": "vendor/not-in-the-registry"}) == PAID_LIMIT_CODE
+
+
+def test_h1_paid_main_model_under_a_reached_limit_is_blocked(core: Core, clock: Clock) -> None:
+    inst = _reached(core, clock)
+    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE  # configured paid: counts as paid whatever
+
+
+def test_h1_limit_reached_with_a_free_candidate_is_not_blocked_under_free(core: Core, clock: Clock) -> None:
+    inst = _reached(core, clock)
+    assert inst.gate({"model": "free/small:free"}) is None
+    assert route(core, request(model="free/small:free"), turn="h2") == "free/small:free"
+
+
+def test_h1_unknown_spend_blocks_like_a_reached_limit(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")  # no meter: today's total is unknown
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    assert inst.gate({"model": "free/small:free"}) == PAID_LIMIT_CODE
+    assert inst.gate({"model": "x/unknown"}) == PAID_LIMIT_CODE
+
+
+def test_h1_under_ask_unknown_spend_blocks_when_nothing_free_is_left(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="ask")
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    with inst._fast:
+        inst._spend_cache = (clock.now, None, 0)  # a fresh failure: the "ask" rule alone does not block
+    assert inst.gate({"model": "free/small:free"}) == PAID_LIMIT_CODE
+
+
+def test_h1_cold_candidates_fail_closed_then_warm_off_the_turn(core: Core, clock: Clock) -> None:
+    inst = _reached(core, clock)
+    with inst._fast:
+        inst._known.clear()  # nothing remembered (a restart): the gate cannot tell, so it blocks ...
+    calls: list[str] = []
+    real = type(inst.ctx).call
+
+    def counting(self: Any, module: str, action: str, args: Any) -> Any:
+        calls.append(f"{module}.{action}")
+        return real(self, module, action, args)
+
+    inst.refresh_inline = False
+    type(inst.ctx).call = counting
+    try:
+        assert inst.gate({"model": "free/small:free"}) == PAID_LIMIT_CODE
+        assert "resources.listed" not in calls and "meter.usage" not in calls  # no listing on the turn path
+        warm = inst._warmer
+        assert warm is not None
+        warm.join(5)  # ... and asks the registry off the turn path, so the next turn can decide
+    finally:
+        type(inst.ctx).call = real
+    assert inst.gate({"model": "free/small:free"}) is None
+
+
+def test_h1_gate_reads_memory_only_for_the_limit_check(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inst = _reached(core, clock)
+    _cool_free(core)
+    monkeypatch.setattr(inst, "_candidates", lambda *a, **k: pytest.fail("registry read on the turn path"))
+    monkeypatch.setattr(inst, "_cooling", lambda: pytest.fail("cool-down table read on the turn path"))
+    assert inst.gate({"model": "free/small:free"}) == PAID_LIMIT_CODE
+
+
+def test_h1_below_the_limit_nothing_is_blocked(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    for model in ("paid/big", "free/small:free", "x/unknown"):
+        assert inst.gate({"model": model}) is None
+
+
+def test_h1_no_limit_gate_is_unchanged(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    seed(core, "paid/big", inp=9_000_000)
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    with inst._fast:
+        inst._known.clear()
+    for model in ("paid/big", "free/small:free", "x/unknown"):
+        assert inst.gate({"model": model}) is None
+        assert inst.gate({"model": model, "parent_session_id": "s0"}) is None
+    assert not hasattr(inst, "_warmer") or inst._warmer is None  # no registry warm-up without a limit
+
+
+def test_m2_the_grant_after_the_limit_is_checked_as_before_it(core: Core, clock: Clock) -> None:
+    # Security review M-2: the page sets the limit first, then re-checks the grant before applying it. The
+    # grant's answer must not grow once the limit is set, or the first limit would need a second Apply again.
+    grant = {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}}
+    with_meter(core, clock)
+
+    def seen(out: Any) -> list[tuple[str, str]]:
+        return sorted((f["severity"], f["code"]) for f in out["findings"])
+
+    before = core.run("change", "check", grant, actor="t")
+    limit = check(core, "spend_limit", '{"cents_per_day": 500, "after": "free"}')
+    assert [(f["severity"], f["code"]) for f in limit["findings"]] == [("info", "paid_inactive")]
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    after = core.run("change", "check", grant, actor="t")
+    assert seen(after) == seen(before) and ("warning", "paid") in seen(after)
+
+
+def test_l1_the_paid_grant_warning_describes_the_daily_limit(core: Core) -> None:
+    # Security review L-1: the core's llm.paid grant finding (shown by the command line and /signalbox) names
+    # the router's daily limit, and the older rules and request budget only for when no limit is set.
+    grant = {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}}
+    [paid] = [f for f in core.run("change", "check", grant, actor="t")["findings"] if f["code"] == "paid"]
+    assert paid["severity"] == "warning"
+    assert paid["message"] == (
+        "Paid models cost money. The router uses them within its daily limit, or, when no limit is set, "
+        "as the paid rules and the daily paid request budget allow."
+    )
+    assert paid["fix"] == "Set a daily limit on the router before relying on it."

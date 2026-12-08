@@ -666,6 +666,7 @@ def test_every_known_finding_code_has_page_words() -> None:
         "switched_off",
         "unbound",
         "in_use",
+        "relabel_paid",
         "no_undo",
         "check_failed",
         "unchecked",
@@ -736,3 +737,42 @@ def test_subagents_cannot_be_changed_when_the_pools_are_not_known() -> None:
     )
     assert _by(tree, "subagents-unknown")
     _plain_rendered(tree)
+
+
+# --- security review M-2: the first limit is set with one Apply, the limit before the grant ----------------
+
+
+def test_the_first_limit_applies_with_one_apply_and_no_grant_without_a_limit() -> None:
+    # What the core and the router answer: the limit's check without the grant is info ("nothing is paid for
+    # yet"); the grant's check is a warning before and after the limit is set. The re-check of the second step
+    # is the grant's, so it is no more serious than what the person saw, and the set goes through at once.
+    paid = ("warning", "paid", "Paid models cost money.")
+    allows = ("info", "allows", "router will be able to use paid models.")
+    first = {"module action": _check("0", "apply", ("info", "paid_inactive", "x")),
+             "module grant": _check("1", "apply", allows, paid)}  # fmt: skip
+    built = models_changes.set_spending(100, "free", False)
+    steps = [{"key": str(i), "op": s["op"], "args": s["args"], "label": "x"} for i, s in enumerate(built)]
+    items = [dict(s, check=first[s["op"]]) for s in steps]
+    flow = {"title": "Set", "steps": steps, "items": items, "error": "", "done": None, "why": ""}
+    flow["busy"] = False
+    out = render(
+        view="ModelsArea",
+        state=["rules", loaded(_area()), flow],
+        clicks=[{"target": "models-apply"}],
+        replies={CHECK: _check("2", "apply", allows, paid), APPLY: {"change": {"id": "a", "can_undo": True}}},
+    )
+    click = out["clicks"][0]
+    assert [u for u, _ in _sent(click)] == ["/change/apply", "/change/check", "/change/apply"]
+    assert _sent(click)[0] == ("/change/apply", {"check_id": "0" * 16})  # the limit goes first
+    assert _flows(click)[-1]["done"] == [{"id": "a", "can_undo": True}] * 2  # both applied, one Apply
+
+
+def test_the_relabel_warning_has_page_words() -> None:
+    # Security review M-1: the resources check's warning for a paid model marked as not paid, in plain words
+    finding = {"code": "relabel_paid", "severity": "warning", "message": "openrouter/x/y pool", "fix": ""}
+    [got] = render(view="Modules", state=[], calls=[["findingText", [finding]]])["results"]
+    assert got["value"] == (
+        "This model costs money at its provider. Marked this way, Signalbox won't count it toward your "
+        "daily limit or ask before using it."
+    )
+    _assert_plain(got["value"])

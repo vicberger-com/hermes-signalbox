@@ -48,10 +48,12 @@ def test_change_subagent_model_adds_before_it_removes() -> None:
     ]
 
 
-def test_set_spending_grants_first() -> None:
+def test_set_spending_sets_the_limit_before_the_grant() -> None:
+    # Security review M-2: a set that stops between the steps leaves a limit without the grant (nothing paid),
+    # never the grant without a limit.
     assert set_spending(500, "free", False) == [
-        {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}},
         _act("router", "spend_limit", cents_per_day=500, after="free"),
+        {"op": "module grant", "args": {"id": "router", "capability": "llm.paid"}},
     ]
 
 

@@ -566,3 +566,43 @@ def test_undo_of_list_edit_keeps_state_and_empty_good_at(core: Core, tmp_path: P
     act(core, undo[0]["action"], **undo[0]["args"])
     row = act(core, "listed")["models"][0]
     assert (row["good_at"], row["state"]) == ("", "disabled")
+
+
+# Security review M-1: a cost kind that takes a catalogue-paid model out of every paid control is warned about
+
+
+RELABEL = "relabel_paid"
+
+
+def _relabel(out: Any) -> list[dict[str, str]]:
+    return [f for f in out["findings"] if f["code"] == RELABEL]
+
+
+@pytest.mark.parametrize("kind", ["subscribed", "free", "self-hosted"])
+def test_m1_list_add_of_a_paid_model_as_not_paid_warns(imported: Core, kind: str) -> None:
+    core = imported
+    assert act(core, "show", id=PAID)["cost_class"] == "paid"  # the catalogue calls it paid
+    [found] = _relabel(_review(core, "list_add", json.dumps({"id": PAID, "cost_kind": kind})))
+    assert found["severity"] == "warning"
+    assert found["message"] == (
+        f"This model costs money at its provider. Marked as {kind}, Signalbox won't count it toward your "
+        "daily limit or ask before using it."
+    )
+
+
+def test_m1_list_edit_of_a_listed_paid_model_to_subscribed_warns(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=PAID, price_input="3", price_output="15")
+    [found] = _relabel(_review(core, "list_edit", json.dumps({"id": PAID, "cost_kind": "subscribed"})))
+    assert found["severity"] == "warning" and "Marked as subscribed" in found["message"]
+
+
+def test_m1_no_relabel_warning_when_the_kind_stays_or_the_model_is_free(imported: Core) -> None:
+    core = imported
+    assert not _relabel(_review(core, "list_add", json.dumps({"id": PAID})))  # stays paid
+    assert not _relabel(_review(core, "list_add", json.dumps({"id": PAID, "cost_kind": "paid"})))
+    assert not _relabel(_review(core, "list_add", json.dumps({"id": FREE, "cost_kind": "subscribed"})))
+    act(core, "list_add", id=PAID, cost_kind="subscribed")  # relabelled already: a good_at edit says nothing
+    assert not _relabel(_review(core, "list_edit", json.dumps({"id": PAID, "good_at": "x"})))
+    # an edit that leaves the kind as it is keeps it subscribed; a later move back to paid is not warned
+    assert not _relabel(_review(core, "list_edit", json.dumps({"id": PAID, "cost_kind": "paid"})))

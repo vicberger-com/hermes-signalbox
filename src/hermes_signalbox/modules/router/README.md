@@ -112,14 +112,19 @@ a read already running is repeated once after it). One refresh runs at a time. T
 operator price list (never on the request path): until it has been read, or when its read fails, no paid model
 counts as priced. The stored limit is read when the module starts. A failed read, or one that raises, is
 written to the router log once, when reading goes from working to failing (and once when it recovers); it is not tried again for 5 seconds. The turn gate reads inline only when there is no usable
-total and no recent failure. `spend` reads
+total and no recent failure, and only for an `ask` limit; otherwise it starts a read off the turn path. `spend` reads
 fresh and fails when the meter or the registry cannot answer. After more than 30 seconds without a fresh total,
 today's spend counts as unknown, so a request that times out then can block the next main turn.
 `after = "free"` goes on with free and subscribed models once the limit is reached; `after = "ask"` also blocks
 new main turns (not subagent turns, which carry `parent_session_id`) through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
 the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
-paid models.", is in the `module.router.hard_stop` audit record. A limit that is reached but whose total cannot
-be read does not block turns. A request whose route timed out and that no free model could replace goes out
+paid models.", is in the `module.router.hard_stop` audit record. Whatever `after` is (security review H-1), a
+main turn is also blocked with `paid_limit_reached` while the total is reached or unknown and routing could not
+keep that turn off paid models: no free, self-hosted or subscribed `auto` model of the main consumer is free of a
+cool-down, or the configured model is paid or not in the registry. Middleware cannot refuse a request, so this is
+the only place such a turn can be stopped. The gate decides from memory only (the candidates and cool-downs the
+router remembers); with nothing remembered yet (after a start) it blocks and reads the candidates off the turn
+path for the next turn. Otherwise, a limit whose total cannot be read does not block turns. A request whose route timed out and that no free model could replace goes out
 as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
 reached or unknown, and always under `after = "ask"`.
 Without a dollar limit that block applies to the next turn of any kind, as before; under a limit it waits for a main turn (a subagent turn leaves it set).

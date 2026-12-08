@@ -116,6 +116,8 @@ class RouterModule(StateTables):
         self._refresher: threading.Thread | None = None  # the running spend refresh, if any
         self._refreshing = False  # a refresh is in progress (set under _fast before its thread starts)
         self._rerun = False  # a response arrived while one ran: read once more after it
+        self._warmer: threading.Thread | None = None  # the running candidate warm-up for the gate, if any
+        self._warming = False  # a warm-up is in progress (set under _fast before its thread starts)
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
         # models with a listing price, read off the request path by the spend refresh; None = not read (or the
@@ -202,7 +204,7 @@ class RouterModule(StateTables):
         ctx.hermes_hook("api_request_error", self.on_error)
         ctx.hermes_hook("post_api_request", self.on_response)
         ctx.subscribe("meter.exhausted", self.on_exhausted)
-        ctx.hermes_gate(self.gate)  # always: it blocks only for hard_stop or an "ask" limit that is reached
+        ctx.hermes_gate(self.gate)  # always: it blocks only for hard_stop or a dollar limit (see gate)
         self.ctx = ctx
         limit, _ = (
             self._limit()
@@ -220,6 +222,8 @@ class RouterModule(StateTables):
             self._refresher = None
             self._refreshing = False
             self._rerun = False
+            self._warmer = None
+            self._warming = False
             self._limit_mem = (0, "free")
             self._operator_priced = None
             self._spend_ok = True
@@ -950,9 +954,13 @@ class RouterModule(StateTables):
         return fallback, why, rid
 
     def gate(self, meta: dict[str, Any]) -> str | None:
-        """Turn gate (ADR-0006), registered always. It blocks in two cases: ``hard_stop`` (below), and a
-        dollar limit set to ``after = "ask"`` that is reached today, for main turns only. A gate answers with
-        a code; the bridge writes the sentence. The limit's own wording goes into the audit record."""
+        """Turn gate (ADR-0006), registered always. It blocks in these cases: ``hard_stop`` (below); a
+        dollar limit set to ``after = "ask"`` that is reached today; and, whatever ``after`` is, a dollar
+        limit that is reached or whose total is unknown when routing could not keep the turn off paid models
+        (security review H-1: nothing free to stay on, or the configured model is paid or not in the
+        registry). The limit cases are for main turns only. Without a dollar limit nothing changes. A gate
+        answers with a code; the bridge writes the sentence. The limit's own wording goes into the audit
+        record."""
         if self.ctx is None:
             return None
         main_turn = not meta.get("parent_session_id")
@@ -970,15 +978,84 @@ class RouterModule(StateTables):
             code = self._hard_stop(meta)
             if code is not None:
                 return code
-        if limit > 0 and after == "ask" and main_turn:  # a subagent's turn is not blocked
+        if limit > 0 and main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
             today, failed, _ = self._cached_spend()
-            if today is None and not failed:  # a turn start may wait for the total (the request path may not)
-                today = self._refresh_spend()
-            if today is not None and today[0] >= limit:
+            if after == "ask" and today is None and not failed:
+                today = self._refresh_spend()  # a turn start may wait for the total (a request may not)
+            elif today is None and not failed:
+                self._kick_refresh()  # off the turn path: the next turn decides on a fresh total
+            if after == "ask" and today is not None and today[0] >= limit:
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                message=PAID_LIMIT_MESSAGE)  # fmt: skip
                 return PAID_LIMIT_CODE
+            # Security review H-1: middleware cannot refuse a request, so when the limit is reached or the
+            # total is unknown, a main turn that routing could not keep off paid is stopped here, whatever
+            # ``after`` is.
+            reached = today is None or today[0] >= limit
+            if reached and not self._stays_off_paid(str(meta.get("model") or "")):
+                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
+                               detail="nothing free to stay on", message=PAID_LIMIT_MESSAGE)  # fmt: skip
+                return PAID_LIMIT_CODE
         return None
+
+    def _stays_off_paid(self, model: str) -> bool:
+        """Memory only (the turn path reads no registry): whether routing can keep a main turn configured
+        for ``model`` off paid models. True only when ``model`` is a known resource of the main consumer that
+        is not paid, and a free, self-hosted or subscribed ``auto`` resource of its provider is not cooling
+        down (the fallback ``_guard_eval`` would use). Nothing remembered yet, or an unregistered model (it
+        counts as paid and unpriced): False, and the candidates are read off the turn path for the next
+        turn."""
+        consumer = self.settings["consumer"]
+        now = self.clock()
+        with self._fast:
+            known = [(p, self._known.get((p, consumer))) for p in self.settings["providers"]]
+            cooling = {k for k, (until, _) in self._cool_mem.items() if until > now}
+        if any(entry is None for _, entry in known):
+            self._kick_warm()
+        found = False
+        for provider, entry in known:
+            pool = entry[1] if entry is not None else ()
+            current = next((c for c in pool if c.model == model), None)
+            if current is None:
+                continue
+            found = True
+            if current.cost_class == "paid" or "all" in cooling or f"provider:{provider}" in cooling:
+                return False
+            spare = [c for c in pool if c.cost_class != "paid" and c.state == "auto"]
+            if not [c for c in spare if c.id not in cooling]:
+                return False
+        return found and self.ctx.has("llm.free")
+
+    def _kick_warm(self) -> None:
+        """Read the main consumer's candidates and cool-downs off the turn path (one at a time, never waited
+        for), so a gate that found nothing remembered can decide at the next turn."""
+        with self._fast:
+            if self._warming:
+                return
+            self._warming = True
+            inline = self.refresh_inline
+            thread = None
+            if not inline:
+                thread = threading.Thread(target=self._warm_quietly, name="router-warm", daemon=True)
+                self._warmer = thread
+        if thread is None:
+            self._warm_quietly()
+            return
+        try:
+            thread.start()
+        except RuntimeError:  # no thread: stays cold, the next gate tries again
+            with self._fast:
+                self._warming = False
+
+    def _warm_quietly(self) -> None:
+        try:
+            with contextlib.suppress(Exception):  # stays cold; the next gate tries again
+                self._cooling()
+                for provider in self.settings["providers"]:
+                    self._candidates(provider)
+        finally:
+            with self._fast:
+                self._warming = False
 
     def _hard_stop(self, meta: dict[str, Any]) -> str | None:
         """``hard_stop`` (ADR-0006): block the turn when no routed choice is possible and the configured model

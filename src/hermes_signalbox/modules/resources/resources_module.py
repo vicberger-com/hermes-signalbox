@@ -354,6 +354,17 @@ class ResourcesModule(StateTables):
             raise SignalboxError(f"The {what} price must be a number of US dollars per million tokens.")
         return text.strip()
 
+    def _relabels_paid(self, rid: str, args: dict[str, Any], entry: dict[str, str] | None) -> str:
+        """Security review M-1: the new cost kind when a ``list_add`` / ``list_edit`` moves a model the
+        catalogue calls paid from paid to a kind that is not (free, subscribed, self-hosted), else "". Such a
+        model leaves every paid control: it is not counted toward the daily limit and needs no permission."""
+        rows = self._q(f"SELECT cost_class FROM {self._t('resources')} WHERE id = ?", (rid,))  # nosec B608
+        if not rows or rows[0][0] != "paid":
+            return ""
+        before = (entry or {}).get("cost_kind") or "paid"  # the listing's kind, else the catalogue's
+        asked = str(args.get("cost_kind") or "")  # none: list_add keeps the catalogue's, list_edit the old
+        return asked if before == "paid" and asked in COST_KINDS and asked != "paid" else ""
+
     def _kind(self, text: str) -> str:
         if text and text not in COST_KINDS:
             raise SignalboxError(f"The cost must be one of {', '.join(COST_KINDS)}.")
@@ -639,7 +650,12 @@ class ResourcesModule(StateTables):
             elif action == "list_edit":
                 summary = f"Change {rid}'s entry on the list."
                 undo = [{"action": "list_add", "args": {**was, "restore": True}}] if was else []
-            else:
+            if action in ("list_add", "list_edit") and (moved := self._relabels_paid(rid, a, entry)):
+                findings.append({"severity": "warning", "code": "relabel_paid", "fix": "",
+                                 "message": "This model costs money at its provider. Marked as "
+                                            f"{moved}, Signalbox won't count it toward your daily limit "
+                                            "or ask before using it."})  # fmt: skip
+            if action == "list_remove":
                 summary = f"Take {rid} off the list."
                 undo = [{"action": "list_add", "args": was}] if was else []
                 if uses := self._uses(rid):
