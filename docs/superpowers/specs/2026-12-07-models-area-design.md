@@ -218,7 +218,7 @@ for later). Rules may be switched off; an off rule leaves the router's current b
 ### 7.5 History tab
 
 - Newest first: time, from → to, why (the same sentence the strip showed), how long it lasted, and its cost
-  where the meter priced it.
+  where the meter priced it (the cost: plan 2; plan 1's History has no cost column).
 - Filters: today, 7 days, 30 days.
 - Every change the operator made in this area also appears, with **Undo** where the change path allows it.
 

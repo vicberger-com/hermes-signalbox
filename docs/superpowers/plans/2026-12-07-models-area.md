@@ -309,6 +309,7 @@ def test_check_primary_set_undo(core):
   - Model row fields: `id`, `name`, `primary: bool`, `good_at`, `provider`, `cost`, `light`, `light_word`,
     `today`, `uses: list[str]`. Rules: four entries keyed `quota`, `deep_work`, `failure`, `spending`, each
     with `on`, `parts`, `last_acted`, `blocked_by` (a sentence, or empty).
+- Deferred to plan 2 (final review F4): History rows carry no cost; spec section 7.5's "its cost where the meter priced it" lands in plan 2.
 
 - [ ] **Step 1: Write the failing tests**, one per behaviour:
 
