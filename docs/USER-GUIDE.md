@@ -189,7 +189,7 @@ for that.
 ## 5. Dashboard
 
 Set `[api] enabled = true` in `config.toml` and restart Hermes. The Hermes dashboard then shows a **Signalbox**
-tab with four views: Modules, Inbox, Reports and Signalbox core. Requests go through Hermes's authenticated dashboard to a
+tab with five views: Models, Modules, Inbox, Reports and Signalbox core. Requests go through Hermes's authenticated dashboard to a
 loopback API that serves a fixed list of operations (section "What the page cannot do" below). The tab uses the
 plugin's own data directory; no extra setting is needed for it to find the API.
 
@@ -233,6 +233,71 @@ on the module's state, then five sections:
 | Status | The state, start mode, health, permissions and the process it runs in, then each of the module's panels as labelled fields and tables |
 | Results | What the module did over a period, measured against the standard it states: one sentence first (whether the standard is met), the standard itself, the numbers and any tables, with **24 hours**, **7 days** and **30 days** to choose (7 days at first), and the same as a command: `module results <id> --period 7d`. The router shows requests routed and not routed, with the reason for each one not routed; the meter shows responses, tokens, estimated cost and cache use per model and day. Every bundled module reports results; each README states its standard and what it counts. A module that is not running says so |
 | Log and report | The newest audit records about the module (who did what, when) and the newest lines of its own log (the event and its details), each newest first, with the commands that show more: `audit tail --module <id>` and `module log <id>` |
+
+### The Models area
+
+The **Models** view, the first in the tab, is where you choose which models Hermes uses and when it changes them.
+Everything in it is done with buttons and fields on the page. This release works within the one provider your main
+conversation already uses. Writing Hermes's own model, provider and profile settings, a primary on another
+provider, subagents on other providers, the list of Hermes instances and projects come in the next release (plan 2,
+behind its own decision record); the Settings tab says so.
+
+**The status strip** sits above the tabs and always answers "which model am I on, and why?". It shows a light with
+its word (**in use**, **switched**, **failing** or **not known**), the model in use, and a
+sentence such as "your primary, in use", "quota used up, on another model until 15:00" or "kept by you". When the
+model changed since you last looked, it says **Changed**; **Seen** clears that. While Signalbox has moved you off
+your primary, the strip offers **Keep**, which stays on the model now in use and stops Signalbox moving you back,
+and **Back now**, which returns to your primary at the next request. A subagent that was handed work is shown
+on a line under the strip; the strip cannot stop it.
+
+**Models** is your short list, at most 20 models. Each row shows the light, the model, what it is good at, its
+cost (**Free**, **Subscribed**, **Paid** or **Self-hosted**) and today's use. **Make primary** sets the model the main
+conversation starts on. A row's menu changes what it is good at and its cost, sets a quota on it, and **Remove from
+my list**. A model that is still in use (your primary, or a subagent's model) is not removed on its own: the page
+asks which model should take over for each use, and puts the replacements and the removal in one set of changes.
+**Add a model** lets you pick from the provider's models; a paid model Signalbox has no price for asks you for its
+price per million tokens (input and output), and without one it cannot be added as paid. A subscribed model costs
+nothing per use and never counts toward the daily limit.
+
+**Subagents** shows each helper (such as Research) with what it is for, the model it uses and its cost. **Change**
+opens a picker; **Use this model** and **Cancel** apply or drop your choice. **Add a subagent** takes a name, one
+sentence on what it is for (Hermes reads that sentence when it chooses a subagent) and a model; a Research subagent
+is offered first, because the deep work rule uses it.
+
+**When to switch** lists the rules, each with a switch and a sentence you can read aloud:
+
+- **Quota rule:** when your primary runs out of quota, use a model you name (default: the best free model on your
+  list) until the quota resets, then go back. A subscription that reports its limit is left alone for the time you
+  set. **Set a quota on your primary** appears when Signalbox does not know the primary's quota.
+- **Deep work rule:** hand research to the Research subagent, then return to your primary. It is on while a Research
+  subagent exists, and the page says that Hermes decides when to hand work off.
+- **Failure rule:** when a model fails, try the next one on your list and leave the failed one alone for the time
+  you set.
+- **Spending rule:** spend at most an amount a day on paid models, then either **stay on free models** or **stop and
+  ask me**. Click the amount or the choice to edit it.
+
+**The daily limit, in plain words.** It counts all paid spend of the day (UTC), the main conversation and subagents
+together. Requests already running when it is reached finish, so today's spend can show a little more than the
+limit; no new paid request starts. After the limit is reached you choose one of two things. With **stay on free
+models**, Signalbox goes on with free and subscribed models. With **stop and ask me**, new turns in the main
+conversation are blocked with a message until you raise the limit (subagents cannot be blocked). A paid model with
+no known price cannot be used while a limit is set, because its cost could not be counted; enter its price on the
+model's row. Spend counts only while Signalbox has a fresh total from the meter. After more than 30 seconds without
+one, today's spend counts as unknown, so paid models are paused until it is read again. Paid models also need your
+permission to use them: setting the first limit takes two **Apply** steps, because the page can only warn about the
+money once the permission step is done. The first Apply gives the permission ("Let Signalbox use paid models"); the
+page then checks the limit again and shows the warning, and the second Apply sets the limit. If you stop after the
+first, paid models are allowed but no limit is set, and the rule says so; enter an amount to finish, or **Undo**
+the permission.
+
+Every change goes through the same steps: the page shows what will change, checks it, and applies nothing until you
+press **Apply**; a finding that needs a reason asks for one, and **Cancel** drops the whole set. Each applied step has
+an **Undo**.
+
+**History** lists what Signalbox did over the last **24 hours**, **7 days** or **30 days**, newest first: when, what
+changed, why, and how long it lasted, with an **Undo** beside each change that can be put back.
+
+**Settings** holds only one sentence in this release: "Instances and projects arrive in the next release."
 
 ### Signalbox core
 

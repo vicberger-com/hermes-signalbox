@@ -179,6 +179,11 @@ Stream `router`. No prompt or message text is logged.
 | `spend_read_failed` | Today's paid total could not be read (the meter or registry did not answer, or the read raised); logged when reading goes from working to failing, not on every try | `error` (`unreadable` or the error type) |
 | `spend_read_recovered` | Today's paid total could be read again after a failure | |
 
+Audited changes (`module.router.<name>`): `pin`, `auto`, `rule_add`, `rule_remove`, `budget`, `spend_limit`
+(`cents_per_day`, `after`), `rules_set` (`quota`, `failure`), `primary_set`, `keep` and `back` (each with the
+model, or `none`), `hard_stop` (reason `paid limit reached` for the dollar limit), plus the paid-use records
+listed under Quotas.
+
 ## Results (`module results router`)
 
 Standard: Every request Hermes sends is routed to a model from the registry; each one that is not says why.
@@ -202,8 +207,8 @@ or the resources module is not running. The supervisor turns a "not ok" into the
 | Panel | `router.status` | |
 | Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `subscription_wait_seconds` (3600, 60-86400), `hard_stop` (false) | |
 
-Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the six change
-actions. A paid rule or a higher budget is a warning when paid models can then actually be used (the
+Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the change
+actions (`pin`, `auto`, `rule_add`, `rule_remove`, `budget`, `spend_limit`, `rules_set`, `primary_set`, `keep`, `back`, `cooldown_clear`). A paid rule or a higher budget is a warning when paid models can then actually be used (the
 `llm.paid` grant, a rule and a budget above 0 all present). Otherwise the check notes what is still missing.
 Pins, rules, the budget, the primary, Keep and Back can be undone with `change undo <id>` (Back's ended cool-down cannot be put back). A cleared cool-down cannot be put back.
 
@@ -218,7 +223,8 @@ self-hosted resource is chosen, without `llm.paid` no paid one). The router need
 
 ## State and removal
 
-Tables `rules`, `pins`, `cooldowns`, `spend` (paid requests per day), `kv`, `decisions`. Removed with the module
+Tables `rules`, `pins`, `cooldowns`, `spend` (paid requests per day), `kv` (the paid budget, the dollar limit and
+its `after`, the rule switches, where the switch history begins), `decisions` (newest 1000) and `switches` (newest 5000). Removed with the module
 unless `keep_data`.
 
 ## Security review (M3 gate)

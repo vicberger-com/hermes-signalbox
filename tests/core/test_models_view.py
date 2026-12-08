@@ -215,7 +215,9 @@ def test_spending_rule_starts_from_what_is_in_effect() -> None:
         assert rule["on"] is False and rule["parts"]["amount"] == "$0"
     rule = _area(spend=base, router=_router(spend_limit=none), paid_granted=True)["rules"]["spending"]
     assert rule["on"] is True and rule["parts"]["amount"] == ""
-    assert rule["blocked_by"] == "Enter a daily amount to apply this rule."
+    assert rule["blocked_by"] == (
+        "Paid models are allowed, but no daily limit is set yet. Enter a daily amount to apply this rule."
+    )
     both = _area()["rules"]["spending"]
     assert both["on"] is True and both["parts"]["amount"] == "$5" and both["parts"]["today"] == "$1.20"
     assert "A limit on paid requests set earlier also still applies." in both["help"]

@@ -59,6 +59,8 @@ T: dict[str, str] = {
     "r_no_other": "There is no other model on your list to try, so this rule can't act.",
     "r_meter_spend": "The meter is stopped, so today's spend is unknown.",
     "r_amount": "Enter a daily amount to apply this rule.",
+    "r_paid_no_limit": "Paid models are allowed, but no daily limit is set yet. "
+    "Enter a daily amount to apply this rule.",
     "h_quota_use": "Goes back to your primary when the quota resets.",
     "h_quota_subscription": "A subscription's allowance can't be read, so Signalbox can't predict its reset. "
     "It waits the time you set and tries again.",
@@ -451,7 +453,7 @@ def _rules(
         (True, _dollars(limit), "") if limit > 0 else (paid_possible, "" if paid_possible else "$0", "")
     )
     if limit <= 0 and paid_possible:
-        blocked = T["r_amount"]
+        blocked = T["r_paid_no_limit"]
     if not spend_ok:
         blocked = T["r_meter_spend"]
     if limit <= 0 and not (router_ok and isinstance(paid_granted, bool)):

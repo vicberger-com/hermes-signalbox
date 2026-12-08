@@ -25,7 +25,10 @@ the API and a Hermes tool.
 
 - **Does:** catalog of providers, models, local endpoints, agents and tools with attachment controls. Each
   resource has state (manual, auto, disabled), cost class (free, paid, self-hosted), capability tags, limits and
-  priority. Pools group resources; consumers (main agent, a sub-agent, a function) are bound to pools.
+  priority. Pools group resources; consumers (main agent, a sub-agent, a function) are bound to pools. Since 1.2
+  the operator also keeps a short list of at most 20 models (`list_add`, `list_edit`, `list_remove`, `listed`) with
+  what each is good at, a cost kind (free, subscribed, paid, self-hosted) and operator prices per million tokens;
+  the dashboard's Models area is built on it.
 - **Hermes:** reads provider config and the models.dev cache; tool `signalbox_resources`.
 - **Capabilities:** `fs.read`, `net.outbound` (catalog refresh hosts only), `ui.panel`.
 - **Sources:** mnfst/awesome-free-llm-apis (CC0 data), open-free-llm-api/awesome-freellm-apis,
@@ -38,7 +41,11 @@ the API and a Hermes tool.
 - **Does:** picks a resource per request from the consumer's pool by task tier (T1 to T5), capability and
   health. Free first. Paid resources are used only when a gating rule matches (tier, complexity, context size,
   retries exhausted, explicit pin) and budget remains. Fails over on rate limit, quota, error or latency.
-  Optional upstream gateways are treated as single resources.
+  Optional upstream gateways are treated as single resources. Since 1.2: a primary model with Keep and Back
+  (`primary_set`, `keep`, `back`, `strip`), a daily dollar limit on paid use with a stay-on-free or ask choice
+  (`spend_limit`, `spend`), a subscription wait for a model that reports its limit
+  (`subscription_wait_seconds`), switches for the quota and failure rules (`rules_set`) and a switch history
+  (`history`).
 - **Hermes:** hooks `pre_llm_call`, `pre_api_request`, `api_request_error`,
   `transform_api_error_classification`; commands for pin and auto; `register_delegation_provider`.
 - **Capabilities:** `hermes.hooks`, `hermes.tools`, `llm.free`, `llm.paid` (gated), `net.outbound`.

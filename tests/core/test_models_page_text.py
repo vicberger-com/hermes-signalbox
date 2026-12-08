@@ -625,7 +625,7 @@ def test_findings_are_shown_in_the_page_words_by_code() -> None:
     )
     tree = render(view="ModelsArea", state=["models", loaded(_area()), flow])["tree"]
     text = _text(_by(tree, "models-change"))
-    assert "Paid models cost money" in text and "up to your daily limit" in text
+    assert "Paid models cost money" in text and "they are allowed." in text
     assert "role-coding" not in text and "pool" not in text.lower().replace("spool", "")
     assert "Plain words from a check." in text and FALLBACK in text
     _plain_rendered(tree)

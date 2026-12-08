@@ -1208,7 +1208,7 @@
   // What each finding means, by its code (hermes_signalbox.changes, and the router's and resources' checks), so
   // the page says it in its own words; a code it does not know falls back to the core's text when that is plain.
   var FINDING_WORDS = {
-    paid: "Paid models cost money. With this change they are allowed, up to your daily limit.",
+    paid: "Paid models cost money. With this change they are allowed.",
     paid_inactive: "Nothing is paid for yet: paid models also need to be allowed and a daily limit above $0.",
     limit_removed: "With no daily limit, paid models are used only as far as the older paid settings allow.",
     cooldown_cleared: "The model is tried again at once. If it fails again, it is left alone again.",
@@ -1357,7 +1357,7 @@
   // One step of a change set in words. The page never shows ops, action names, pools or capability ids.
   function describeStep(step, name) {
     var a = step.args || {};
-    if (step.op === OP_GRANT) return "Let Signalbox use paid models, within your daily limit";
+    if (step.op === OP_GRANT) return "Let Signalbox use paid models";
     if (step.op === OP_CONFIG) {
       return a.key === "cooldown_seconds" ? "Leave a failed model alone for " + spanWords(Number(a.value)) :
         "After a subscription reports its limit, wait " + spanWords(Number(a.value)) + " before trying it again";
