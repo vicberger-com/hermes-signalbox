@@ -82,6 +82,8 @@ T: dict[str, str] = {
     "h_spend_old": "A limit on paid requests set earlier also still applies.",
     "h_spend_reached": "Today's limit is reached.",
     "h_spend_unpriced": "{n} paid responses had no known price, so today's total may be low.",
+    "h_spend_model_price": "Your conversation's model has no known price, so Hermes won't use it while a daily "
+    "limit is set. Give it a price or choose another primary.",
     "after_free": "stay on free models",
     "after_ask": "stop and ask me",
     # history
@@ -472,6 +474,8 @@ def _rules(
         help_.append(T["h_spend_old"])
     if spend_ok and spend.get("reached"):
         help_.append(T["h_spend_reached"])
+    if spend_ok and limit > 0 and spend.get("model_unpriced"):
+        help_.append(T["h_spend_model_price"])
     if spend_ok and int(spend.get("unpriced", 0)) > 0:
         help_.append(T["h_spend_unpriced"].format(n=int(spend["unpriced"])))
     on: bool | None

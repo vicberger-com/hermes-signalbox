@@ -322,6 +322,7 @@ def _all_texts() -> list[str]:
         _area(spend=SignalboxError(API_OFF), quotas=SignalboxError(API_OFF)),
         _area(spend=_spend(cents_per_day=0), router=_router(spend_limit={"cents_per_day": 0})),
         _area(spend=_spend(after="ask", reached=True, cents_today=700)),
+        _area(spend=_spend(model_unpriced=True)),
         models_area(**_errors(), now=NOW, tz=TZ),
     ]  # fmt: skip
     change = {
@@ -484,3 +485,14 @@ def test_f3_the_routed_consumer_is_the_one_the_router_names() -> None:
     assert other["why"] != "Gemini 2.5 Flash quota used up"  # "main" is not the routed consumer here
     assert _area(history=main)["rules"]["quota"]["last_acted"] == "15:00"  # the strip names "main" here
     assert _area(history=main, strip=_strip() | {"consumer": "agent:x"})["rules"]["quota"]["last_acted"] == ""
+
+
+def test_f2_spending_rule_says_the_conversation_model_has_no_known_price() -> None:
+    line = ("Your conversation's model has no known price, so Hermes won't use it while a daily limit is set. "
+            "Give it a price or choose another primary.")  # fmt: skip
+    assert line in _area(spend=_spend(model_unpriced=True))["rules"]["spending"]["help"]
+    assert line not in _area(spend=_spend(model_unpriced=False))["rules"]["spending"]["help"]
+    assert line not in _area(spend=_spend())["rules"]["spending"]["help"]
+    no_limit = _spend(cents_per_day=0, model_unpriced=True)
+    assert line not in _area(spend=no_limit, router=_router(spend_limit={"cents_per_day": 0}))["rules"][
+        "spending"]["help"]  # fmt: skip

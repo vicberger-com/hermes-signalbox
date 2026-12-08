@@ -410,10 +410,14 @@ def _settle(core: Core, seconds: float = 5.0) -> None:
 
 def _cool_free(core: Core) -> None:
     for rid in ("openrouter/free/small:free", "openrouter/free/long:free"):
-        sent = {"body": {"model": rid.split("/", 1)[1]}}
-        core.bridge.dispatch_hook(
-            "api_request_error", {"provider": OR, "turn_id": "z", "status_code": 429, "request": sent}
-        )
+        _cool(core, rid.split("/", 1)[1])
+
+
+def _cool(core: Core, model: str) -> None:
+    sent = {"body": {"model": model}}
+    core.bridge.dispatch_hook(
+        "api_request_error", {"provider": OR, "turn_id": "z", "status_code": 429, "request": sent}
+    )
 
 
 def test_h1_c1_slow_route_cold_never_sends_paid_uncharged(
@@ -897,6 +901,8 @@ def test_h6_wp9b_a_cleared_cool_down_cannot_be_undone_and_says_so(core: Core) ->
 # Task 2 (Models area): daily dollar limit, subscription wait, rule switches.
 
 PAID_LIMIT_CODE = "paid_limit_reached"
+SPEND_UNKNOWN_CODE = "paid_spend_unknown"
+MODEL_PRICE_CODE = "model_price_unknown"
 
 
 def with_meter(core: Core, clock: Clock) -> None:
@@ -968,6 +974,7 @@ def test_dollar_limit_allows_paid_until_reached(core: Core, clock: Clock) -> Non
         "after": "free",
         "reached": True,
         "unpriced": 0,
+        "model_unpriced": True,  # the configured x/default is not in the registry
     }
 
 
@@ -1953,8 +1960,8 @@ def test_h1_unknown_spend_blocks_like_a_reached_limit(core: Core, clock: Clock) 
     rt(core, "spend_limit", cents_per_day=100, after="free")  # no meter: today's total is unknown
     route(core, request(), turn="warm")
     _cool_free(core)
-    assert inst.gate({"model": "x/unknown"}) == PAID_LIMIT_CODE
-    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE
+    assert inst.gate({"model": "x/unknown"}) == MODEL_PRICE_CODE  # never counted, whatever the total
+    assert inst.gate({"model": "paid/big"}) == SPEND_UNKNOWN_CODE
     assert inst.gate({"model": "free/small:free"}) is None
 
 
@@ -1967,7 +1974,7 @@ def test_h1_under_ask_unknown_spend_blocks_when_nothing_free_is_left(core: Core,
     _cool_free(core)
     with inst._fast:
         inst._spend_cache = (clock.now, None, 0)  # a fresh failure: the "ask" rule alone does not block
-    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE
+    assert inst.gate({"model": "paid/big"}) == SPEND_UNKNOWN_CODE
 
 
 def test_h1_stale_total_is_read_once_inline_after_idle(
@@ -1992,8 +1999,8 @@ def test_h1_stale_total_is_read_once_inline_after_idle(
     clock.now += 31
     _cool_free(core)  # still nothing free to stay on
     monkeypatch.setattr(inst, "_compute_spend", lambda: None)  # the meter is down
-    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE  # the read failed: unknown, fail closed
-    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE
+    assert inst.gate({"model": "paid/big"}) == SPEND_UNKNOWN_CODE  # the read failed: unknown, fail closed
+    assert inst.gate({"model": "paid/big"}) == SPEND_UNKNOWN_CODE
     assert reads == [1, 1]  # inside the 5 s back-off: no second read
     assert inst._refresher is None
 
@@ -2101,8 +2108,9 @@ def test_n1_unpriced_main_model_below_the_limit_is_blocked_from_the_first_turn(
     core: Core, clock: Clock, model: str
 ) -> None:
     inst = _below_limit_nothing_free(core, clock)
+    _cool(core, "paid/big")  # no priced paid model to move the turn to either
     for turn in range(3):  # the probe's three turns: none goes out uncounted
-        assert inst.gate({"model": model, "turn_id": f"n{turn}"}) == PAID_LIMIT_CODE
+        assert inst.gate({"model": model, "turn_id": f"n{turn}"}) == MODEL_PRICE_CODE
     assert rt(core, "spend")["cents_today"] == 0 and rt(core, "spend")["reached"] is False
     assert inst.gate({"model": model, "parent_session_id": "s0"}) is None  # main turns only
 
@@ -2153,7 +2161,7 @@ def test_n2_a_slow_spend_read_counts_as_unknown_within_the_gate_time(
 
     monkeypatch.setattr(inst, "_compute_spend", slow)
     started = time.monotonic()
-    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE  # timed out: unknown, so the rule blocks
+    assert inst.gate({"model": "paid/big"}) == SPEND_UNKNOWN_CODE  # timed out: unknown, so the rule blocks
     took = time.monotonic() - started
     assert took < 1.8  # decided inside the bridge's 2 s
     release.set()
@@ -2357,3 +2365,98 @@ def test_f3_make_primary_applies_to_the_configured_consumer(core: Core) -> None:
 def test_f3_strip_and_history_name_the_default_consumer(core: Core) -> None:
     assert rt(core, "strip")["consumer"] == "main"
     assert rt(core, "history", since=0, until=10)["consumer"] == "main"
+
+
+# Final review F2: the gate's codes say which of three causes stopped the turn, over the whole decision table
+# (the same table is in the gate's docstring).
+
+_FREE, _PRICED, _UNPRICED, _UNREG = "free/small:free", "paid/big", "paid/mystery", "vendor/not-in-the-registry"
+_GATE_TABLE = [
+    # (limit $, after, hard_stop, spend, model, subagent turn, free model usable, priced paid usable, code)
+    (0, "free", False, "below", _PRICED, False, False, True, None),
+    (0, "free", False, "below", _UNREG, False, False, True, None),
+    (0, "free", True, "below", _PRICED, False, False, True, "paid_model_not_allowed"),
+    (0, "free", True, "below", _UNREG, False, False, True, None),
+    (5, "free", False, "below", _FREE, False, False, True, None),
+    (5, "free", False, "below", _PRICED, False, False, True, None),
+    (5, "free", False, "below", _UNPRICED, False, False, True, None),  # routing moves it to the priced model
+    (5, "free", False, "below", _UNPRICED, False, False, False, MODEL_PRICE_CODE),
+    (5, "free", False, "below", _UNREG, False, False, True, None),
+    (5, "free", False, "below", _UNREG, False, False, False, MODEL_PRICE_CODE),
+    (5, "free", False, "below", _UNPRICED, False, True, False, None),  # a free model takes it
+    (1, "free", False, "reached", _FREE, False, False, True, None),
+    (1, "free", False, "reached", _PRICED, False, False, True, PAID_LIMIT_CODE),
+    (1, "free", False, "reached", _UNPRICED, False, False, True, PAID_LIMIT_CODE),
+    (1, "free", False, "reached", _UNREG, False, False, False, PAID_LIMIT_CODE),
+    (1, "free", False, "reached", _PRICED, False, True, True, None),
+    (5, "free", False, "unknown", _FREE, False, False, True, None),
+    (5, "free", False, "unknown", _PRICED, False, False, True, SPEND_UNKNOWN_CODE),
+    (5, "free", False, "unknown", _UNPRICED, False, False, True, MODEL_PRICE_CODE),
+    (5, "free", False, "unknown", _UNREG, False, False, True, MODEL_PRICE_CODE),
+    (5, "ask", False, "below", _PRICED, False, True, True, None),
+    (1, "ask", False, "reached", _PRICED, False, True, True, PAID_LIMIT_CODE),
+    (5, "ask", False, "unknown", _PRICED, False, True, True, None),
+    (5, "ask", False, "unknown", _PRICED, False, False, True, SPEND_UNKNOWN_CODE),
+    (1, "ask", False, "reached", _UNPRICED, False, False, False, PAID_LIMIT_CODE),
+    (1, "free", False, "reached", _PRICED, True, False, True, None),  # a subagent's turn
+    (5, "free", False, "below", _UNREG, True, False, False, None),
+    (5, "ask", False, "unknown", _PRICED, True, False, True, None),
+    (1, "free", True, "reached", _PRICED, False, False, True, "paid_model_not_allowed"),
+]
+
+
+@pytest.mark.parametrize(
+    ("limit", "after", "hard_stop", "spend", "model", "subagent", "free", "priced", "code"), _GATE_TABLE
+)
+def test_f2_gate_decision_table(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch, limit: int, after: str, hard_stop: bool,
+    spend: str, model: str, subagent: bool, free: bool, priced: bool, code: str | None,
+) -> None:  # fmt: skip
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    inst.settings["hard_stop"] = hard_stop
+    if spend == "reached":
+        seed(core, "paid/big", inp=1_000_000)  # $3.00
+    if limit:
+        rt(core, "spend_limit", cents_per_day=limit * 100, after=after)
+    if spend == "unknown":
+        monkeypatch.setattr(inst, "_compute_spend", lambda: None)
+    inst._refresh_spend()
+    route(core, request(), turn="warm")  # the candidates are remembered
+    if not free:
+        _cool_free(core)
+    if not priced:
+        _cool(core, "paid/big")
+    meta: dict[str, Any] = {"model": model, "turn_id": "g"}
+    if subagent:
+        meta["parent_session_id"] = "s0"
+    assert inst.gate(meta) == code
+
+
+def test_f2_spend_says_when_the_configured_model_has_no_known_price(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    assert rt(core, "spend")["model_unpriced"] is False  # no turn seen yet: not known
+    for model, unpriced in ((_UNPRICED, True), (_UNREG, True), (_PRICED, False), (_FREE, False)):
+        _router(core).gate({"model": model})
+        assert rt(core, "spend")["model_unpriced"] is unpriced, model
+    route(core, request(model=_UNPRICED), turn="r")  # a main request names it too
+    assert rt(core, "spend")["model_unpriced"] is True
+    rt(core, "spend_limit", cents_per_day=0, after="free")
+    assert rt(core, "spend")["model_unpriced"] is False  # only under a limit
+
+
+def test_f2_each_stop_is_audited_with_its_own_wording(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")  # no meter: unknown
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    assert inst.gate({"model": _PRICED}) == SPEND_UNKNOWN_CODE
+    record = _audits(core, "module.router.hard_stop")[-1]["detail"]
+    assert record["reason"] == "paid spend unknown" and "can't be read" in record["message"]
+    assert inst.gate({"model": _UNREG}) == MODEL_PRICE_CODE
+    record = _audits(core, "module.router.hard_stop")[-1]["detail"]
+    assert record["reason"] == "model price unknown" and "no known price" in record["message"]

@@ -53,6 +53,10 @@ MAX_CENTS_PER_DAY = 10_000_000
 AFTER_LIMIT = ("free", "ask")
 PAID_LIMIT_CODE = "paid_limit_reached"  # a gate returns a code; the bridge writes the sentence (ADR-0006)
 PAID_LIMIT_MESSAGE = "Today's paid limit is reached. Raise it in Signalbox to continue on paid models."
+SPEND_UNKNOWN_CODE = "paid_spend_unknown"  # final review F2: the total cannot be read (meter or registry down)
+SPEND_UNKNOWN_MESSAGE = "Today's paid spend can't be read, so paid models wait until it can."
+MODEL_PRICE_CODE = "model_price_unknown"  # final review F2: the configured model has no known price
+MODEL_PRICE_MESSAGE = "The conversation's model has no known price, so it isn't used while a daily limit is set."
 _NOT_PAID = frozenset({"free", "self-hosted", "subscribed"})  # every other class counts as paid in the total
 SPEND_SOFT_SECONDS = 10.0  # a total this old is refreshed off the request path, before it expires
 SPEND_FAILURE_SECONDS = 5.0  # how long a failed read stays "unknown" before the next try
@@ -135,6 +139,7 @@ class RouterModule(StateTables):
         self._gate_reader: threading.Thread | None = None  # the turn gate's bounded spend read, if any
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
+        self._configured = ""  # the main session's configured model, as its last turn or request named it
         # models with a listing price, read off the request path by the spend refresh; None = not read (or the
         # last read failed), so no paid model counts as priced under a limit
         self._operator_priced: frozenset[str] | None = None
@@ -763,6 +768,8 @@ class RouterModule(StateTables):
         # the same paid rules, budget charge, quotas and failover as the main session.
         consumer = str(context.get("delegated_consumer") or "") or None
         free_only = bool(context.get("delegated_free_only"))
+        if consumer is None:
+            self._remember_configured(str(request.get("model") or ""))
         claim = context.get("claim")
         request_id = str(context.get("api_request_id") or "")
         with self._lock:  # choice and paid-budget charge are one step (concurrent Hermes requests)
@@ -999,13 +1006,34 @@ class RouterModule(StateTables):
         return fallback, why, rid
 
     def gate(self, meta: dict[str, Any]) -> str | None:
-        """Turn gate (ADR-0006), registered always. It blocks in these cases: ``hard_stop`` (below); a
-        dollar limit set to ``after = "ask"`` that is reached today; and, whatever ``after`` is, a dollar
-        limit that is reached or whose total is unknown when routing could not keep the turn off paid models
-        (security review H-1: nothing free to stay on, or the configured model is paid or not in the
-        registry). The limit cases are for main turns only. Without a dollar limit nothing changes. A gate
-        answers with a code; the bridge writes the sentence. The limit's own wording goes into the audit
-        record."""
+        """Turn gate (ADR-0006), registered always. A gate answers with a code; the bridge writes the
+        sentence. The limit's own wording goes into the audit record.
+
+        In this order:
+
+        1. A slow route let a paid model through (ADR-0013): ``route_timeout``, for the next turn of any kind
+           without a dollar limit, for the next main turn under one.
+        2. ``hard_stop``: ``quota_exhausted`` or ``paid_model_not_allowed`` (``_hard_stop``).
+        3. With no dollar limit, or for a subagent's turn (its requests are refused paid instead), nothing
+           else blocks.
+        4. Under a limit, for a main turn, with ``risk`` what the configured model would go out as when
+           routing cannot keep it off paid (``_may_go_paid``: none, priced or unpriced) and today's total
+           (below, reached or unknown):
+
+           ============================  =========  ======================  ======================
+           risk                          below      reached                 unknown
+           ============================  =========  ======================  ======================
+           none (free, or free spare)    -          ``ask``: limit reached  -
+           priced paid                   -          ``paid_limit_reached``  ``paid_spend_unknown``
+           unpriced paid / unregistered  price (*)  ``paid_limit_reached``  ``model_price_unknown``
+           ============================  =========  ======================  ======================
+
+           (*) ``model_price_unknown`` (security re-check N-1: its spend is never counted), unless a priced,
+           usable paid model of the main consumer can take the turn instead while today's total is known and
+           below the limit and paid use is allowed (routing then moves the turn to it, and it is counted).
+           ``after`` matters only in the first row: ``ask`` also blocks a reached limit when routing keeps the
+           turn free. An unknown total under ``ask`` with the turn kept free does not block.
+        """
         if self.ctx is None:
             return None
         main_turn = not meta.get("parent_session_id")
@@ -1023,32 +1051,54 @@ class RouterModule(StateTables):
             code = self._hard_stop(meta)
             if code is not None:
                 return code
-        if limit > 0 and main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
-            # Security review H-1 and N-1: middleware cannot refuse a request, so a main turn that routing
-            # could not keep off paid is stopped here (any ``after``): an unregistered or unpriced paid model
-            # whenever a limit is set (its spend is never counted), a priced one when the limit is reached or
-            # unknown.
-            risk = self._may_go_paid(str(meta.get("model") or ""))
-            if risk == "unpriced":
-                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
-                               detail="unpriced model, nothing free", message=PAID_LIMIT_MESSAGE)  # fmt: skip
-                return PAID_LIMIT_CODE
-            if after != "ask" and risk is None:
-                return None  # routing keeps this turn off paid: the total does not matter
-            today, failed, _ = self._cached_spend()
-            if today is None and not failed:
-                # one read at the turn start (a request may not wait), never repeated inside the failure
-                # back-off, bounded by its own deadline (N-2); a failed or late read leaves it unknown
-                today = self._read_spend_bounded()
-            if after == "ask" and today is not None and today[0] >= limit:
-                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
-                               message=PAID_LIMIT_MESSAGE)  # fmt: skip
-                return PAID_LIMIT_CODE
-            if risk is not None and (today is None or today[0] >= limit):
-                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
-                               detail="nothing free to stay on", message=PAID_LIMIT_MESSAGE)  # fmt: skip
-                return PAID_LIMIT_CODE
+        if limit <= 0 or not main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
+            return None
+        # Security review H-1 and N-1: middleware cannot refuse a request, so a main turn that routing could
+        # not keep off paid is stopped here (any ``after``).
+        model = str(meta.get("model") or "")
+        self._remember_configured(model)
+        today, failed, _ = self._cached_spend()
+        risk = self._may_go_paid(model, self._paid_room(today, limit))
+        if after != "ask" and risk is None:
+            return None  # routing keeps this turn off paid: the total does not matter
+        if today is None and not failed:
+            # one read at the turn start (a request may not wait), never repeated inside the failure back-off,
+            # bounded by its own deadline (N-2); a failed or late read leaves it unknown
+            today = self._read_spend_bounded()
+            if risk == "unpriced":  # a total read just now may show room on a priced model
+                risk = self._may_go_paid(model, self._paid_room(today, limit))
+        reached = today is not None and today[0] >= limit
+        if reached and (after == "ask" or risk is not None):
+            return self._stop(PAID_LIMIT_CODE, "paid limit reached",
+                              "" if risk is None else "nothing free to stay on")  # fmt: skip
+        if risk == "unpriced":
+            return self._stop(MODEL_PRICE_CODE, "model price unknown", "unpriced model, nothing free")
+        if risk is not None and today is None:
+            return self._stop(SPEND_UNKNOWN_CODE, "paid spend unknown", "nothing free to stay on")
         return None
+
+    def _stop(self, code: str, reason: str, detail: str) -> str:
+        """Audit a turn the limit stops (with the limit's own wording) and answer its code."""
+        extra = {"detail": detail} if detail else {}
+        message = {PAID_LIMIT_CODE: PAID_LIMIT_MESSAGE, MODEL_PRICE_CODE: MODEL_PRICE_MESSAGE,
+                   SPEND_UNKNOWN_CODE: SPEND_UNKNOWN_MESSAGE}[code]  # fmt: skip
+        self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason=reason, message=message, **extra)
+        return code
+
+    def _paid_room(self, today: tuple[int, int] | None, limit: int) -> bool:
+        """Paid use is allowed for the main consumer now: the grant, today's total known and below the limit,
+        and the request budget (when set) not used up. What routing's ``_paid_ok`` needs under a limit."""
+        if today is None or today[0] >= limit or not self.ctx.has("llm.paid"):
+            return False
+        budget = self._budget()
+        return budget == 0 or self._spent_today() < budget
+
+    def _remember_configured(self, model: str) -> None:
+        """The main session's configured model, as the last main turn or request named it (memory only), so
+        ``spend`` can say whether it has a known price."""
+        if model:
+            with self._fast:
+                self._configured = model[:200]
 
     def _read_spend_bounded(self) -> tuple[int, int] | None:
         """Security re-check N-2: today's total read for the turn gate, within ``GATE_READ_SECONDS``. The read
@@ -1071,7 +1121,7 @@ class RouterModule(StateTables):
         thread.join(GATE_READ_SECONDS)
         return box[0] if box else None
 
-    def _may_go_paid(self, model: str) -> str | None:
+    def _may_go_paid(self, model: str, paid_room: bool = False) -> str | None:
         """Memory only (the turn path reads no registry): whether a main turn configured for ``model`` could
         go out on a paid model: ``None`` when it stays off paid; else ``"priced"`` (a paid model with a known
         price, counted toward the limit) or ``"unpriced"`` (not in the registry, or paid with no operator
@@ -1080,7 +1130,10 @@ class RouterModule(StateTables):
         cool-down (the fallback ``_guard_eval`` uses). A configured model that is not paid goes out free.
         Reads the remembered candidates, else the resolve cache; with neither (after a start) what the model
         is cannot be known, so it counts as unpriced (fail closed) and the candidates are read off the turn
-        path."""
+        path. ``paid_room`` (paid use is allowed now, today's total known and below the limit): a priced,
+        usable paid model of the main consumer also counts as somewhere to go, so an unpriced or unregistered
+        configured model then answers ``"priced"``: routing moves the turn to that model and it is counted
+        (final review F2)."""
         consumer = self.settings["consumer"]
         now = self.clock()
         with self._fast:
@@ -1105,16 +1158,25 @@ class RouterModule(StateTables):
             return any(c.cost_class != "paid" and c.state == "auto" and c.id not in cooling
                        for c in lists[provider])  # fmt: skip
 
+        def priced_room(provider: str) -> bool:
+            if not paid_room or "all" in cooling or f"provider:{provider}" in cooling:
+                return False
+            return any(c.cost_class == "paid" and c.priced and c.state == "auto" and c.id not in cooling
+                       for c in lists[provider])  # fmt: skip
+
         for provider, candidates in lists.items():
             current = next((c for c in candidates if c.model == model), None)
             if current is not None:
                 if current.cost_class != "paid" or spare(provider):
                     return None
-                return "priced" if current.priced else "unpriced"
+                return "priced" if current.priced or priced_room(provider) else "unpriced"
         if len(lists) < len(known):
             return "unpriced"  # not remembered everywhere: it may be an unpriced paid model there
-        # unregistered: counts as paid and unpriced; it needs a free fallback on every provider
-        return None if all(spare(p) for p in lists) else "unpriced"
+        # unregistered: counts as paid and unpriced; it needs a free fallback (or, with room, a priced paid
+        # model) on every provider
+        if all(spare(p) for p in lists):
+            return None
+        return "priced" if all(spare(p) or priced_room(p) for p in lists) else "unpriced"
 
     def _kick_warm(self) -> None:
         """Read the main consumer's candidates and cool-downs off the turn path (one at a time, never waited
@@ -1438,7 +1500,22 @@ class RouterModule(StateTables):
             raise SignalboxError("Today's spend cannot be read: the meter or the registry is not answering.")
         limit, after = self._limit()
         return {"cents_today": today[0], "cents_per_day": limit, "after": after,
-                "reached": limit > 0 and today[0] >= limit, "unpriced": today[1]}  # fmt: skip
+                "reached": limit > 0 and today[0] >= limit, "unpriced": today[1],
+                "model_unpriced": limit > 0 and self._configured_unpriced()}  # fmt: skip
+
+    def _configured_unpriced(self) -> bool:
+        """The main session's configured model (as its last turn or request named it) has no known price:
+        paid with no operator price and no non-zero catalogue price, or not in the registry (which counts as
+        paid under a limit). Unknown (no turn seen yet) is ``False``. An action, not the request path."""
+        with self._fast:
+            model = self._configured
+        if not model:
+            return False
+        for provider in self.settings["providers"]:
+            found = next((c for c in self._candidates(provider) if c.model == model), None)
+            if found is not None:
+                return found.cost_class == "paid" and not found.priced
+        return True
 
     def rules_set(self, quota: bool, failure: bool) -> dict[str, Any]:
         """The switches of rule 1 (a quota cool-down moves the pinned primary) and rule 3 (a failure cools the

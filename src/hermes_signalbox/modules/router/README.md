@@ -119,12 +119,18 @@ today's spend counts as unknown, so a request that times out then can block the 
 new main turns (not subagent turns, which carry `parent_session_id`) through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
 the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
 paid models.", is in the `module.router.hard_stop` audit record. Whatever `after` is (security review H-1), a
-main turn is also blocked with `paid_limit_reached` while the total is reached or unknown and routing could not
+main turn is also blocked while the total is reached (`paid_limit_reached`) or unknown (`paid_spend_unknown`) and routing could not
 keep that turn off paid models: no free, self-hosted or subscribed `auto` model of the main consumer is free of a
 cool-down, and the configured model is paid or not in the registry. A configured model that is not paid is never
 blocked. An unregistered configured model, or a paid one with no known price (no operator price and no non-zero
-catalogue price), is blocked on those terms whenever a limit is set, even below it (security re-check N-1): its
-spend is never counted, so nothing else would bound it. A priced paid model below the limit is allowed. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
+catalogue price), is blocked on those terms whenever a limit is set, even below it (security re-check N-1), with
+`model_price_unknown` (`paid_limit_reached` once the limit is reached): its spend is never counted, so nothing
+else would bound it, unless a priced `auto` paid model of the main consumer is free of a cool-down while paid use
+is allowed and today's total is known and below the limit (routing then moves the turn to that model, and it is
+counted). A priced paid model below the limit is allowed. The gate's docstring holds the whole decision table.
+Each stop is audited (`module.router.hard_stop`) with its reason and its own wording. `spend` also answers
+`model_unpriced`: under a limit, whether the main session's configured model (as its last turn or request named
+it) has no known price. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
 limit the main session's unregistered model counts as paid and unpriced, like a delegated child's, so routing
 sends a free model in its place whenever one is usable. The gate judges availability from memory only (the
 remembered candidates, else the resolve cache, and the cool-downs); with neither (after a start, before the
