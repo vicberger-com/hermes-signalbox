@@ -1,6 +1,6 @@
 # Models area: design (piece 1 of 3)
 
-Date: 2026-12-07. Status: draft for the operator's approval. Brainstormed with the operator in the
+Date: 2026-12-07. Status: approved by the operator, 2026-12-07. Brainstormed with the operator in the
 signalbox-test session; mockups in `.superpowers/brainstorm/` (not committed).
 
 ## 1. Intent and why
