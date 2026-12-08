@@ -30,7 +30,7 @@ from typing import Any
 from hermes_signalbox.errors import SignalboxError
 from hermes_signalbox.modkit import StateTables, Tally, default_models_dev_cache, plural, results_answer
 
-from .catalog import ID, STATES, TAG, diff, from_file, from_models_dev
+from .catalog import COST_CLASSES, ID, STATES, TAG, diff, from_file, from_models_dev
 
 _POOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 _CONSUMER = re.compile(r"(main|(subagent|function|agent):[A-Za-z0-9._-]{1,64})\Z")
@@ -38,6 +38,15 @@ _IMPORT_ID = re.compile(r"[a-f0-9]{12}\Z")
 # ``tags`` are the user's; ``source_tags`` come from the catalog and are replaced by imports.
 _COLS = "id, kind, provider, name, state, cost_class, tags, limits, priority, source, updated_at, source_tags"
 MAX_PENDING = 5
+MAX_LISTED = 20
+# The short list: ``subscribed`` is a cost kind the catalogue does not know (a flat-fee plan).
+COST_KINDS = (*COST_CLASSES, "subscribed")
+_TAG_ORDER = ("tools", "reasoning", "vision", "open-weights")
+_LISTING = "id, good_at, cost_kind, price_input, price_output, listed_at"
+NO_PRICE = (
+    "Signalbox doesn't know this model's price, so it can't keep it within your daily limit. "
+    "Enter its price per million tokens."
+)
 
 
 def _now() -> str:
@@ -98,13 +107,26 @@ class ResourcesModule(StateTables):
             primary_key=["pool", "resource"],
         )
         state.create_table("bindings", [("consumer", text), ("pool", text)], primary_key=["consumer"])
+        # the operator's short list; a new table because create_table cannot add columns to ``resources``
+        state.create_table(
+            "listing",
+            [
+                ("id", text),
+                ("good_at", text),
+                ("cost_kind", text),
+                ("price_input", text),
+                ("price_output", text),
+                ("listed_at", text),
+            ],
+            primary_key=["id"],
+        )
         state.create_table(
             "imports",
             [("id", text), ("source", text), ("created_at", text), ("diff", text)],
             primary_key=["id"],
         )
         # import_preview replaces the pending import from the same source, so it is not read-only (R1 review)
-        read_only = {"list", "show", "pools", "resolve", "check", "results"}
+        read_only = {"list", "show", "pools", "resolve", "check", "results", "listed"}
         params: dict[str, dict[str, type]] = {
             "list": {
                 "state": str,
@@ -135,6 +157,22 @@ class ResourcesModule(StateTables):
             "import_discard": {"import_id": str},
             "check": {"action": str, "args": str},
             "results": {"since": int, "until": int},  # H6 WP5b
+            "listed": {},
+            "list_add": {
+                "id": str,
+                "good_at": str,
+                "cost_kind": str,
+                "price_input": str,
+                "price_output": str,
+            },
+            "list_edit": {
+                "id": str,
+                "good_at": str,
+                "cost_kind": str,
+                "price_input": str,
+                "price_output": str,
+            },
+            "list_remove": {"id": str},
         }
         self.tally = Tally(state)
         for name, spec in params.items():
@@ -154,9 +192,15 @@ class ResourcesModule(StateTables):
 
     # storage helpers ----------------------------------------------------------------------------------
 
-    def _row(self, row: tuple[Any, ...]) -> dict[str, Any]:
+    def _row(self, row: tuple[Any, ...], effective: bool = True) -> dict[str, Any]:
+        """A resource row. ``cost_class`` is the listing's cost kind when one is set, else the catalogue's;
+        an import compares with ``effective=False`` so the override never reads as a catalogue change."""
         keys = [c.strip() for c in _COLS.split(",")]
         out = dict(zip(keys, row, strict=True))
+        if effective:
+            kind = self._q(f"SELECT cost_kind FROM {self._t('listing')} WHERE id = ?", (out["id"],))  # nosec B608
+            if kind and kind[0][0]:
+                out["cost_class"] = kind[0][0]
         out["user_tags"] = json.loads(out["tags"] or "[]")
         out["source_tags"] = json.loads(out["source_tags"] or "[]")
         out["tags"] = sorted({*out["user_tags"], *out["source_tags"]})
@@ -278,6 +322,136 @@ class ResourcesModule(StateTables):
         found = [self._row(r) for r in self._q(sql, (pool,))]
         self.tally.add("lookup", "model" if found else "none")
         return {"consumer": consumer, "pool": pool, "resources": found}
+
+    # the short list ----------------------------------------------------------------------------------------
+
+    def _listing(self, rid: str) -> dict[str, str] | None:
+        rows = self._q(f"SELECT {_LISTING} FROM {self._t('listing')} WHERE id = ?", (rid,))  # nosec B608
+        return dict(zip(_LISTING.split(", "), rows[0], strict=True)) if rows else None
+
+    def _listed_ids(self) -> list[str]:
+        """Listed = has a listing row and is still switched on."""
+        sql = (
+            f"SELECT l.id FROM {self._t('listing')} l JOIN {self._t('resources')} r ON r.id = l.id "  # nosec B608
+            "WHERE r.state != 'disabled' ORDER BY l.listed_at, l.id"
+        )
+        return [str(i) for (i,) in self._q(sql)]
+
+    @staticmethod
+    def _price(text: str, what: str) -> str:
+        try:
+            value = float(text)
+        except ValueError:
+            value = -1.0
+        if not 0 <= value < 1_000_000 or text.strip().lower() in ("nan", "inf", "infinity"):
+            raise SignalboxError(f"The {what} price must be a number of US dollars per million tokens.")
+        return text.strip()
+
+    def _kind(self, text: str) -> str:
+        if text and text not in COST_KINDS:
+            raise SignalboxError(f"The cost must be one of {', '.join(COST_KINDS)}.")
+        return text
+
+    def _store_listing(self, rid: str, good_at: str, kind: str, p_in: str, p_out: str) -> None:
+        """Validate and write the listing row (the caller has merged old values with new)."""
+        self._get(rid)
+        if bool(p_in) != bool(p_out):
+            raise SignalboxError("Enter both prices, input and output, or neither.")
+        sql = f"SELECT cost_class FROM {self._t('resources')} WHERE id = ?"  # nosec B608
+        if (kind or str(self._q(sql, (rid,))[0][0])) == "paid" and not p_in:
+            raise SignalboxError(NO_PRICE)
+        old = self._listing(rid)
+        listed_at = old["listed_at"] if old else _now()
+        sql = f"INSERT OR REPLACE INTO {self._t('listing')} VALUES (?, ?, ?, ?, ?, ?)"  # nosec B608
+        self._q(sql, (rid, good_at[:200], kind, p_in, p_out, listed_at))
+
+    def _default_good_at(self, row: dict[str, Any]) -> str:
+        tags = [t for t in row["tags"] if t != "stale"]
+        tags.sort(key=lambda t: (_TAG_ORDER.index(t) if t in _TAG_ORDER else len(_TAG_ORDER), t))
+        return ", ".join(tags)
+
+    def listed(self) -> dict[str, Any]:
+        models = []
+        for rid in self._listed_ids():
+            row, entry = self._get(rid), self._listing(rid) or {}
+            p_in, p_out = entry.get("price_input", ""), entry.get("price_output", "")
+            models.append(
+                {
+                    "id": rid,
+                    "provider": row["provider"],
+                    "name": row["name"],
+                    "good_at": entry.get("good_at", ""),
+                    "cost_kind": row["cost_class"],
+                    "state": row["state"],
+                    "stale": "stale" in row["source_tags"],
+                    "price": {"input": float(p_in), "output": float(p_out)} if p_in and p_out else None,
+                    "limits": row["limits"],
+                }
+            )
+        return {"models": models, "count": len(models), "max": MAX_LISTED}
+
+    def list_add(
+        self, id: str, good_at: str = "", cost_kind: str = "", price_input: str = "", price_output: str = ""
+    ) -> dict[str, Any]:
+        row = self._get(id)
+        already = id in self._listed_ids()
+        if not already and len(self._listed_ids()) >= MAX_LISTED:
+            raise SignalboxError(f"The list holds {MAX_LISTED} models; remove one first.")
+        p_in = self._price(price_input, "input") if price_input else ""
+        p_out = self._price(price_output, "output") if price_output else ""
+        self._store_listing(
+            id, good_at.strip() or self._default_good_at(row), self._kind(cost_kind), p_in, p_out
+        )
+        self.set_state(id, "auto")
+        self._record("listed", resource=id)
+        return {"listed": id}
+
+    def list_edit(
+        self, id: str, good_at: str = "", cost_kind: str = "", price_input: str = "", price_output: str = ""
+    ) -> dict[str, Any]:
+        old = self._listing(id)
+        if old is None or id not in self._listed_ids():
+            raise SignalboxError(f"{id} is not on the list.")
+        p_in = self._price(price_input, "input") if price_input else old["price_input"]
+        p_out = self._price(price_output, "output") if price_output else old["price_output"]
+        self._store_listing(
+            id, good_at.strip() or old["good_at"], self._kind(cost_kind) or old["cost_kind"], p_in, p_out
+        )
+        self._record("list_edited", resource=id)
+        return {"listed": id}
+
+    def _uses(self, rid: str) -> list[str]:
+        """Plain-words consumers whose bound pools hold ``rid``."""
+        sql = (
+            f"SELECT DISTINCT b.consumer FROM {self._t('bindings')} b JOIN {self._t('pool_members')} m "  # nosec B608
+            "ON m.pool = b.pool WHERE m.resource = ? ORDER BY b.consumer"
+        )
+        out = []
+        consumers = sorted((str(c) for (c,) in self._q(sql, (rid,))), key=lambda c: (c == "main", c))
+        for consumer in consumers:
+            kind, _, name = str(consumer).partition(":")
+            if kind == "main":
+                out.append("your main conversation")
+            elif kind == "subagent":
+                out.append(f"the {name[:1].upper()}{name[1:]} subagent")
+            else:
+                out.append(f"the {name} {kind}")
+        return out
+
+    def list_remove(self, id: str) -> dict[str, Any]:
+        self._get(id)
+        if id not in self._listed_ids():
+            raise SignalboxError(f"{id} is not on the list.")
+        uses = self._uses(id)
+        if uses:
+            who = uses[0] if len(uses) == 1 else ", ".join(uses[:-1]) + " and " + uses[-1]
+            raise SignalboxError(
+                f"{id} is used by {who}, so it can't come off the list. Choose another model there first."
+            )
+        self.set_state(id, "disabled")
+        self._q(f"DELETE FROM {self._t('listing')} WHERE id = ?", (id,))  # nosec B608
+        self._record("list_removed", resource=id)
+        return {"removed": id}
 
     # H6 WP9a (ADR-0019): review a registry change before it is applied --------------------------------------
 
@@ -413,6 +587,36 @@ class ResourcesModule(StateTables):
                 findings.append({"severity": "info", "code": "unbound", "fix": "",
                                  "message": f"The router stops choosing models for {consumer}; its "
                                             "requests go out with the model Hermes chose."})  # fmt: skip
+        elif action in ("list_add", "list_edit", "list_remove"):
+            entry = self._listing(rid) if rid in self._listed_ids() else None
+            was = (
+                {
+                    "id": rid,
+                    "good_at": entry["good_at"],
+                    "cost_kind": entry["cost_kind"],
+                    "price_input": entry["price_input"],
+                    "price_output": entry["price_output"],
+                }
+                if entry
+                else None
+            )
+            if action == "list_add":
+                summary = f"Put {rid} on the list."
+                undo = (
+                    [{"action": "list_add", "args": was}]
+                    if was
+                    else [{"action": "list_remove", "args": {"id": rid}}]
+                )
+            elif action == "list_edit":
+                summary = f"Change {rid}'s entry on the list."
+                undo = [{"action": "list_edit", "args": was}] if was else []
+            else:
+                summary = f"Take {rid} off the list."
+                undo = [{"action": "list_add", "args": was}] if was else []
+                if uses := self._uses(rid):
+                    findings.append({"severity": "warning", "code": "in_use", "fix": "",
+                                     "message": f"{rid} is used by {', '.join(uses)}, so it can't come off "
+                                                "the list until they use another model."})  # fmt: skip
         elif action == "import_apply":
             summary = "Apply the staged import."
             undo = None
@@ -448,7 +652,9 @@ class ResourcesModule(StateTables):
         while True:
             sql = f"SELECT {_COLS} FROM {t} WHERE source = ? ORDER BY id LIMIT ? OFFSET ?"  # nosec B608
             page = self._q(sql, (label, 1000, offset))
-            existing.update({r["id"]: {**r, "tags": r["source_tags"]} for r in map(self._row, page)})
+            existing.update(
+                {r["id"]: {**r, "tags": r["source_tags"]} for r in (self._row(p, False) for p in page)}
+            )
             if len(page) < 1000:
                 break
             offset += 1000

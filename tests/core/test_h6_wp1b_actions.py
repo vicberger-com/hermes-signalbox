@@ -119,7 +119,7 @@ def test_h6_wp1b_e_all_bundled_actions_are_counted() -> None:
     # resources check
     # resources check; WP9b-1 the router check; WP5b-1 five results actions (activation, inbox, secrets,
     # trimmer, updates); WP5b-2 five more (offload, resources, scanner, supervisor, workers); WP7 breaker (3)
-    assert sum(len(_manifest_doc(m).get("actions", {})) for m in BUNDLED) == 88
+    assert sum(len(_manifest_doc(m).get("actions", {})) for m in BUNDLED) == 92
 
 
 # --- a registration must match its declaration ----------------------------------------------------------

@@ -338,3 +338,152 @@ def test_h6_wp5b_resources_results_count_lookups_without_a_model_and_imports(cor
     assert m["Lookups"] == 2 and m["Lookups with no model"] == 1
     assert m["Imports applied"] == 1 and m["Models switched on now"] == 1 and m["Pools in use now"] == 1
     assert answer["met"] is False and "no model" in answer["summary"]
+
+
+# Models area, task 1: the short list ---------------------------------------------------------------------
+
+
+def _import_catalog(
+    core: Core, tmp_path: Path, resources: list[dict[str, Any]], name: str = "cat.json"
+) -> None:
+    path = tmp_path / name
+    path.write_text(json.dumps({"resources": resources}), encoding="utf-8")
+    act(core, "import_apply", import_id=act(core, "import_file", path=str(path))["import_id"])
+
+
+def _listing_pool(core: Core, pool: str, rid: str, consumer: str) -> None:
+    act(core, "pool_create", name=pool)
+    act(core, "pool_add", pool=pool, id=rid)
+    act(core, "bind", consumer=consumer, pool=pool)
+
+
+@pytest.fixture
+def imported(core: Core) -> Core:
+    act(core, "import_apply", import_id=act(core, "import_preview")["import_id"])
+    return core
+
+
+def _review(core: Core, action: str, args: str) -> Any:
+    params = {"id": "resources", "action": "check", "args": {"action": action, "args": args}}
+    return core.run("module", "action", params, actor="t")
+
+
+FREE = "openrouter/meta/llama-4:free"
+PAID = "openrouter/big/paid"
+
+
+def test_list_add_switches_on_and_lists(imported: Core) -> None:
+    core = imported
+    assert act(core, "list_add", id=FREE, good_at="general, fast")["listed"] == FREE
+    out = act(core, "listed", actor="hermes")  # read-only: the model may run it
+    assert out["count"] == 1 and out["max"] == 20
+    row = out["models"][0]
+    assert (row["good_at"], row["cost_kind"], row["state"]) == ("general, fast", "free", "auto")
+    assert row["id"] == FREE and row["provider"] == "openrouter" and row["stale"] is False
+    assert row["price"] is None and row["limits"]["context"] == 131072
+    with pytest.raises(SignalboxError, match="read-only"):
+        act(core, "list_add", actor="hermes", id=PAID, cost_kind="subscribed")
+
+
+def test_good_at_defaults_from_catalogue_tags(core: Core, tmp_path: Path) -> None:
+    entry = {"id": "local/tagged", "kind": "model", "cost_class": "free", "tags": ["reasoning", "tools"]}
+    _import_catalog(core, tmp_path, [entry])
+    act(core, "list_add", id="local/tagged")
+    assert act(core, "listed")["models"][0]["good_at"] == "tools, reasoning"
+    assert act(core, "list_edit", id="local/tagged", good_at="research")["listed"] == "local/tagged"
+    assert act(core, "listed")["models"][0]["good_at"] == "research"
+
+
+def test_twenty_first_is_refused(core: Core, tmp_path: Path) -> None:
+    ids = [f"local/m{i:02d}" for i in range(21)]
+    _import_catalog(core, tmp_path, [{"id": i, "kind": "model", "cost_class": "free"} for i in ids])
+    for rid in ids[:20]:
+        act(core, "list_add", id=rid)
+    with pytest.raises(SignalboxError) as exc:
+        act(core, "list_add", id=ids[20])
+    assert str(exc.value) == "The list holds 20 models; remove one first."
+    assert act(core, "listed")["count"] == 20
+
+
+def test_subscribed_overrides_cost_class_in_resolve(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE, cost_kind="subscribed")
+    _listing_pool(core, "p", FREE, "main")
+    assert act(core, "resolve", consumer="main")["resources"][0]["cost_class"] == "subscribed"
+    assert act(core, "show", id=FREE)["cost_class"] == "subscribed"
+    assert act(core, "list")["resources"][0]["cost_class"] in ("subscribed", "free", "paid", "self-hosted")
+    # a re-import compares the catalogue's own class, so the override is not read as a cost change
+    preview = act(core, "import_preview")
+    assert preview["cost_changes"] == [] and preview["changed"] == 0
+
+
+def test_paid_without_price_is_refused(imported: Core) -> None:
+    core = imported
+    with pytest.raises(SignalboxError) as exc:
+        act(core, "list_add", id=PAID, cost_kind="paid")
+    assert str(exc.value) == (
+        "Signalbox doesn't know this model's price, so it can't keep it within your daily limit. "
+        "Enter its price per million tokens."
+    )
+    assert act(core, "listed")["count"] == 0
+    act(core, "list_add", id=PAID, cost_kind="paid", price_input="3", price_output="15")
+    assert act(core, "listed")["models"][0]["price"] == {"input": 3.0, "output": 15.0}
+    with pytest.raises(SignalboxError, match="price"):
+        act(core, "list_add", id=FREE, price_input="abc", price_output="1")
+
+
+def test_remove_refused_while_in_a_bound_pool(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE)
+    _listing_pool(core, "role-coding", FREE, "subagent:coding")
+    act(core, "bind", consumer="main", pool="role-coding")
+    with pytest.raises(SignalboxError) as exc:
+        act(core, "list_remove", id=FREE)
+    assert "used by the Coding subagent" in str(exc.value) and "your main conversation" in str(exc.value)
+    assert act(core, "listed")["count"] == 1
+    act(core, "unbind", consumer="subagent:coding")
+    act(core, "unbind", consumer="main")
+    assert act(core, "list_remove", id=FREE)["removed"] == FREE
+    assert act(core, "listed")["count"] == 0
+    assert act(core, "show", id=FREE)["state"] == "disabled"
+
+
+def test_stale_shows_in_listed(core: Core, tmp_path: Path) -> None:
+    act(core, "import_apply", import_id=act(core, "import_preview")["import_id"])
+    act(core, "list_add", id="ollama/qwen3")
+    assert act(core, "listed")["models"][0]["stale"] is False
+    changed = json.loads(json.dumps(MODELS_DEV))
+    del changed["ollama"]
+    (tmp_path / "models_dev_cache.json").write_text(json.dumps(changed), encoding="utf-8")
+    act(core, "import_apply", import_id=act(core, "import_preview")["import_id"])
+    assert act(core, "listed")["models"][0]["stale"] is True
+
+
+def test_check_gives_undo_for_list_actions(imported: Core) -> None:
+    core = imported
+    first = _review(core, "list_add", args=json.dumps({"id": FREE}))
+    assert first["undo"] == [{"action": "list_remove", "args": {"id": FREE}}]
+    act(
+        core,
+        "list_add",
+        id=PAID,
+        good_at="hard problems",
+        cost_kind="paid",
+        price_input="3",
+        price_output="15",
+    )
+    gone = _review(core, "list_remove", args=json.dumps({"id": PAID}))
+    assert gone["undo"] == [
+        {
+            "action": "list_add",
+            "args": {
+                "id": PAID,
+                "good_at": "hard problems",
+                "cost_kind": "paid",
+                "price_input": "3",
+                "price_output": "15",
+            },
+        }
+    ]
+    edit = _review(core, "list_edit", args=json.dumps({"id": PAID, "good_at": "x"}))
+    assert edit["undo"][0]["action"] == "list_edit" and edit["undo"][0]["args"]["good_at"] == "hard problems"
