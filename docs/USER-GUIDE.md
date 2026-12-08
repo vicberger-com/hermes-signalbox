@@ -284,10 +284,11 @@ conversation are blocked with a message until you raise the limit (subagents can
 choose, when the limit is reached and no free model can take over, Signalbox pauses your conversation instead of
 using a paid model: a new turn in the main conversation is blocked with that message when Hermes is set to a paid
 model or to one that is not on your list and no free model on your list can take it right now (for example, they
-are resting after errors). The same holds while today's spend cannot be read. While a limit is set, a model that is
-not on your list counts as paid, so Signalbox sends a free model from your list in its place. A paid model with
-no known price cannot be used while a limit is set, because its cost could not be counted; enter its price on the
-model's row. Spend counts only while Signalbox has a fresh total from the meter. After more than 30 seconds without
+are resting after errors). The same holds while today's spend cannot be read. A paid model with no known price
+cannot be used while a limit is set, because its cost could not be counted; enter its price on the model's row.
+While a limit is set, a model that is not on your list counts as a paid model with no known price. Signalbox sends a
+free model from your list in place of either, and when no free model can take over, it pauses your conversation
+with the same message even before the limit is reached. Spend counts only while Signalbox has a fresh total from the meter. After more than 30 seconds without
 one, today's spend counts as unknown, so paid models are paused until it is read again. Paid models also need your
 permission to use them: setting the first limit is one change with two steps, applied with one **Apply**. The limit
 is set first, then the permission ("Let Signalbox use paid models"), whose money warning the page shows before you

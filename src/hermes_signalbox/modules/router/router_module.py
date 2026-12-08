@@ -56,6 +56,7 @@ PAID_LIMIT_MESSAGE = "Today's paid limit is reached. Raise it in Signalbox to co
 _NOT_PAID = frozenset({"free", "self-hosted", "subscribed"})  # every other class counts as paid in the total
 SPEND_SOFT_SECONDS = 10.0  # a total this old is refreshed off the request path, before it expires
 SPEND_FAILURE_SECONDS = 5.0  # how long a failed read stays "unknown" before the next try
+GATE_READ_SECONDS = 1.0  # the turn gate's own spend read: well inside the bridge's 2 s gate timeout (N-2)
 
 
 def _day(ts: float) -> str:
@@ -118,6 +119,7 @@ class RouterModule(StateTables):
         self._rerun = False  # a response arrived while one ran: read once more after it
         self._warmer: threading.Thread | None = None  # the running candidate warm-up for the gate, if any
         self._warming = False  # a warm-up is in progress (set under _fast before its thread starts)
+        self._gate_reader: threading.Thread | None = None  # the turn gate's bounded spend read, if any
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
         # models with a listing price, read off the request path by the spend refresh; None = not read (or the
@@ -980,34 +982,63 @@ class RouterModule(StateTables):
             if code is not None:
                 return code
         if limit > 0 and main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
-            # Security review H-1: middleware cannot refuse a request, so a main turn that routing could not
-            # keep off paid is stopped here when the limit is reached or the total is unknown (any ``after``).
-            risky = self._may_go_paid(str(meta.get("model") or ""))
-            if after != "ask" and not risky:
+            # Security review H-1 and N-1: middleware cannot refuse a request, so a main turn that routing
+            # could not keep off paid is stopped here (any ``after``): an unregistered or unpriced paid model
+            # whenever a limit is set (its spend is never counted), a priced one when the limit is reached or
+            # unknown.
+            risk = self._may_go_paid(str(meta.get("model") or ""))
+            if risk == "unpriced":
+                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
+                               detail="unpriced model, nothing free", message=PAID_LIMIT_MESSAGE)  # fmt: skip
+                return PAID_LIMIT_CODE
+            if after != "ask" and risk is None:
                 return None  # routing keeps this turn off paid: the total does not matter
             today, failed, _ = self._cached_spend()
             if today is None and not failed:
                 # one read at the turn start (a request may not wait), never repeated inside the failure
-                # back-off and never doubled by a background refresh; a failed read leaves it unknown
-                today = self._refresh_spend()
+                # back-off, bounded by its own deadline (N-2); a failed or late read leaves it unknown
+                today = self._read_spend_bounded()
             if after == "ask" and today is not None and today[0] >= limit:
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                message=PAID_LIMIT_MESSAGE)  # fmt: skip
                 return PAID_LIMIT_CODE
-            if risky and (today is None or today[0] >= limit):
+            if risk is not None and (today is None or today[0] >= limit):
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                detail="nothing free to stay on", message=PAID_LIMIT_MESSAGE)  # fmt: skip
                 return PAID_LIMIT_CODE
         return None
 
-    def _may_go_paid(self, model: str) -> bool:
+    def _read_spend_bounded(self) -> tuple[int, int] | None:
+        """Security re-check N-2: today's total read for the turn gate, within ``GATE_READ_SECONDS``. The read
+        runs on its own thread under a store deadline of the same length; the gate waits for it no longer. A
+        read that is still running counts as unknown (it finishes later and fills the cache)."""
+        box: list[tuple[int, int] | None] = []
+
+        def read() -> None:
+            # a failed read is kept as "unknown" by _refresh_spend
+            with contextlib.suppress(Exception), self.ctx.state.deadline(GATE_READ_SECONDS):
+                box.append(self._refresh_spend())
+
+        thread = threading.Thread(target=read, name="router-gate-spend", daemon=True)
+        with self._fast:
+            self._gate_reader = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            return None
+        thread.join(GATE_READ_SECONDS)
+        return box[0] if box else None
+
+    def _may_go_paid(self, model: str) -> str | None:
         """Memory only (the turn path reads no registry): whether a main turn configured for ``model`` could
-        go out on a paid model. True when the model is paid or not in the registry (unregistered counts
-        as paid and unpriced) AND no free, self-hosted or subscribed ``auto`` model of the main consumer is
-        free of a cool-down (the fallback ``_guard_eval`` uses). A configured model that is not paid goes out
-        free. Reads the remembered candidates, else the resolve cache; with neither (after a start) what the
-        model is cannot be known, so it counts as paid (fail closed) and the candidates are read off the
-        turn path."""
+        go out on a paid model: ``None`` when it stays off paid; else ``"priced"`` (a paid model with a known
+        price, counted toward the limit) or ``"unpriced"`` (not in the registry, or paid with no operator
+        price and no non-zero catalogue price: never counted). It could go out paid when the model is paid or
+        unregistered AND no free, self-hosted or subscribed ``auto`` model of the main consumer is free of a
+        cool-down (the fallback ``_guard_eval`` uses). A configured model that is not paid goes out free.
+        Reads the remembered candidates, else the resolve cache; with neither (after a start) what the model
+        is cannot be known, so it counts as unpriced (fail closed) and the candidates are read off the turn
+        path."""
         consumer = self.settings["consumer"]
         now = self.clock()
         with self._fast:
@@ -1035,10 +1066,13 @@ class RouterModule(StateTables):
         for provider, candidates in lists.items():
             current = next((c for c in candidates if c.model == model), None)
             if current is not None:
-                return current.cost_class == "paid" and not spare(provider)
+                if current.cost_class != "paid" or spare(provider):
+                    return None
+                return "priced" if current.priced else "unpriced"
         if len(lists) < len(known):
-            return True  # not remembered everywhere: it may be a paid model there
-        return not all(spare(p) for p in lists)  # unregistered: needs a free fallback on every provider
+            return "unpriced"  # not remembered everywhere: it may be an unpriced paid model there
+        # unregistered: counts as paid and unpriced; it needs a free fallback on every provider
+        return None if all(spare(p) for p in lists) else "unpriced"
 
     def _kick_warm(self) -> None:
         """Read the main consumer's candidates and cool-downs off the turn path (one at a time, never waited
@@ -1350,6 +1384,7 @@ class RouterModule(StateTables):
             self._spend_cache = None  # the total is read again now, not after the old one expires
         if cents_per_day > 0:
             self._refresh_spend()  # an action, not the request path: it may wait for the meter
+            self._kick_warm()  # the turn gate judges the configured model from the remembered candidates
         self.ctx.audit("spend_limit", cents_per_day=str(cents_per_day), after=after)
         return {"cents_per_day": cents_per_day, "after": after}
 

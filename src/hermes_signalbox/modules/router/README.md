@@ -122,13 +122,17 @@ paid models.", is in the `module.router.hard_stop` audit record. Whatever `after
 main turn is also blocked with `paid_limit_reached` while the total is reached or unknown and routing could not
 keep that turn off paid models: no free, self-hosted or subscribed `auto` model of the main consumer is free of a
 cool-down, and the configured model is paid or not in the registry. A configured model that is not paid is never
-blocked. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
+blocked. An unregistered configured model, or a paid one with no known price (no operator price and no non-zero
+catalogue price), is blocked on those terms whenever a limit is set, even below it (security re-check N-1): its
+spend is never counted, so nothing else would bound it. A priced paid model below the limit is allowed. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
 limit the main session's unregistered model counts as paid and unpriced, like a delegated child's, so routing
 sends a free model in its place whenever one is usable. The gate judges availability from memory only (the
 remembered candidates, else the resolve cache, and the cool-downs); with neither (after a start, before the
 warm-up that activation starts under a limit) it counts the configured model as paid (fail closed) and reads the
-candidates off the turn path. When the gate needs the total and it is missing or stale, it reads it once inline
-(not inside the 5 s failure back-off, and with no background refresh beside it); a failed read is unknown.
+candidates off the turn path; setting a limit also starts that read. When the gate needs the total and it is
+missing or stale, it reads it once (not inside the 5 s failure back-off, and with no background refresh beside
+it), waiting at most 1 s under a store deadline of the same length (N-2), well inside the bridge's 2 s gate
+timeout; a failed or late read is unknown.
 Otherwise, a limit whose total cannot be read does not block turns. A request whose route timed out and that no free model could replace goes out
 as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
 reached or unknown, and always under `after = "ask"`.

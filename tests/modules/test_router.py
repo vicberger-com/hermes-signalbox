@@ -1121,7 +1121,8 @@ def test_route_timeout_under_an_ask_limit_blocks_the_next_turn(core: Core, clock
     assert inst.gate({"model": "x/unknown"}) == "route_timeout"  # ... and the next turn is stopped
     rt(core, "spend_limit", cents_per_day=500, after="free")
     inst.route_timeout(request(model="paid/big"), {**ctx, "api_request_id": "tmo-2"})
-    assert inst.gate({"model": "x/unknown"}) is None  # "free": nothing is blocked
+    # "free": the timeout blocks nothing (a priced model below the limit; an unregistered one is N-1's case)
+    assert inst.gate({"model": "paid/big"}) is None
 
 
 def test_route_timeout_prefers_free_over_the_configured_paid_model(core: Core, clock: Clock) -> None:
@@ -1399,7 +1400,7 @@ def test_timeout_passthrough_within_the_limit_does_not_block(core: Core, clock: 
     rt(core, "spend_limit", cents_per_day=100, after="free")  # total 0, known and below the limit
     ctx = _warm_and_cool_free(core)
     assert inst.route_timeout(request(model="paid/big"), ctx) is None
-    assert inst.gate({"model": "x/unknown"}) is None
+    assert inst.gate({"model": "paid/big"}) is None  # priced and below the limit (unregistered: N-1)
 
 
 def test_no_limit_timeout_passthrough_does_not_block(core: Core) -> None:
@@ -2075,8 +2076,115 @@ def test_h1_below_the_limit_nothing_is_blocked(core: Core, clock: Clock) -> None
     rt(core, "spend_limit", cents_per_day=500, after="free")
     route(core, request(), turn="warm")
     _cool_free(core)
-    for model in ("paid/big", "free/small:free", "x/unknown"):
+    for model in ("paid/big", "free/small:free"):  # an unregistered one is blocked here (N-1 tests)
         assert inst.gate({"model": model}) is None
+
+
+# Security re-check N-1: below the limit too, a main turn whose configured model is unregistered or paid with
+# no known price is blocked when nothing free is usable: its spend is never counted, so nothing would bound
+# it.
+
+
+def _below_limit_nothing_free(core: Core, clock: Clock) -> Any:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")  # $0 of $5: far below the limit
+    route(core, request(), turn="warm")
+    _cool_free(core)  # nothing free is usable
+    return inst
+
+
+@pytest.mark.parametrize("model", ["vendor/not-in-the-registry", "paid/mystery"])
+def test_n1_unpriced_main_model_below_the_limit_is_blocked_from_the_first_turn(
+    core: Core, clock: Clock, model: str
+) -> None:
+    inst = _below_limit_nothing_free(core, clock)
+    for turn in range(3):  # the probe's three turns: none goes out uncounted
+        assert inst.gate({"model": model, "turn_id": f"n{turn}"}) == PAID_LIMIT_CODE
+    assert rt(core, "spend")["cents_today"] == 0 and rt(core, "spend")["reached"] is False
+    assert inst.gate({"model": model, "parent_session_id": "s0"}) is None  # main turns only
+
+
+def test_n1_priced_paid_main_model_below_the_limit_is_not_blocked(core: Core, clock: Clock) -> None:
+    inst = _below_limit_nothing_free(core, clock)
+    assert inst.gate({"model": "paid/big"}) is None  # counted by the meter: allowed until the limit
+
+
+def test_n1_unpriced_main_model_with_a_free_model_usable_is_not_blocked(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    route(core, request(), turn="warm")
+    for model in ("vendor/not-in-the-registry", "paid/mystery"):
+        assert inst.gate({"model": model}) is None  # routing sends the free model instead
+
+
+def test_n1_no_limit_unpriced_main_model_is_not_blocked(core: Core, clock: Clock) -> None:
+    inst = _router(core)
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    for model in ("vendor/not-in-the-registry", "paid/mystery"):
+        assert inst.gate({"model": model}) is None  # no limit: as before (spec section 9)
+
+
+# Security re-check N-2: the gate's inline spend read has its own deadline, well inside the bridge's 2 s, so a
+# slow read can no longer make the gate time out and fail open.
+
+
+def test_n2_a_slow_spend_read_counts_as_unknown_within_the_gate_time(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    clock.now += 31  # the total is stale: the gate must read it for a priced paid model
+    _cool_free(core)
+    release = threading.Event()
+
+    def slow() -> Any:
+        release.wait(2.5)  # a 2.5 s read, longer than the bridge's 2 s gate timeout
+        return (0, 0)
+
+    monkeypatch.setattr(inst, "_compute_spend", slow)
+    started = time.monotonic()
+    assert inst.gate({"model": "paid/big"}) == PAID_LIMIT_CODE  # timed out: unknown, so the rule blocks
+    took = time.monotonic() - started
+    assert took < 1.8  # decided inside the bridge's 2 s
+    release.set()
+    reader = inst._gate_reader
+    assert reader is not None
+    reader.join(5)  # leave nothing running
+
+
+def test_n2_the_gate_read_bounds_store_waits(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    seen: list[float] = []
+    real = inst._compute_spend
+
+    def watched() -> Any:
+        store = inst.ctx.state._store
+        limit = getattr(store._local, "deadline", None)
+        seen.append(limit.remaining() if limit is not None else -1.0)
+        return real()
+
+    monkeypatch.setattr(inst, "_compute_spend", watched)
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    clock.now += 31
+    _cool_free(core)
+    assert inst.gate({"model": "paid/big"}) is None  # $0 read in time
+    inst._gate_reader.join(5)
+    assert seen and 0 < seen[-1] <= 1.0  # the read ran under its own store deadline
 
 
 def test_h1_no_limit_gate_is_unchanged(core: Core, clock: Clock) -> None:

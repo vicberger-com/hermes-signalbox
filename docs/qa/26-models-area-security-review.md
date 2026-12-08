@@ -210,7 +210,8 @@ Low items can follow.
 Recorded after the fix round on 2026-12-08. "This commit" is the commit that adds this section,
 `fix(models): paid stops at the limit in every case; limit before grant; relabel warning; security review record`.
 
-- **H-1: fixed in this commit, rule corrected in the follow-up commit `fix(models): H-1 blocks only when
+- **H-1** (the re-check below finds that the unpriced pass-through path is still open: see "Re-check after
+  fixes", H-1 and N-1): **fixed in this commit, rule corrected in the follow-up commit `fix(models): H-1 blocks only when
   nothing free can take a paid turn; no false limit after idle`.** Under a dollar limit, when today's total is
   reached or unknown, the turn gate blocks a main turn with `paid_limit_reached` whatever `after` is, only when
   both hold: no free, self-hosted or subscribed `auto` model of the main consumer is free of a cool-down, and the
@@ -233,6 +234,16 @@ Recorded after the fix round on 2026-12-08. "This commit" is the commit that add
   `test_h1_below_the_limit_nothing_is_blocked`, `test_h1_no_limit_gate_is_unchanged`. The Spending rule also says
   when paid models are not yet allowed within a limit, and that the conversation pauses rather than paying
   (`tests/core/test_models_view.py`, `tests/core/test_models_page_text.py`).
+- **N-1 (re-check, Medium; the open part of H-1): fixed in `fix(models): unpriced main models stop at any
+  limit; bounded gate spend read`.** Whenever a dollar limit is set, a main turn whose configured model is
+  unregistered or paid with no known price is blocked when nothing free is usable, below the limit too; a priced
+  paid model below the limit stays allowed. Tests: `test_n1_unpriced_main_model_below_the_limit_is_blocked_from_the_first_turn`,
+  `test_n1_priced_paid_main_model_below_the_limit_is_not_blocked`,
+  `test_n1_unpriced_main_model_with_a_free_model_usable_is_not_blocked`,
+  `test_n1_no_limit_unpriced_main_model_is_not_blocked`.
+- **N-2 (re-check, Low): fixed in the same commit.** The gate's spend read runs under its own 1 s store deadline
+  and the gate waits no longer for it; a late read counts as unknown. Tests:
+  `test_n2_a_slow_spend_read_counts_as_unknown_within_the_gate_time`, `test_n2_the_gate_read_bounds_store_waits`.
 - **M-1: fixed in this commit.** The resources check gives a `relabel_paid` warning when `list_add` or `list_edit`
   moves a model the catalogue calls paid from paid to free, subscribed or self-hosted; the page shows it in its
   own words. Tests: `test_m1_list_add_of_a_paid_model_as_not_paid_warns`,
@@ -255,3 +266,89 @@ Recorded after the fix round on 2026-12-08. "This commit" is the commit that add
   refused, so nothing is spent. (Since H-1, a main turn that routing could not keep off paid is blocked while the
   total is unknown, under "ask" too.)
 - **L-4: deferred.** Names render as text only; filtering command text out of data names is out of scope.
+
+## Re-check after fixes
+
+A scoped re-check of the fix commits `034e424..f0060f6` (`40a011a`, `f0060f6`), on 2026-12-08, by the same
+reviewer. Read: the fix diff package, the implementer's report, and `router_module.py`, `resources_module.py`,
+`changes.py`, `models_changes.py` and `bridge.py` at `f0060f6`. Nothing was changed except this record.
+
+Executed (repo `.venv`, `--no-cov`):
+
+- The implementer's fix tests: `-k "h1_ or m1_ or m2_ or l1_ or set_spending"` over `tests/modules/test_router.py`,
+  `tests/modules/test_resources.py` and `tests/core/test_models_changes.py`. All 35 passed.
+- New probes, in the session scratchpad only, on the `core` and `clock` fixtures of `test_router.py`:
+  - R1: limit reached, free models cooling, configured `paid/big`. Middleware still sends `paid/big`, and the gate
+    answers `paid_limit_reached`.
+  - R2: unregistered main model, limit reached. With a free model usable, routing sends the free model and the
+    gate does not block. With nothing free, the gate blocks.
+  - R3: limit $1, today's total 0, nothing free usable, the priced paid model set to manual. Three turns
+    configured for the unregistered `vendor/secret` each pass the gate (no answer), are sent as `vendor/secret`,
+    and are metered at 10M tokens. Today's total stays 0 cents; the unpriced count goes 1, 2, 3.
+  - R3b: the same for the catalogue-paid `paid/mystery`, which has no price. The result is the same.
+  - R4: `check list_add` of `openrouter/paid/big` as subscribed gives `warning relabel_paid`.
+  - R5: `set_spending(500, "free", False)` gives `spend_limit` first, then `module grant llm.paid`. The grant's
+    check is `info allows` plus `warning paid` both before and after the limit is set. Its message is the new
+    wording.
+  - R6: cold start (no remembered candidates, no resolve cache, no total) below the limit, free configured model.
+    The gate reads the total inline and does not block.
+  - R7: limit reached, total stale, nothing free, configured `paid/big`, with the spend read slowed to 2.5 s. The
+    gate goes through `bridge.dispatch_gate`, which returns nothing after 2.0 s: it times out and fails open.
+    The route that follows sends `paid/big`.
+
+### Verdicts
+
+| Finding | Verdict | Evidence |
+|---|---|---|
+| H-1 | **NOT ADDRESSED** (in part) | Closed: a reached or unknown total now blocks a main turn that routing cannot keep off paid, whatever `after` is (`router_module.py:985-1000`; R1, R2). Under a limit, the main session's unregistered model is paid and unpriced in routing, so a usable free model replaces it (`:938-940`; R2). Still open: a paid response with no price adds nothing to today's total (`:351`). So a turn that routing passes through on an unpriced model (unregistered main model, or a paid model with no price; `:944`, `:923`) is never stopped: the gate blocks only when the total is reached or unknown (`:997`). Spend is unbounded while nothing free is usable (R3, R3b). USER-GUIDE.md:289 still says a paid model with no known price "cannot be used while a limit is set". |
+| M-1 | ADDRESSED | `resources_module.py` `_relabels_paid` and the `relabel_paid` warning in `check` (R4); the page words are tested. A warning applies after it is shown (ADR-0019), which matches the ruling. |
+| M-2 | ADDRESSED | `models_changes.py:53-59` and `index.js` `setSpending` put the limit first (R5). The grant's re-check is unchanged by the limit, so there is one Apply. A set that stops in between leaves a limit with no grant, so nothing is paid. |
+| L-1 | ADDRESSED | `changes.py:236-241` gives the new wording (R5). |
+
+The cold-start path holds. With no remembered candidates and no resolve cache, the configured model counts as
+paid. The gate blocks if the total is reached or unknown, and reads the total inline when it is missing (R6). The
+candidates are warmed off the turn path, and activation under a limit starts that warm-up. When the turn stays
+off paid, the gate makes no reads. These fixes open no new spend path in routing: the `_guard_eval` change can
+only replace a model with a free one.
+
+When the gate fails open, routing still refuses to choose a paid model. On an unknown or stale total, `_paid_ok`
+answers no (`router_module.py:451-463`, cache only). What a fail-open gate lets through is the pass-through of the
+configured model, the very case the gate exists to stop (R7).
+
+### New findings
+
+**N-1 (Medium), the remaining part of H-1: unpriced pass-through below the limit is never counted or stopped.**
+Evidence: `router_module.py:351`, `:923`, `:944`, `:997`; R3 and R3b. Under a limit, a main turn whose
+configured model is unregistered, or paid with no price, goes out unchanged whenever nothing free is usable. Its
+cost adds 0 to the total, so the limit is never reached, and the gate never blocks. Before H-1 the same path
+existed. The H-1 fix closed the reached and unknown cases only, and its Disposition says "fixed".
+
+Proposed disposition: in `gate`, treat a risky turn whose configured model is unpriced like an unknown total
+(block it). Or count `unpriced > 0` responses on paid models as reaching the limit. Then correct
+USER-GUIDE.md:289 if any case remains.
+
+**N-2 (Low): a slow spend read at the turn start fails the gate open, and repeated slow reads pause the router.**
+Evidence: `router_module.py:990-992`, and `bridge.py:185-186`, `:350-360`, `:642-652`; R7.
+
+The inline `_refresh_spend` reads the meter and the registry (one `resources show` per costly row) with no
+deadline of its own. Beyond the bridge's 2 s gate deadline the gate times out, and the bridge does not block the
+turn. Three timeouts in a row trip the breaker, which pauses all of the router's bridge calls for 60 s. During
+that pause the turn gate does not run, and requests are handled by `route_timeout`, which passes a paid
+configured model through when no free candidate is remembered. Routing's own paid choices stay refused, because
+the total is unknown.
+
+The fix puts this read on the turn path for "stay on free models" turns too, but only for risky turns, which
+went out paid without a block before. So nothing is worse than at `034e424`. The "bounded" read is bounded only
+by the bridge deadline. The failure back-off covers failed reads, not slow ones.
+
+Proposed disposition: give the inline read its own deadline below the bridge's, and treat a timed-out read as
+unknown (block a risky turn). Or keep the total fresh on a timer while a limit is set, so the gate never reads
+inline. Until then, the L-3 Disposition's "nothing is spent" holds only while the gate answers within its
+deadline.
+
+### Conclusion of the re-check
+
+M-1, M-2 and L-1 are fixed. H-1 is fixed for a reached or unknown total, but not for unpriced pass-through
+(N-1, Medium). That case still lets paid spend go uncounted and unstopped under a limit while nothing free is
+usable. It should be fixed or explicitly accepted by the operator before merge, and the user guide's claim
+corrected. N-2 can follow.
