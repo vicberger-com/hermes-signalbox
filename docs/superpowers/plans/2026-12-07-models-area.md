@@ -420,8 +420,7 @@ def test_history_rows():
 
 **Files:**
 - Modify: `docs/USER-GUIDE.md` (a new section "The Models area", in GUI words, no commands), the router and
-  resources READMEs (new actions, settings, tables, log events), `docs/MODULES.md`, and the release notes
-  file the repository uses
+  resources READMEs (new actions, settings, tables, log events), `docs/MODULES.md` and `CHANGELOG.md`
 - Create: `docs/qa/26-models-area-security-review.md`
 
 - [ ] **Step 1:** Update the docs. The command-line reference keeps every new action with its arguments.
