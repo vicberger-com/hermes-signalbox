@@ -776,3 +776,12 @@ def test_the_relabel_warning_has_page_words() -> None:
         "daily limit or ask before using it."
     )
     _assert_plain(got["value"])
+
+
+def test_the_spending_rule_shows_a_missing_permission_and_the_pause() -> None:
+    # Security review fix round: the page's default area has a $5 limit and no llm.paid grant
+    tree = render(view="ModelsArea", state=["rules", loaded(_area())])["tree"]
+    text = _text(tree)
+    assert "Paid models are not allowed yet. Apply the change again to allow them within this limit." in text
+    assert "Signalbox pauses your conversation instead of using a paid model." in text
+    _plain_rendered(tree)

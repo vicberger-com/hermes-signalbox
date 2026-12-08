@@ -121,10 +121,15 @@ the sentence). The limit's own wording, "Today's paid limit is reached. Raise it
 paid models.", is in the `module.router.hard_stop` audit record. Whatever `after` is (security review H-1), a
 main turn is also blocked with `paid_limit_reached` while the total is reached or unknown and routing could not
 keep that turn off paid models: no free, self-hosted or subscribed `auto` model of the main consumer is free of a
-cool-down, or the configured model is paid or not in the registry. Middleware cannot refuse a request, so this is
-the only place such a turn can be stopped. The gate decides from memory only (the candidates and cool-downs the
-router remembers); with nothing remembered yet (after a start) it blocks and reads the candidates off the turn
-path for the next turn. Otherwise, a limit whose total cannot be read does not block turns. A request whose route timed out and that no free model could replace goes out
+cool-down, and the configured model is paid or not in the registry. A configured model that is not paid is never
+blocked. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
+limit the main session's unregistered model counts as paid and unpriced, like a delegated child's, so routing
+sends a free model in its place whenever one is usable. The gate judges availability from memory only (the
+remembered candidates, else the resolve cache, and the cool-downs); with neither (after a start, before the
+warm-up that activation starts under a limit) it counts the configured model as paid (fail closed) and reads the
+candidates off the turn path. When the gate needs the total and it is missing or stale, it reads it once inline
+(not inside the 5 s failure back-off, and with no background refresh beside it); a failed read is unknown.
+Otherwise, a limit whose total cannot be read does not block turns. A request whose route timed out and that no free model could replace goes out
 as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
 reached or unknown, and always under `after = "ask"`.
 Without a dollar limit that block applies to the next turn of any kind, as before; under a limit it waits for a main turn (a subagent turn leaves it set).

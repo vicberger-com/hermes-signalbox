@@ -69,6 +69,10 @@ T: dict[str, str] = {
     "h_spend_all": "The limit covers all paid spend of the day, main conversation and subagents together.",
     "h_spend_inflight": "It stops new paid work. Requests already running when the limit is reached finish, "
     "so the day can go slightly over; the spend shown is the actual amount.",
+    "h_spend_pause": "When the limit is reached and no free model can take over, Signalbox pauses your "
+    "conversation instead of using a paid model.",
+    "h_spend_no_grant": "Paid models are not allowed yet. "
+    "Apply the change again to allow them within this limit.",
     "h_spend_price": "A paid model with no known price can't be added as paid until you enter a price.",
     "h_spend_ask": "Stop and ask me blocks new turns in the main conversation. Subagents can't be blocked, "
     "so after the limit they are steered to free models.",
@@ -439,7 +443,11 @@ def _rules(
     after = str(spend["after"] if spend_ok else old.get("after", "free"))
     requests = int(router.get("paid_requests_per_day", 0)) if router_ok else 0
     paid_possible = bool(paid_granted) and router_ok and bool(router.get("rules")) and requests > 0
-    help_: list[str] = [T["h_spend_all"], T["h_spend_inflight"], T["h_spend_price"]]
+    help_: list[str] = [T["h_spend_all"], T["h_spend_inflight"], T["h_spend_pause"], T["h_spend_price"]]
+    if (
+        limit > 0 and paid_granted is False
+    ):  # a set that stopped after the limit step: nothing is paid for yet
+        help_.insert(0, T["h_spend_no_grant"])
     if after == "ask":
         help_.append(T["h_spend_ask"])
     if limit > 0 and requests > 0:

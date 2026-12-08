@@ -281,9 +281,11 @@ together. Requests already running when it is reached finish, so today's spend c
 limit; no new paid request starts. After the limit is reached you choose one of two things. With **stay on free
 models**, Signalbox goes on with free and subscribed models. With **stop and ask me**, new turns in the main
 conversation are blocked with a message until you raise the limit (subagents cannot be blocked). Whichever you
-choose, a new turn in the main conversation is also blocked with that message when Signalbox cannot keep it off
-paid models: no free model on your list can take it right now (for example, they are resting after errors), or
-Hermes is set to a paid model or to one that is not on your list. The same holds while today's spend is unknown. A paid model with
+choose, when the limit is reached and no free model can take over, Signalbox pauses your conversation instead of
+using a paid model: a new turn in the main conversation is blocked with that message when Hermes is set to a paid
+model or to one that is not on your list and no free model on your list can take it right now (for example, they
+are resting after errors). The same holds while today's spend cannot be read. While a limit is set, a model that is
+not on your list counts as paid, so Signalbox sends a free model from your list in its place. A paid model with
 no known price cannot be used while a limit is set, because its cost could not be counted; enter its price on the
 model's row. Spend counts only while Signalbox has a fresh total from the meter. After more than 30 seconds without
 one, today's spend counts as unknown, so paid models are paused until it is read again. Paid models also need your

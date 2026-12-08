@@ -210,20 +210,29 @@ Low items can follow.
 Recorded after the fix round on 2026-12-08. "This commit" is the commit that adds this section,
 `fix(models): paid stops at the limit in every case; limit before grant; relabel warning; security review record`.
 
-- **H-1: fixed in this commit.** Under a dollar limit, when today's total is reached or unknown, the turn gate now
-  blocks a main turn with `paid_limit_reached` whatever `after` is, whenever routing could not keep that turn off
-  paid models: no free, self-hosted or subscribed `auto` model of the main consumer is free of a cool-down, or the
-  configured main model is paid or not in the registry. The gate reads memory only (the remembered candidates and
-  cool-downs); with nothing remembered it blocks and reads the candidates off the turn path for the next turn.
-  With no limit the gate is unchanged. Tests in `tests/modules/test_router.py`:
-  `test_h1_limit_reached_free_cooling_blocks_the_main_turn`,
-  `test_h1_unregistered_main_model_under_a_reached_limit_is_blocked`,
-  `test_h1_paid_main_model_under_a_reached_limit_is_blocked`,
+- **H-1: fixed in this commit, rule corrected in the follow-up commit `fix(models): H-1 blocks only when
+  nothing free can take a paid turn; no false limit after idle`.** Under a dollar limit, when today's total is
+  reached or unknown, the turn gate blocks a main turn with `paid_limit_reached` whatever `after` is, only when
+  both hold: no free, self-hosted or subscribed `auto` model of the main consumer is free of a cool-down, and the
+  configured main model is paid or not in the registry. Under a limit the main session's unregistered model counts
+  as paid and unpriced in routing, so a usable free model always replaces it. Availability is read from memory
+  (remembered candidates, else the resolve cache, and the cool-downs); with neither, the configured model counts
+  as paid (fail closed) and the candidates are read off the turn path; activation under a limit starts that read.
+  A missing or stale total is read once inline, respecting the 5 s failure back-off. With no limit the gate is
+  unchanged. Tests in `tests/modules/test_router.py`: `test_h1_limit_reached_free_cooling_blocks_a_paid_main_model`,
+  `test_h1_unregistered_main_model_is_blocked_only_when_nothing_free_is_usable`,
+  `test_h1_paid_main_model_with_a_free_candidate_is_not_blocked`,
   `test_h1_limit_reached_with_a_free_candidate_is_not_blocked_under_free`,
+  `test_h1_unregistered_main_model_under_a_limit_falls_back_to_free`,
   `test_h1_unknown_spend_blocks_like_a_reached_limit`,
   `test_h1_under_ask_unknown_spend_blocks_when_nothing_free_is_left`,
-  `test_h1_cold_candidates_fail_closed_then_warm_off_the_turn`, `test_h1_gate_reads_memory_only_for_the_limit_check`,
-  `test_h1_below_the_limit_nothing_is_blocked`, `test_h1_no_limit_gate_is_unchanged`.
+  `test_h1_stale_total_is_read_once_inline_after_idle`, `test_h1_no_read_when_the_turn_stays_off_paid`,
+  `test_h1_resolve_cache_serves_when_candidates_are_not_remembered`,
+  `test_h1_cold_start_fails_closed_then_warms_off_the_turn`,
+  `test_h1_activation_under_a_limit_warms_the_candidates`, `test_h1_gate_reads_memory_only_for_availability`,
+  `test_h1_below_the_limit_nothing_is_blocked`, `test_h1_no_limit_gate_is_unchanged`. The Spending rule also says
+  when paid models are not yet allowed within a limit, and that the conversation pauses rather than paying
+  (`tests/core/test_models_view.py`, `tests/core/test_models_page_text.py`).
 - **M-1: fixed in this commit.** The resources check gives a `relabel_paid` warning when `list_add` or `list_edit`
   moves a model the catalogue calls paid from paid to free, subscribed or self-hosted; the page shows it in its
   own words. Tests: `test_m1_list_add_of_a_paid_model_as_not_paid_warns`,

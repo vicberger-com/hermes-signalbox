@@ -415,3 +415,26 @@ def test_missing_paid_settings_are_not_read_as_off() -> None:
             in area["notes"]
         )
         assert API_OFF not in json.dumps(area)
+
+
+NOT_ALLOWED = "Paid models are not allowed yet. Apply the change again to allow them within this limit."
+PAUSES = (
+    "When the limit is reached and no free model can take over, Signalbox pauses your conversation "
+    "instead of "
+    "using a paid model."
+)
+
+
+def test_a_limit_without_the_paid_grant_says_paid_is_not_allowed_yet() -> None:
+    # Security review fix round: a set that stopped after the limit step shows "on" with no permission
+    rule = _area(paid_granted=False)["rules"]["spending"]
+    assert rule["on"] is True and NOT_ALLOWED in rule["help"]
+    assert NOT_ALLOWED not in _area(paid_granted=True)["rules"]["spending"]["help"]
+    none = {"cents_per_day": 0, "after": "free"}
+    off = _area(spend=_spend(cents_per_day=0), router=_router(spend_limit=none), paid_granted=False)
+    assert NOT_ALLOWED not in off["rules"]["spending"]["help"]  # no limit: nothing to allow within
+
+
+def test_the_spending_help_says_the_conversation_pauses_rather_than_paying() -> None:
+    assert PAUSES in _area()["rules"]["spending"]["help"]
+    assert PAUSES in _area(spend=_spend(after="ask"))["rules"]["spending"]["help"]

@@ -211,6 +211,7 @@ class RouterModule(StateTables):
         )  # the stored limit applies from the first request, not after a spend_limit call
         if limit > 0:
             self._kick_refresh()  # the total and the price list are read off the request path
+            self._kick_warm()  # and the candidates, so the turn gate has them from the first turn
 
     def deactivate(self) -> None:
         self.ctx = None
@@ -933,10 +934,10 @@ class RouterModule(StateTables):
             candidates = [*candidates, *(c for c in self._candidates(provider) if c.id not in seen)]
         cooling = self._effective_cooling(provider, candidates)
         current = next((c for c in candidates if c.model == model), None)
-        if current is None and consumer:
-            current = _unregistered(
-                provider, model
-            )  # H1 C-7: a delegated child's unknown model counts as paid
+        if current is None and (consumer or self._limit()[0] > 0):
+            # H1 C-7: a delegated child's unknown model counts as paid; under a dollar limit the main
+            # session's too (security review H-1: unpriced, so never used, and the turn gate relies on it)
+            current = _unregistered(provider, model)
         rid = current.id if current else f"{provider}/{model}"
         raw = self._cooling()
         quota_hit = any(k in raw and raw[k].startswith("quota") for k in ("all", f"provider:{provider}", rid))
@@ -979,52 +980,65 @@ class RouterModule(StateTables):
             if code is not None:
                 return code
         if limit > 0 and main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
+            # Security review H-1: middleware cannot refuse a request, so a main turn that routing could not
+            # keep off paid is stopped here when the limit is reached or the total is unknown (any ``after``).
+            risky = self._may_go_paid(str(meta.get("model") or ""))
+            if after != "ask" and not risky:
+                return None  # routing keeps this turn off paid: the total does not matter
             today, failed, _ = self._cached_spend()
-            if after == "ask" and today is None and not failed:
-                today = self._refresh_spend()  # a turn start may wait for the total (a request may not)
-            elif today is None and not failed:
-                self._kick_refresh()  # off the turn path: the next turn decides on a fresh total
+            if today is None and not failed:
+                # one read at the turn start (a request may not wait), never repeated inside the failure
+                # back-off and never doubled by a background refresh; a failed read leaves it unknown
+                today = self._refresh_spend()
             if after == "ask" and today is not None and today[0] >= limit:
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                message=PAID_LIMIT_MESSAGE)  # fmt: skip
                 return PAID_LIMIT_CODE
-            # Security review H-1: middleware cannot refuse a request, so when the limit is reached or the
-            # total is unknown, a main turn that routing could not keep off paid is stopped here, whatever
-            # ``after`` is.
-            reached = today is None or today[0] >= limit
-            if reached and not self._stays_off_paid(str(meta.get("model") or "")):
+            if risky and (today is None or today[0] >= limit):
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                detail="nothing free to stay on", message=PAID_LIMIT_MESSAGE)  # fmt: skip
                 return PAID_LIMIT_CODE
         return None
 
-    def _stays_off_paid(self, model: str) -> bool:
-        """Memory only (the turn path reads no registry): whether routing can keep a main turn configured
-        for ``model`` off paid models. True only when ``model`` is a known resource of the main consumer that
-        is not paid, and a free, self-hosted or subscribed ``auto`` resource of its provider is not cooling
-        down (the fallback ``_guard_eval`` would use). Nothing remembered yet, or an unregistered model (it
-        counts as paid and unpriced): False, and the candidates are read off the turn path for the next
-        turn."""
+    def _may_go_paid(self, model: str) -> bool:
+        """Memory only (the turn path reads no registry): whether a main turn configured for ``model`` could
+        go out on a paid model. True when the model is paid or not in the registry (unregistered counts
+        as paid and unpriced) AND no free, self-hosted or subscribed ``auto`` model of the main consumer is
+        free of a cool-down (the fallback ``_guard_eval`` uses). A configured model that is not paid goes out
+        free. Reads the remembered candidates, else the resolve cache; with neither (after a start) what the
+        model is cannot be known, so it counts as paid (fail closed) and the candidates are read off the
+        turn path."""
         consumer = self.settings["consumer"]
         now = self.clock()
         with self._fast:
-            known = [(p, self._known.get((p, consumer))) for p in self.settings["providers"]]
+            known = {p: self._known.get((p, consumer)) for p in self.settings["providers"]}
+            resolved = self._resolved.get(consumer)
+            priced = self._operator_priced
             cooling = {k for k, (until, _) in self._cool_mem.items() if until > now}
-        if any(entry is None for _, entry in known):
+        free_ok = self.ctx.has("llm.free")
+        lists: dict[str, tuple[Candidate, ...]] = {}
+        for provider, entry in known.items():
+            if entry is not None:
+                lists[provider] = entry[1]
+            elif resolved is not None:
+                found = candidates_from(resolved[1], provider, priced or frozenset())
+                lists[provider] = tuple(c for c in found if free_ok or c.cost_class == "paid")
+        if len(lists) < len(known):
             self._kick_warm()
-        found = False
-        for provider, entry in known:
-            pool = entry[1] if entry is not None else ()
-            current = next((c for c in pool if c.model == model), None)
-            if current is None:
-                continue
-            found = True
-            if current.cost_class == "paid" or "all" in cooling or f"provider:{provider}" in cooling:
+
+        def spare(provider: str) -> bool:
+            if not free_ok or "all" in cooling or f"provider:{provider}" in cooling:
                 return False
-            spare = [c for c in pool if c.cost_class != "paid" and c.state == "auto"]
-            if not [c for c in spare if c.id not in cooling]:
-                return False
-        return found and self.ctx.has("llm.free")
+            return any(c.cost_class != "paid" and c.state == "auto" and c.id not in cooling
+                       for c in lists[provider])  # fmt: skip
+
+        for provider, candidates in lists.items():
+            current = next((c for c in candidates if c.model == model), None)
+            if current is not None:
+                return current.cost_class == "paid" and not spare(provider)
+        if len(lists) < len(known):
+            return True  # not remembered everywhere: it may be a paid model there
+        return not all(spare(p) for p in lists)  # unregistered: needs a free fallback on every provider
 
     def _kick_warm(self) -> None:
         """Read the main consumer's candidates and cool-downs off the turn path (one at a time, never waited
