@@ -2507,8 +2507,8 @@ def test_f8_a_hanging_gate_read_is_not_started_again(
 
 # Corrective round: a priced paid model the turn could move to is no reason to let an unpriced or unregistered
 # main model through. Routing's fallback for a configured model that may not go out considers non-paid models
-# only, so whenever the priced model is not chosen (it failed, the request does not fit it, the turn ran out of
-# attempts) the configured model would go out uncounted (security N-1). The gate blocks the turn instead.
+# only, so whenever the priced model is not chosen (it failed, the request does not fit it, the turn ran out
+# of attempts) the configured model would go out uncounted (security N-1). The gate blocks the turn instead.
 
 
 def _priced_spare_only(core: Core, clock: Clock) -> Any:
