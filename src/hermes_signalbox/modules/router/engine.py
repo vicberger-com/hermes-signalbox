@@ -15,7 +15,7 @@ from typing import Any
 TIERS = ("T1", "T2", "T3", "T4", "T5")
 TIER_CEILINGS = (2_000, 8_000, 32_000, 128_000)  # estimated tokens; T5 is everything above
 OUTPUT_RESERVE = 1_024  # tokens left for the answer when checking a context window
-_COST_RANK = {"free": 0, "self-hosted": 0, "paid": 1}
+_COST_RANK = {"free": 0, "self-hosted": 0, "subscribed": 0, "paid": 1}
 
 
 @dataclass(frozen=True)

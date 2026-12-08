@@ -16,6 +16,7 @@ Settings, ``[modules.router]``::
     providers = ["openrouter"] # Hermes provider ids the router acts on
     max_attempts = 3
     cooldown_seconds = 60
+    subscription_wait_seconds = 3600  # wait after a subscribed model answers 429 (limit reached)
 """
 
 from __future__ import annotations
@@ -46,6 +47,14 @@ _TURNS = 1000
 KNOWN_SECONDS = 600.0  # how long remembered candidates may serve the timeout fallback (ADR-0013)
 HOT_PATH_WAIT = 1.0  # total state-store wait per routed request; shorter than the bridge deadline (2 s)
 _MAX_OWED = 1000
+SPEND_CACHE_SECONDS = 30.0  # how long today's paid total is reused (the meter caches its quotas the same way)
+MAX_CENTS_PER_DAY = 10_000_000
+AFTER_LIMIT = ("free", "ask")
+PAID_LIMIT_CODE = "paid_limit_reached"  # a gate returns a code; the bridge writes the sentence (ADR-0006)
+PAID_LIMIT_MESSAGE = "Today's paid limit is reached. Raise it in Signalbox to continue on paid models."
+_NOT_PAID = frozenset({"free", "self-hosted", "subscribed"})  # every other class counts as paid in the total
+_LIST_PAGE = 1000
+_LIST_PAGES = 20
 
 
 def _day(ts: float) -> str:
@@ -89,6 +98,7 @@ class RouterModule(StateTables):
         self._cool_mem: dict[str, tuple[float, str]] = {}  # resource or scope -> (until, reason)
         self._owed: list[tuple[str, str]] = []  # (day, resource): paid pass-throughs not yet written
         self._unsettled: list[tuple[str, str, str]] = []  # (provider, consumer, model) sent, cost unknown
+        self._spend_cache: tuple[float, int, int] | None = None  # (time, cents today, unpriced responses)
         self._halt = False  # hard_stop: block the next turn after a slow route let a paid model through
         self._notes: list[tuple[str, dict[str, str]]] = []  # audit records queued by route_timeout
         # H6-D1: api request id -> model the route committed to (None: configured model unchanged), set once
@@ -99,7 +109,14 @@ class RouterModule(StateTables):
 
     def activate(self, ctx: Any) -> None:
         cfg = dict(ctx.config)
-        unknown = set(cfg) - {"consumer", "providers", "max_attempts", "cooldown_seconds", "hard_stop"}
+        unknown = set(cfg) - {
+            "consumer",
+            "providers",
+            "max_attempts",
+            "cooldown_seconds",
+            "hard_stop",
+            "subscription_wait_seconds",
+        }
         if unknown:
             raise SignalboxError(f"unknown [modules.router] setting(s) {sorted(unknown)}")
         providers = cfg.get("providers", ["openrouter"])
@@ -111,6 +128,7 @@ class RouterModule(StateTables):
             "max_attempts": _int_setting(cfg, "max_attempts", 3, 1, 10),
             "cooldown_seconds": _int_setting(cfg, "cooldown_seconds", 60, 5, 86_400),
             "hard_stop": cfg.get("hard_stop", False),
+            "subscription_wait_seconds": _int_setting(cfg, "subscription_wait_seconds", 3600, 60, 86_400),
         }
         if not isinstance(self.settings["hard_stop"], bool):
             raise SignalboxError("[modules.router] hard_stop must be true or false")
@@ -127,7 +145,7 @@ class RouterModule(StateTables):
              ("chosen", text), ("cost_class", text), ("reason", text)],
             primary_key=["id"],
         )  # fmt: skip
-        read_only = {"status", "explain", "results", "readiness", "check"}
+        read_only = {"status", "explain", "results", "readiness", "check", "spend"}
         params: dict[str, dict[str, type]] = {
             "status": {},
             "explain": {"tokens": int, "tools": bool, "vision": bool, "consumer": str},
@@ -137,6 +155,9 @@ class RouterModule(StateTables):
             "rule_remove": {"consumer": str},
             "budget": {"paid_requests_per_day": int},
             "cooldown_clear": {"id": str},
+            "spend_limit": {"cents_per_day": int, "after": str},
+            "spend": {},
+            "rules_set": {"quota": bool, "failure": bool},
             "results": {"since": int, "until": int},
             "readiness": {},
             "check": {"action": str, "args": str},
@@ -147,8 +168,7 @@ class RouterModule(StateTables):
         ctx.hermes_middleware("llm_request", self.route, fallback=self.route_timeout)
         ctx.hermes_hook("api_request_error", self.on_error)
         ctx.subscribe("meter.exhausted", self.on_exhausted)
-        if self.settings["hard_stop"]:
-            ctx.hermes_gate(self.gate)
+        ctx.hermes_gate(self.gate)  # always: it blocks only for hard_stop or an "ask" limit that is reached
         self.ctx = ctx
 
     def deactivate(self) -> None:
@@ -157,6 +177,7 @@ class RouterModule(StateTables):
             self._known.clear()
             self._resolved.clear()
             self._halt = False
+            self._spend_cache = None
         self._decisions = None
 
     def health(self) -> tuple[bool, str]:
@@ -202,9 +223,95 @@ class RouterModule(StateTables):
             owed = sum(1 for d, _ in self._owed if d == day)
         return (int(rows[0][0]) if rows else 0) + owed
 
+    def _kv(self, key: str) -> str | None:
+        rows = self._q(f"SELECT value FROM {self._t('kv')} WHERE key = ?", (key,))  # nosec B608
+        return str(rows[0][0]) if rows else None
+
+    def _limit(self) -> tuple[int, str]:
+        """(cents per day, what happens after the limit); 0 cents means no dollar limit, and the old
+        paid rules decide. Only ``spend_limit`` writes these, after checking them."""
+        cents, after = self._kv("cents_per_day"), self._kv("after")
+        try:
+            value = int(cents) if cents else 0
+        except ValueError:
+            value = 0
+        return (value if 0 <= value <= MAX_CENTS_PER_DAY else 0), (after if after in AFTER_LIMIT else "free")
+
+    def _switch(self, name: str) -> bool:
+        return self._kv(f"rule_{name}") != "0"  # both rules are on unless the operator switched one off
+
+    def _price_map(self) -> dict[str, dict[str, float]]:
+        """Operator or catalogue price of every listed model, USD per million tokens. A 0 / 0 price is not a
+        known price for a paid model."""
+        out: dict[str, dict[str, float]] = {}
+        for row in self.ctx.call("resources", "listed", {})["models"]:
+            price = row.get("price")
+            if isinstance(price, dict) and (price.get("input") or price.get("output")):
+                out[str(row["id"])] = {"input": float(price["input"]), "output": float(price["output"])}
+        return out
+
+    def _cost_classes(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for page in range(_LIST_PAGES):
+            args = {"limit": _LIST_PAGE, "offset": page * _LIST_PAGE}
+            rows = self.ctx.call("resources", "list", args)["resources"]
+            out.update({str(r["id"]): str(r["cost_class"]) for r in rows})
+            if len(rows) < _LIST_PAGE:
+                return out
+        raise SignalboxError("more resources than can be read")
+
+    def _compute_spend(self) -> tuple[int, int] | None:
+        """(cents spent today on paid models, responses with no price anywhere), or ``None`` when it cannot be
+        known: the meter or the registry is not running, or what they answered is incomplete. Paid is every
+        resource the registry does not call free, self-hosted or subscribed, an unknown model included."""
+        try:
+            usage = self.ctx.call("meter", "usage", {"day": _day(self.clock())})
+            rows = list(usage["models"])
+            if len(rows) >= 1000:  # the meter shows 1000 rows at most: a longer day is not fully seen
+                return None
+            classes = self._cost_classes() if rows else {}
+            prices = self._price_map() if rows else {}
+            micro, unpriced = 0, 0
+            for row in rows:
+                rid = f"{row['provider']}/{row['model']}"
+                if classes.get(rid, "paid") in _NOT_PAID:
+                    continue
+                cost = round(float(row["cost_usd"]) * 1_000_000)  # micro-USD
+                if int(row["unpriced"]) > 0:  # responses models.dev has no price for: use the listing price
+                    price = prices.get(rid)
+                    if price is None:
+                        unpriced += int(row["unpriced"])
+                    else:
+                        tokens_in = row["input_tokens"] + row["cache_read_tokens"] + row["cache_write_tokens"]
+                        cost = max(
+                            cost, round(tokens_in * price["input"] + row["output_tokens"] * price["output"])
+                        )
+                micro += cost
+        except (SignalboxError, KeyError, TypeError, ValueError):
+            return None
+        return round(micro / 10_000), unpriced
+
+    def _cents_today(self, fresh: bool = False) -> tuple[int, int] | None:
+        now = self.clock()
+        with self._fast:
+            cached = self._spend_cache
+        if not fresh and cached is not None and 0 <= now - cached[0] < SPEND_CACHE_SECONDS:
+            return cached[1], cached[2]
+        found = self._compute_spend()
+        with self._fast:
+            self._spend_cache = None if found is None else (now, found[0], found[1])
+        return found
+
     def _paid_ok(self, consumer: str, tier: str) -> bool:
         if not self.ctx.has("llm.paid"):
             return False
+        limit, _ = self._limit()
+        if limit > 0:  # a dollar limit replaces the tier rule; the request budget still counts when set
+            today = self._cents_today()
+            if today is None or today[0] >= limit:
+                return False  # spend unknown: no paid
+            budget = self._budget()
+            return budget == 0 or self._spent_today() < budget
         rule = self._q(f"SELECT min_tier FROM {self._t('rules')} WHERE consumer = ?", (consumer,))  # nosec B608
         if not rule or TIERS.index(tier) < TIERS.index(rule[0][0]):
             return False
@@ -349,7 +456,10 @@ class RouterModule(StateTables):
         pin = self._q(f"SELECT resource FROM {self._t('pins')} WHERE consumer = ?", (consumer,))  # nosec B608
         if pin:
             pinned = next((c for c in candidates if c.id == pin[0][0]), None)
-            if pinned is not None and unfit(pinned, need, cooling=cooling, paid_ok=paid_ok) is None:
+            held = cooling
+            if not self._switch("quota"):  # rule 1 off: a quota cool-down does not move the pinned primary
+                held = {k: v for k, v in cooling.items() if not str(v).startswith("quota")}
+            if pinned is not None and unfit(pinned, need, cooling=held, paid_ok=paid_ok) is None:
                 return pinned, "pinned", {}  # pins obey paid gating too
         usable, skipped = rank(candidates, need, cooling=cooling, paid_ok=paid_ok)
         if not usable:
@@ -582,10 +692,27 @@ class RouterModule(StateTables):
         return fallback, why, rid
 
     def gate(self, meta: dict[str, Any]) -> str | None:
-        """``hard_stop`` (ADR-0006): block the turn when no routed choice is possible and the configured model
-        is over an exhausted quota or is paid while paid is not allowed. Sized as the smallest tier."""
+        """Turn gate (ADR-0006), registered always. It blocks in two cases: ``hard_stop`` (below), and a
+        dollar limit set to ``after = "ask"`` that is reached today. A gate answers with a code; the bridge
+        writes the sentence. The limit's own wording goes into the audit record."""
         if self.ctx is None:
             return None
+        if self.settings["hard_stop"]:
+            code = self._hard_stop(meta)
+            if code is not None:
+                return code
+        limit, after = self._limit()
+        if limit > 0 and after == "ask":
+            today = self._cents_today()
+            if today is not None and today[0] >= limit:
+                self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
+                               message=PAID_LIMIT_MESSAGE)  # fmt: skip
+                return PAID_LIMIT_CODE
+        return None
+
+    def _hard_stop(self, meta: dict[str, Any]) -> str | None:
+        """``hard_stop`` (ADR-0006): block the turn when no routed choice is possible and the configured model
+        is over an exhausted quota or is paid while paid is not allowed. Sized as the smallest tier."""
         with self._fast:
             halt, self._halt = self._halt, False
         if halt:  # ADR-0013: a slow route let a paid model through without a free fallback
@@ -641,6 +768,8 @@ class RouterModule(StateTables):
         self._failures.move_to_end(turn)
         while len(self._failures) > _TURNS:
             self._failures.popitem(last=False)
+        if not self._switch("failure"):  # rule 3 off: the error counts as an attempt and cools nothing down
+            return
         status = kwargs.get("status_code")
         seconds = self.settings["cooldown_seconds"]
         if isinstance(status, int) and status in (401, 402, 403, 404):
@@ -648,6 +777,8 @@ class RouterModule(StateTables):
         elif isinstance(status, int) and status != 429 and status < 500:
             return  # 400, 413, 422 ...: caused by the request, not the resource; counts as an attempt only
         reason = f"http {status}" if isinstance(status, int) else "error"
+        if status == 429 and self._subscribed(rid):  # a subscription's own limit: wait for it to reset
+            seconds, reason = self.settings["subscription_wait_seconds"], "limit reached"
         # H1 C-4: an error cooldown never shortens a longer one, and never replaces an active quota reason
         sql = (f"INSERT INTO {self._t('cooldowns')} VALUES (?, ?, ?) "  # nosec B608
                "ON CONFLICT(resource) DO UPDATE SET reason = CASE WHEN until >= excluded.until "
@@ -655,6 +786,12 @@ class RouterModule(StateTables):
         self._q(sql, (rid, self.clock() + seconds, reason))
         self._cool_note(rid, self.clock() + seconds, reason)
         self.ctx.log("router", "cooldown", resource=rid, reason=reason, seconds=seconds)
+
+    def _subscribed(self, rid: str) -> bool:
+        try:
+            return bool(self.ctx.call("resources", "show", {"id": rid}).get("cost_class") == "subscribed")
+        except SignalboxError:
+            return False
 
     def _cool_note(self, key: str, until: float, reason: str) -> None:
         with self._fast:
@@ -700,6 +837,8 @@ class RouterModule(StateTables):
             "pins": dict(pins),
             "paid_requests_per_day": self._budget(),
             "paid_today": self._spent_today(),
+            "spend_limit": dict(zip(("cents_per_day", "after"), self._limit(), strict=True)),
+            "switches": {"quota": self._switch("quota"), "failure": self._switch("failure")},
             "cooling": self._cooling(),
             "recent": [dict(zip(keys, r, strict=True)) for r in recent],
         }
@@ -812,6 +951,44 @@ class RouterModule(StateTables):
         self.ctx.audit("budget", paid_requests_per_day=str(paid_requests_per_day))
         return {"paid_requests_per_day": paid_requests_per_day}
 
+    def spend_limit(self, cents_per_day: int, after: str) -> dict[str, Any]:
+        """The daily dollar limit on paid models (0 removes it). ``after`` is what happens once it is reached:
+        ``free`` keeps going on free models, ``ask`` blocks new main turns until the operator raises it."""
+        if isinstance(cents_per_day, bool) or not isinstance(cents_per_day, int):
+            raise SignalboxError("cents_per_day must be a whole number")
+        if not 0 <= cents_per_day <= MAX_CENTS_PER_DAY:
+            raise SignalboxError(f"cents_per_day must be from 0 to {MAX_CENTS_PER_DAY}")
+        if after not in AFTER_LIMIT:
+            raise SignalboxError(f"after must be one of {list(AFTER_LIMIT)}")
+        self._q(f"INSERT OR REPLACE INTO {self._t('kv')} VALUES ('cents_per_day', ?)", (str(cents_per_day),))  # nosec B608
+        self._q(f"INSERT OR REPLACE INTO {self._t('kv')} VALUES ('after', ?)", (after,))  # nosec B608
+        with self._fast:
+            self._spend_cache = None  # the next request reads today's total again
+        self.ctx.audit("spend_limit", cents_per_day=str(cents_per_day), after=after)
+        return {"cents_per_day": cents_per_day, "after": after}
+
+    def spend(self) -> dict[str, Any]:
+        """Today's paid spend against the limit, read fresh from the meter. An error when the meter or the
+        registry cannot answer: the routing then allows no paid model while a limit is set."""
+        today = self._cents_today(fresh=True)
+        if today is None:
+            raise SignalboxError("Today's spend cannot be read: the meter or the registry is not answering.")
+        limit, after = self._limit()
+        return {"cents_today": today[0], "cents_per_day": limit, "after": after,
+                "reached": limit > 0 and today[0] >= limit, "unpriced": today[1]}  # fmt: skip
+
+    def rules_set(self, quota: bool, failure: bool) -> dict[str, Any]:
+        """The switches of rule 1 (a quota cool-down moves the pinned primary) and rule 3 (a failure cools the
+        model down). Both are on by default."""
+        if not isinstance(quota, bool) or not isinstance(failure, bool):
+            raise SignalboxError("quota and failure must be true or false")
+        for name, on in (("quota", quota), ("failure", failure)):
+            self._q(
+                f"INSERT OR REPLACE INTO {self._t('kv')} VALUES (?, ?)", (f"rule_{name}", "1" if on else "0")
+            )  # nosec B608
+        self.ctx.audit("rules_set", quota=str(quota).lower(), failure=str(failure).lower())
+        return {"quota": quota, "failure": failure}
+
     def cooldown_clear(self, id: str) -> dict[str, Any]:
         _check(_ID, id, "resource id")
         self._q(f"DELETE FROM {self._t('cooldowns')} WHERE resource = ?", (id,))  # nosec B608
@@ -847,6 +1024,12 @@ class RouterModule(StateTables):
             f"Paid models may now be used, up to {budget} paid requests a day. They cost money.",
             "Lower the budget or remove the rule if this was not meant.",
         )]  # fmt: skip
+
+    @staticmethod
+    def _dollars(cents: Any) -> str:
+        if isinstance(cents, bool) or not isinstance(cents, int) or cents < 0:
+            return str(cents)
+        return f"${cents // 100}.{cents % 100:02d}"
 
     def check(self, action: str, args: str) -> dict[str, Any]:
         """What ``action`` with ``args`` would do to the router's own state, whether it can spend money, and
@@ -889,6 +1072,20 @@ class RouterModule(StateTables):
             undo = [{"action": "budget", "args": {"paid_requests_per_day": old_budget}}]
             if isinstance(new, int) and new > old_budget:
                 findings += self._can_spend(rules, new)
+        elif action == "spend_limit":
+            old_cents, old_after = self._limit()
+            new = a.get("cents_per_day")
+            summary = f"Set the daily paid limit from {self._dollars(old_cents)} to {self._dollars(new)}."
+            undo = [{"action": "spend_limit", "args": {"cents_per_day": old_cents, "after": old_after}}]
+            if isinstance(new, int) and not isinstance(new, bool) and new > old_cents:
+                findings.append(self._finding(
+                    "warning", "paid", f"Paid models may now be used, up to {self._dollars(new)} a day. "
+                    "They cost money.", "Lower the limit if this was not meant.",
+                ))  # fmt: skip
+        elif action == "rules_set":
+            summary = "Change the quota and failure rules."
+            switches = {"quota": self._switch("quota"), "failure": self._switch("failure")}
+            undo = [{"action": "rules_set", "args": switches}]
         elif action == "cooldown_clear":
             summary = f"End {a.get('id')}'s cool-down."
             undo = None

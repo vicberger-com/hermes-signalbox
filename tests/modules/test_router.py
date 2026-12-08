@@ -35,6 +35,16 @@ CATALOG = {
 }  # fmt: skip
 
 
+PRICES = {
+    OR: {
+        "models": {
+            "paid/big": {"cost": {"input": 3, "output": 15}},
+            "free/small:free": {"cost": {"input": 0, "output": 0}},
+        }
+    }
+}  # what models.dev lists, read by the meter
+
+
 class Clock:
     def __init__(self) -> None:
         self.now = 1_800_000_000.0
@@ -101,8 +111,12 @@ def core(tmp_path: Path, clock: Clock, request: pytest.FixtureRequest) -> Iterat
     data = tmp_path / "data"
     data.mkdir()
     extra = str(getattr(request, "param", ""))  # extra [modules.router] lines (indirect parametrize)
+    prices = tmp_path / "models_dev_cache.json"
+    prices.write_text(json.dumps(PRICES), encoding="utf-8")
     (data / "config.toml").write_text(
-        f"[modules.router]\ncooldown_seconds = 60\nmax_attempts = 3\n{extra}", encoding="utf-8"
+        f"[modules.router]\ncooldown_seconds = 60\nmax_attempts = 3\n{extra}\n"
+        f"[modules.meter]\nmodels_dev_cache = {json.dumps(str(prices))}\n",
+        encoding="utf-8",
     )
     c = Core(data_dir=data, hosting=True)
     for cap in ("fs.read", "ui.panel"):
@@ -877,3 +891,306 @@ def test_h6_wp9b_a_cleared_cool_down_cannot_be_undone_and_says_so(core: Core) ->
     cleared = _change(rt(core, "cooldown_clear", id="openrouter/free/small:free"))
     assert cleared["can_undo"] is False
     assert cleared["findings"][0]["code"] == "cooldown_cleared"
+
+
+# Task 2 (Models area): daily dollar limit, subscription wait, rule switches.
+
+PAID_LIMIT_CODE = "paid_limit_reached"
+
+
+def with_meter(core: Core, clock: Clock) -> None:
+    """Start the meter on the router's clock, as it runs next to the router."""
+    for cap in ("hermes.hooks", "ui.panel", "fs.read"):
+        core.run("module", "grant", {"id": "meter", "capability": cap}, actor="t")
+    core.run("module", "activate", {"id": "meter"}, actor="t")
+    core.manager._entry("meter").instance.clock = clock
+
+
+def seed(core: Core, model: str, inp: int = 0, out: int = 0, provider: str = OR) -> None:
+    """One response in the meter, through its Hermes hook."""
+    usage = {"input_tokens": inp, "output_tokens": out, "cache_read_tokens": 0, "cache_write_tokens": 0,
+             "reasoning_tokens": 0}  # fmt: skip
+    kw = {"turn_id": "s", "api_request_id": "s", "provider": provider, "model": "x/default",
+          "response_model": model, "usage": usage}  # fmt: skip
+    core.bridge.dispatch_hook("post_api_request", kw)
+
+
+def grant_paid(core: Core) -> None:
+    core.run("module", "grant", {"id": "router", "capability": "llm.paid"}, actor="t")
+
+
+def has(result: dict[str, Any], expected: dict[str, Any]) -> bool:
+    """A changing action's answer carries the core's ``change`` record beside its own values."""
+    return all(result.get(k) == v for k, v in expected.items())
+
+
+def check(core: Core, action: str, args: str) -> Any:
+    payload = {"id": "router", "action": "check", "args": {"action": action, "args": args}}
+    return core.run("module", "action", payload, actor="t")
+
+
+def cooldown_rows(core: Core) -> list[tuple[Any, ...]]:
+    inst = _router(core)
+    return inst._q(f"SELECT resource, until, reason FROM {inst._t('cooldowns')}")  # noqa: S608
+
+
+def test_dollar_limit_allows_paid_until_reached(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    assert has(
+        rt(core, "spend_limit", cents_per_day=500, after="free"), {"cents_per_day": 500, "after": "free"}
+    )
+    seed(core, "paid/big", inp=1_000_000, out=132_666)  # $4.98999
+    assert route(core, request(image=True)) == "paid/big"  # no rule and no request budget are needed
+    assert rt(core, "spend")["cents_today"] == 499 and rt(core, "spend")["reached"] is False
+    seed(core, "paid/big", inp=6_700)  # $5.01009
+    clock.now += 31  # the meter's total is read at most every 30 seconds
+    assert route(core, request(image=True)) == "x/default"  # paid only: stays on the configured model
+    assert route(core, request()) == "free/small:free"
+    spend = rt(core, "spend")
+    assert spend == {
+        "cents_today": 501,
+        "cents_per_day": 500,
+        "after": "free",
+        "reached": True,
+        "unpriced": 0,
+    }
+
+
+def test_limit_waits_for_the_cache_then_stops_paid(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    assert route(core, request(image=True)) == "paid/big"
+    seed(core, "paid/big", inp=1_000_000)  # $3.00, over the limit
+    assert route(core, request(image=True)) == "paid/big"  # total cached for 30 s
+    clock.now += 31
+    assert route(core, request(image=True)) == "x/default"
+    rt(core, "spend_limit", cents_per_day=1000, after="free")  # raising the limit drops the cached total
+    assert route(core, request(image=True)) == "paid/big"
+
+
+def test_limit_counts_subagents_and_operator_prices(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=10_000, after="free")
+    seed(core, "paid/big", inp=100_000, out=20_000)  # $0.60 at 3 / 15, priced by models.dev
+    res(
+        core, "list_add", id="openrouter/free/long:free", cost_kind="paid", price_input="3", price_output="15"
+    )
+    seed(
+        core, "free/long:free", inp=100_000, out=20_000
+    )  # unpriced by models.dev: $0.60 at the listing price
+    seed(core, "free/small:free", inp=9_000_000, out=9_000_000)  # free: no cost
+    res(core, "list_add", id="openrouter/free/manual:free", cost_kind="subscribed")
+    seed(core, "free/manual:free", inp=9_000_000, out=9_000_000)  # subscribed: never counted
+    seed(core, "vendor/secret", inp=5, out=5)  # in no registry and no price list
+    spend = rt(core, "spend")
+    assert spend["cents_today"] == 120 and spend["unpriced"] == 1
+
+
+def test_unpriced_row_buckets_use_input_and_output_prices(core: Core, clock: Clock) -> None:
+    with_meter(core, clock)
+    res(
+        core, "list_add", id="openrouter/free/long:free", cost_kind="paid", price_input="2", price_output="10"
+    )
+    usage = {"input_tokens": 100_000, "output_tokens": 10_000, "cache_read_tokens": 200_000,
+             "cache_write_tokens": 50_000, "reasoning_tokens": 99_000_000}  # fmt: skip
+    kw = {"turn_id": "s", "api_request_id": "s", "provider": OR, "model": "x/default",
+          "response_model": "free/long:free", "usage": usage}  # fmt: skip
+    core.bridge.dispatch_hook("post_api_request", kw)
+    # input, cache read and write at the input price; output at the output price; reasoning is not priced
+    assert rt(core, "spend")["cents_today"] == round(100 * (350_000 * 2 + 10_000 * 10) / 1_000_000)
+
+
+def test_no_limit_keeps_the_old_paid_rules(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    seed(core, "paid/big", inp=9_000_000)
+    assert route(core, request(image=True)) == "x/default"  # limit 0: grant alone is not enough
+    rt(core, "rule_add", consumer="main", min_tier="T1")
+    rt(core, "budget", paid_requests_per_day=1)
+    assert route(core, request(image=True)) == "paid/big"
+    assert route(core, request(image=True)) == "x/default"  # the request budget still counts
+    rt(core, "budget", paid_requests_per_day=0)
+    rt(
+        core, "spend_limit", cents_per_day=100_000, after="free"
+    )  # a limit: no rule, and no budget when it is 0
+    assert route(core, request(image=True)) == "paid/big"
+    assert route(core, request(image=True)) == "paid/big"
+    rt(core, "budget", paid_requests_per_day=3)  # a budget above 0 still counts beside the limit
+    assert route(core, request(image=True)) == "x/default"  # 3 paid requests are already counted today
+
+
+def test_limit_fails_closed_when_spend_is_unknown(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")  # the meter is not running
+    assert route(core, request(image=True)) == "x/default"
+    assert rt(core, "explain", tokens=100)["paid_allowed"] is False
+    with pytest.raises(SignalboxError):
+        rt(core, "spend")
+    with_meter(core, clock)
+    inst = _router(core)
+    inst._spend_cache = None
+    assert route(core, request(image=True)) == "paid/big"  # the meter answers again
+
+
+def test_limit_needs_the_paid_grant_and_rejects_bad_values(core: Core, clock: Clock) -> None:
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    assert route(core, request(image=True)) == "x/default"
+    for bad in ({"cents_per_day": -1, "after": "free"}, {"cents_per_day": 10_000_001, "after": "free"},
+                {"cents_per_day": 5, "after": "never"}):  # fmt: skip
+        with pytest.raises(SignalboxError):
+            rt(core, "spend_limit", **bad)
+    assert rt(core, "spend")["cents_per_day"] == 500  # a refused change leaves the limit alone
+
+
+def test_after_ask_blocks_new_main_turns(core: Core, clock: Clock) -> None:
+    with_meter(core, clock)
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g1"}) is None  # no limit: no block
+    rt(core, "spend_limit", cents_per_day=100, after="ask")
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g2"}) is None  # not reached
+    seed(core, "paid/big", inp=1_000_000)  # $3.00
+    clock.now += 31
+    message = core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g3"})
+    # the bridge writes the sentence; a gate can only return a code (the exact wording is in the audit record)
+    assert message is not None and "paid limit reached" in message
+    audit = [
+        r for r in core.run("audit", "tail", {"n": 50}, actor="t") if r["action"] == "module.router.hard_stop"
+    ]
+    assert audit[-1]["detail"]["message"] == (
+        "Today's paid limit is reached. Raise it in Signalbox to continue on paid models."
+    )
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g4"}) is None  # "free" never blocks
+
+
+def test_gate_returns_the_code_not_prose(core: Core, clock: Clock) -> None:
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=1, after="ask")
+    seed(core, "paid/big", inp=1_000_000)
+    assert _router(core).gate({"model": "x/unknown"}) == PAID_LIMIT_CODE
+
+
+def test_subscription_429_waits_configured_seconds(core: Core, clock: Clock) -> None:
+    res(core, "list_add", id="openrouter/free/small:free", cost_kind="subscribed")
+    fail(core, "free/small:free", status=429)
+    assert [(r[0], r[1], r[2]) for r in cooldown_rows(core)] == [
+        ("openrouter/free/small:free", clock.now + 3600, "limit reached")
+    ]
+    fail(core, "free/long:free", status=429, turn="t2")  # not subscribed: the usual cool-down
+    long = next(r for r in cooldown_rows(core) if r[0].endswith("long:free"))
+    assert (long[1], long[2]) == (clock.now + 60, "http 429")
+
+
+@pytest.mark.parametrize("core", ["subscription_wait_seconds = 600\n"], indirect=True)
+def test_subscription_wait_is_a_setting(core: Core, clock: Clock) -> None:
+    res(core, "list_add", id="openrouter/free/small:free", cost_kind="subscribed")
+    fail(core, "free/small:free", status=429)
+    assert [(r[1], r[2]) for r in cooldown_rows(core)] == [(clock.now + 600, "limit reached")]
+    assert rt(core, "status")["subscription_wait_seconds"] == 600
+
+
+@pytest.mark.parametrize("value", ["59", "86401", '"x"'])
+def test_subscription_wait_range(core: Core, tmp_path: Path, value: str) -> None:
+    data = tmp_path / "data2"
+    data.mkdir()
+    (data / "config.toml").write_text(
+        f"[modules.router]\nsubscription_wait_seconds = {value}\n", encoding="utf-8"
+    )
+    c = Core(data_dir=data, hosting=True)
+    try:
+        for cap in ("hermes.hooks", "ui.panel"):
+            c.run("module", "grant", {"id": "router", "capability": cap}, actor="t")
+        c.run("module", "activate", {"id": "router"}, actor="t")
+        assert c.run("module", "show", {"id": "router"}, actor="t")["status"] == "failed", value
+    finally:
+        c.close()
+
+
+def test_subscribed_ranks_with_free(core: Core) -> None:
+    sub = Candidate(
+        id="p/s", model="s", cost_class="subscribed", state="auto", tags=frozenset(), context=None
+    )
+    paid = Candidate(id="p/a", model="a", cost_class="paid", state="auto", tags=frozenset(), context=None)
+    usable, skipped = rank([paid, sub], need_for({}), cooling={}, paid_ok=False)
+    assert [c.id for c in usable] == ["p/s"] and skipped == {"p/a": "paid not allowed"}
+    usable, _ = rank([paid, sub], need_for({}), cooling={}, paid_ok=True)
+    assert [c.id for c in usable] == ["p/s", "p/a"]  # never behind a paid one
+
+
+def test_subscribed_needs_the_free_grant_and_is_never_charged(core: Core, clock: Clock) -> None:
+    res(core, "list_add", id="openrouter/free/small:free", cost_kind="subscribed")
+    assert route(core, request()) == "free/small:free"
+    assert rt(core, "status")["paid_today"] == 0
+    core.run("module", "revoke", {"id": "router", "capability": "llm.free"}, actor="t")
+    assert route(core, request()) == "x/default"  # gated like free
+
+
+def test_quota_rule_off_keeps_the_primary(core: Core) -> None:
+    from types import SimpleNamespace
+
+    inst = _router(core)
+    rt(core, "pin", consumer="main", id="openrouter/free/small:free")
+    inst.on_exhausted(
+        SimpleNamespace(
+            data={"scope": "openrouter/free/small:free", "period_end": "2099-01-01T00:00:00Z", "quota": "q"}
+        )
+    )
+    assert route(core, request()) == "free/long:free"  # rule 1 on: the exhausted quota moves routing
+    assert has(rt(core, "rules_set", quota=False, failure=True), {"quota": False, "failure": True})
+    assert route(core, request()) == "free/small:free"  # rule 1 off: the pinned primary stays
+    inst.on_exhausted(
+        SimpleNamespace(data={"scope": "all", "period_end": "2099-01-01T00:00:00Z", "quota": "q"})
+    )
+    assert route(core, request()) == "free/small:free"  # a quota on everything does not move the pin either
+    rt(core, "rules_set", quota=True, failure=True)
+    assert route(core, request()) == "x/default"  # back on: nothing is usable
+
+
+def test_failure_rule_off_does_not_cool(core: Core) -> None:
+    assert has(rt(core, "rules_set", quota=True, failure=False), {"quota": True, "failure": False})
+    fail(core, "free/small:free", status=429)
+    fail(core, "free/small:free", status=503)
+    assert cooldown_rows(core) == []
+    assert _router(core)._failures["t1"] == 2  # still counted as attempts
+    assert route(core, request()) == "free/small:free"
+    rt(core, "rules_set", quota=True, failure=True)
+    fail(core, "free/small:free", status=429, turn="t2")
+    assert len(cooldown_rows(core)) == 1
+
+
+def test_switches_default_to_on(core: Core) -> None:
+    assert rt(core, "status")["switches"] == {"quota": True, "failure": True}
+
+
+def test_check_spend_limit_warns_and_undoes(core: Core) -> None:
+    rt(core, "spend_limit", cents_per_day=200, after="ask")
+    out = check(core, "spend_limit", '{"cents_per_day": 500, "after": "free"}')
+    warn = [f for f in out["findings"] if f["severity"] == "warning"]
+    assert [f["message"] for f in warn] == [
+        "Paid models may now be used, up to $5.00 a day. They cost money."
+    ]
+    assert out["undo"] == [{"action": "spend_limit", "args": {"cents_per_day": 200, "after": "ask"}}]
+    lower = check(core, "spend_limit", '{"cents_per_day": 100, "after": "ask"}')
+    assert not [f for f in lower["findings"] if f["severity"] == "warning"]  # nothing new can be spent
+    assert (
+        rt(core, "spend_limit", cents_per_day=200, after="ask")["cents_per_day"] == 200
+    )  # unchanged by checks
+
+
+def test_check_rules_set_has_an_undo(core: Core) -> None:
+    rt(core, "rules_set", quota=True, failure=False)
+    out = check(core, "rules_set", '{"quota": false, "failure": true}')
+    assert out["undo"] == [{"action": "rules_set", "args": {"quota": True, "failure": False}}]
+    assert out["findings"] == []
+
+
+def test_new_actions_are_for_operators_not_the_model(core: Core) -> None:
+    for action, args in (
+        ("spend_limit", {"cents_per_day": 5, "after": "free"}),
+        ("rules_set", {"quota": True, "failure": True}),
+    ):
+        with pytest.raises(SignalboxError):
+            rt(core, action, actor="hermes", **args)

@@ -83,13 +83,36 @@ sends the request to any free or self-hosted resource outside the scope; if ther
 out unchanged and `module.router.quota_passthrough` (or `paid_passthrough`) is audited once per resource and
 day.
 
-**Hard stop (M6, opt-in).** With `[modules.router] hard_stop = true` the router also registers a turn gate
+**Hard stop (M6, opt-in).** With `[modules.router] hard_stop = true` the router's turn gate (always registered, see the dollar limit) also acts on that setting
 (ADR-0006): before each Hermes turn, if the registry knows the configured model, no routed choice exists, and
 that model is over an exhausted quota or is paid while paid is not allowed, the turn is blocked with a short
 core-written message (`quota exhausted` or `paid model not allowed`; `module.router.hard_stop` audited). A
 model the registry does not know, or a registry that is not running, never leads to a block. The gate also
 blocks the one turn after a slow route let a paid model through with no free fallback (`route timeout`,
 ADR-0013).
+
+**Daily dollar limit.** `spend_limit {cents_per_day, after}` (0 to 10000000; 0 removes it). While it is above 0,
+a paid model may be used when `llm.paid` is granted and today's paid spend is below the limit; no paid rule is
+needed, and the request budget counts only when it is above 0. Today's spend (`spend`) is the meter's cost for
+today's responses on resources the registry does not call free, self-hosted or subscribed (a model the registry
+does not know counts as paid), in cents, subagents included. Responses models.dev has no price for are priced
+from the model's listing price: input, cache-read and cache-write tokens at the input price, output tokens at
+the output price (reasoning tokens are not priced, as in the meter). A paid response with no price anywhere adds
+nothing and is shown as `unpriced`. The total is read at most every 30 seconds and again when the limit changes.
+If the meter or the registry cannot answer, no paid model is used while a limit is set (`spend` then fails).
+`after = "free"` goes on with free and subscribed models once the limit is reached; `after = "ask"` also blocks
+new turns through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
+the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
+paid models.", is in the `module.router.hard_stop` audit record. A limit that is reached but whose total cannot
+be read does not block turns.
+
+**Subscribed models** rank with free and self-hosted ones, need `llm.free`, are never charged and never count
+toward the limit. A subscribed model that answers 429 is set aside for `subscription_wait_seconds` (reason
+`limit reached`) instead of `cooldown_seconds`.
+
+**Rule switches.** `rules_set {quota, failure}` (both on by default). `quota` off: a quota cool-down does not
+apply to the pinned primary, so it stays chosen. `failure` off: failed requests count as attempts but nothing is
+cooled down (a subscribed model's 429 included).
 
 ## Log (`module log router`)
 
@@ -100,6 +123,7 @@ Stream `router`. No prompt or message text is logged.
 | `route` | A request was sent to a different model than Hermes chose | `tier`, `chosen` (resource id), `reason` |
 | `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
 | `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
+| `cooldown` (limit reached) | A subscribed model answered 429 and was set aside for `subscription_wait_seconds` | `resource`, `reason`, `seconds` |
 
 ## Results (`module results router`)
 
@@ -119,10 +143,10 @@ or the resources module is not running. The supervisor turns a "not ok" into the
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `check {action, args}` | yes |
-| Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}` | no |
+| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `spend`, `check {action, args}` | yes |
+| Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}`, `spend_limit {cents_per_day, after}`, `rules_set {quota, failure}` | no |
 | Panel | `router.status` | |
-| Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `hard_stop` (false) | |
+| Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `subscription_wait_seconds` (3600, 60-86400), `hard_stop` (false) | |
 
 Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the six change
 actions. A paid rule or a higher budget is a warning when paid models can then actually be used (the

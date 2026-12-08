@@ -20,7 +20,7 @@ request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 [contributes]
 hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
 commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
-            "readiness", "check"]
+            "readiness", "check", "spend_limit", "spend", "rules_set"]
 panels = ["router.status"]
 log_streams = ["router"]
 
@@ -74,6 +74,25 @@ meaning = "Set how many paid requests are allowed per day."
 changes_state = true
 args.paid_requests_per_day = { type = "integer", meaning = "From 0 to 1000000; 0 allows none.", required = true }
 
+[actions.spend_limit]
+meaning = "Set the daily dollar limit on paid models, and what happens once it is reached."
+changes_state = true
+model = false
+args.cents_per_day = { type = "integer", meaning = "Cents a day paid models may cost; from 0 to 10000000. 0 removes the limit and the request budget and rules decide.", required = true }
+args.after = { type = "string", meaning = "free: go on with free and subscribed models. ask: block new main turns until the limit is raised.", required = true }
+
+[actions.spend]
+meaning = "Today's paid spend against the daily dollar limit, and whether the limit is reached."
+changes_state = false
+model = true
+
+[actions.rules_set]
+meaning = "Switch the quota rule (a used-up quota moves the pinned model) and the failure rule (a failed request cools the model down) on or off."
+changes_state = true
+model = false
+args.quota = { type = "boolean", meaning = "On: a quota cool-down applies to the pinned primary. Off: the pinned primary stays.", required = true }
+args.failure = { type = "boolean", meaning = "On: a failed request cools the model down. Off: errors count as attempts and cool nothing down.", required = true }
+
 [actions.cooldown_clear]
 meaning = "End a cool-down early, so the model or scope is tried again."
 changes_state = true
@@ -109,6 +128,13 @@ default = 60
 minimum = 5
 maximum = 86400
 meaning = "Seconds a model that just failed is skipped before the router tries it again."
+
+[settings.subscription_wait_seconds]
+type = "integer"
+default = 3600
+minimum = 60
+maximum = 86400
+meaning = "Seconds a subscribed model is skipped after it answers that its limit is reached (HTTP 429)."
 
 [settings.hard_stop]
 type = "boolean"
