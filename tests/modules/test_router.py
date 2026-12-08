@@ -2292,3 +2292,28 @@ def test_f1_a_real_failure_is_still_failing_and_recorded(core: Core) -> None:
     route(core, request(), turn="b")
     assert rt(core, "strip")["code"] == "failing"
     assert [r["code"] for r in _switch_rows(core)] == ["failing"]
+
+
+# Final review F6: when the newest request went out on Hermes's own model (the router chose none), the strip
+# says so instead of "waiting for the first request" or a sentence about a model that took no request.
+
+
+def test_f6_a_pass_through_is_hermes_model_on_the_strip(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    assert rt(core, "strip")["code"] == "in_use" and rt(core, "strip")["current"] == ""  # truly waiting
+    route(core, request(), turn="a")
+    _cool_free(core)
+    assert route(core, request(), turn="b") == "x/default"  # nothing could be chosen: passed through
+    out = rt(core, "strip")
+    assert (out["code"], out["current"], out["since"]) == ("failing", "", "")  # the cause, on Hermes's model
+    for rid in (LONG, SMALL):
+        rt(core, "cooldown_clear", id=rid)
+    rt(core, "primary_set", id="ollama/qwen3")  # not routed: no cause the router knows of
+    inst = _router(core)
+    inst._failures["d"] = 99  # the turn's attempts are used up: nothing chosen, nothing cooling
+    assert route(core, request(), turn="d") == "x/default"
+    out = rt(core, "strip")
+    assert (out["code"], out["current"], out["until"], out["since"]) == ("hermes_model", "", "", "")
+    rt(core, "primary_set", id=LONG)
+    assert route(core, request(), turn="c") == "free/long:free"
+    assert rt(core, "strip")["code"] == "in_use"

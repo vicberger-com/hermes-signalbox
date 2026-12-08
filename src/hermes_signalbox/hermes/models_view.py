@@ -38,7 +38,9 @@ T: dict[str, str] = {
     "strip_limit": "{provider} subscription limit reached, on {current} for now",
     "strip_paid": "{primary} is a paid model and paid use isn't allowed now, on {current}",
     "strip_not_suited": "{primary} can't take this kind of request, on {current}",
+    "strip_hermes_model": "Signalbox couldn't choose a model for the last request, so Hermes's own model took it",
     "strip_other": "on {current}",
+    "hermes_own": "Hermes's own model",
     "subagent_line": "{role} working on {model} · {for_}",
     "subagent_title": "{role} subagent",
     # lights
@@ -263,7 +265,8 @@ def _strip_view(
         str(strip.get("code", "")),
     )
     until = _when_utc(strip.get("until"))
-    ctx = {"primary": names.name(primary), "current": names.name(current),
+    # an empty ``current`` with a cause: the router chose none, so Hermes's own model took the request
+    ctx = {"primary": names.name(primary), "current": names.name(current) if current else T["hermes_own"],
            "until": _clock(until, now, tz) if until else "",
            "for_": _span((until - now).total_seconds()) if until and until > now else "",
            "provider": _provider(names.provider(primary)) if primary else ""}  # fmt: skip
@@ -284,6 +287,8 @@ def _strip_view(
         sentence = T["strip_limit"].format(**ctx)
     elif code == "paid_not_allowed":
         sentence = T["strip_paid"].format(**ctx)
+    elif code == "hermes_model":
+        sentence, actions = T["strip_hermes_model"], []
     elif code == "not_suited":  # one request the primary can't take; the next goes back by itself
         sentence, actions = T["strip_not_suited"].format(**ctx), []
     else:

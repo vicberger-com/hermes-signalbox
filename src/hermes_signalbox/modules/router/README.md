@@ -161,7 +161,8 @@ newest `main` decision. `since` is when `current` was switched to (empty when no
 | Code | When |
 |---|---|
 | `no_primary` | No primary is set |
-| `in_use` | `current` is the primary (also before any request) |
+| `hermes_model` | The newest `main` request went out on Hermes's own model (the router chose none, `current` is empty) and no cause below explains it; with a cause (a quota, a limit, a failure, paid not allowed) that cause's code is given, still with `current` empty |
+| `in_use` | `current` is the primary (also before any request, when `current` is empty) |
 | `kept` | `current` is the model the operator kept |
 | `quota` | The primary (or its provider, or everything) is cooling down for a used-up quota |
 | `limit_reached` | The primary is a subscription in its `limit reached` wait |

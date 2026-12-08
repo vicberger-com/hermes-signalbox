@@ -316,6 +316,7 @@ def _all_texts() -> list[str]:
         _area(strip=_strip("limit_reached", DEEPSEEK, "2026-12-07T12:30:00Z", primary=SONNET)),
         _area(strip=_strip("paid_not_allowed", DEEPSEEK)),
         _area(strip=_strip("not_suited", DEEPSEEK)),
+        _area(strip=_strip("hermes_model", "")),
         _area(strip=_strip("no_primary", "")),
         _area(spend=SignalboxError(API_OFF), quotas=SignalboxError(API_OFF)),
         _area(spend=_spend(cents_per_day=0), router=_router(spend_limit={"cents_per_day": 0})),
@@ -454,3 +455,15 @@ def test_f1_not_suited_says_the_primary_could_not_take_the_request() -> None:
     assert row["why"] == "Gemini 2.5 Flash can't take this kind of request"
     other = _area(strip=_strip("other", DEEPSEEK))["strip"]
     assert other["sentence"] == "on DeepSeek V3 (free)"
+
+
+def test_f6_hermes_model_says_hermes_chose_the_last_request() -> None:
+    strip = _area(strip=_strip("hermes_model", ""))["strip"]
+    assert strip["sentence"] == "Signalbox couldn't choose a model for the last request, so Hermes's own model took it"
+    assert strip["light"] == "amber" and strip["actions"] == []
+    assert _area(strip=_strip("in_use", ""))["strip"]["sentence"] == "your primary · waiting for the first request"
+
+
+def test_f6_a_cause_with_no_model_chosen_names_hermes_own_model() -> None:
+    quota = _area(strip=_strip("quota", "", "2026-12-07T12:00:00Z"))["strip"]
+    assert quota["sentence"] == "Gemini 2.5 Flash quota used up, on Hermes's own model until 17:00"

@@ -1493,21 +1493,25 @@ class RouterModule(StateTables):
         self.ctx.audit("back", resource=primary)
         return {"primary": primary}
 
-    def _newest(self) -> tuple[str, str, str]:
-        """(model, size class, reason) of the newest decision for the main session; empty when there is none."""
+    def _newest(self) -> tuple[str, str, str] | None:
+        """(model, size class, reason) of the newest decision for the main session, the model empty when the
+        router chose none (Hermes's own model went out); ``None`` when there is no decision yet."""
         rows = self._q(
             f"SELECT chosen, tier, reason FROM {self._t('decisions')} WHERE consumer = 'main' "  # nosec B608
             "ORDER BY id DESC LIMIT 1"
         )
-        return (str(rows[0][0]), str(rows[0][1]), str(rows[0][2])) if rows else ("", "T1", "")
+        return (str(rows[0][0]), str(rows[0][1]), str(rows[0][2])) if rows else None
 
     def strip(self) -> dict[str, Any]:
         """Read-only, for the status strip: the primary, the model in use, and a code for why they differ
         (sentences are the page's). ``since`` is when the model in use was switched to; ``until`` is when the
         cause ends, for a quota, a reached limit or a failure."""
         primary = self._kv("primary") or ""
-        current, tier, reason = self._newest()
+        newest = self._newest()
+        current, tier, reason = newest or ("", "T1", "")
         code, until = self._why(primary, current, tier, reason)
+        if code == "in_use" and newest is not None and not current:
+            code = "hermes_model"  # final review F6: Hermes's own model took the newest request, no cause known
         since = ""
         if current and code != "not_suited":  # a one-request detour has no switch to date it (final review F1)
             rows = self._q(
