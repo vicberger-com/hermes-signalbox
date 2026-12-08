@@ -98,21 +98,26 @@ today's responses on resources the registry does not call free, self-hosted or s
 does not know counts as paid), in cents, subagents included. Responses models.dev has no price for are priced
 from the model's listing price: input, cache-read and cache-write tokens at the input price, output tokens at
 the output price (reasoning tokens are not priced, as in the meter). A paid response with no price anywhere adds
-nothing and is shown as `unpriced`. The total is read at most every 30 seconds and again when the limit changes.
-If the meter or the registry cannot answer, no paid model is used while a limit is set (`spend` then fails).
+nothing and is shown as `unpriced`. While a limit is set, a paid model with no known price (no operator price and
+no non-zero catalogue price; a delegated child's unregistered model is one) is never chosen or let through by the
+guard, because its cost could not be counted. Requests only read the cached total (valid 30 seconds); a missing,
+old or failed total counts as unknown, so no paid model is used, and a refresh runs off the request path (also
+after each paid request and when the limit changes). A failed read is not repeated for 5 seconds. `spend` reads
+fresh and fails when the meter or the registry cannot answer.
 `after = "free"` goes on with free and subscribed models once the limit is reached; `after = "ask"` also blocks
-new turns through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
+new main turns (not subagent turns, which carry `parent_session_id`) through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
 the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
 paid models.", is in the `module.router.hard_stop` audit record. A limit that is reached but whose total cannot
-be read does not block turns.
+be read does not block turns. A request whose route timed out and that no free model could replace goes out
+as configured (middleware cannot refuse); under `after = "ask"` the next turn is then blocked (`route timeout`).
 
 **Subscribed models** rank with free and self-hosted ones, need `llm.free`, are never charged and never count
 toward the limit. A subscribed model that answers 429 is set aside for `subscription_wait_seconds` (reason
-`limit reached`) instead of `cooldown_seconds`.
+`limit reached`) instead of `cooldown_seconds`; that wait belongs to the quota rule below.
 
-**Rule switches.** `rules_set {quota, failure}` (both on by default). `quota` off: a quota cool-down does not
-apply to the pinned primary, so it stays chosen. `failure` off: failed requests count as attempts but nothing is
-cooled down (a subscribed model's 429 included).
+**Rule switches.** `rules_set {quota, failure}` (both on by default). `quota` off: a quota cool-down or a subscription's
+`limit reached` wait does not apply to the pinned primary, so it stays chosen. `failure` off: failed requests
+count as attempts but nothing is cooled down (a subscribed model's 429 wait is not a failure and still applies).
 
 ## Log (`module log router`)
 

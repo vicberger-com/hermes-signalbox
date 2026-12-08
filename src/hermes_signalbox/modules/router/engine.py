@@ -8,7 +8,7 @@ window, cool-down, paid gating) and orders them free first, keeping pool order w
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +34,7 @@ class Candidate:
     state: str
     tags: frozenset[str]
     context: int | None
+    priced: bool = True  # a price is known (an operator price or a non-zero catalogue price)
 
 
 def tier_for(tokens: int) -> str:
@@ -94,8 +95,17 @@ def need_for(request: Mapping[str, Any]) -> Need:
     return Need(tokens=tokens, tools=has_tools, vision=vision, tier=tier_for(tokens))
 
 
-def candidates_from(resources: Iterable[Mapping[str, Any]], provider: str) -> list[Candidate]:
-    """Registry rows (``resources.resolve``) of the active provider, as candidates, in pool order."""
+def _catalogue_priced(row: Mapping[str, Any]) -> bool:
+    """models.dev lists 0 / 0 for free models; for a paid one that means "unknown", not "costless"."""
+    price = row.get("catalogue_price")
+    return isinstance(price, Mapping) and bool(price.get("input") or price.get("output"))
+
+
+def candidates_from(
+    resources: Iterable[Mapping[str, Any]], provider: str, priced_ids: Collection[str] = ()
+) -> list[Candidate]:
+    """Registry rows (``resources.resolve``) of the active provider, as candidates, in pool order.
+    ``priced_ids`` are the models the operator gave a price."""
     out = []
     prefix = provider + "/"
     for row in resources:
@@ -116,19 +126,25 @@ def candidates_from(resources: Iterable[Mapping[str, Any]], provider: str) -> li
                 state=str(row.get("state", "")),
                 tags=frozenset(t for t in tags if isinstance(t, str)),
                 context=context if isinstance(context, int) and not isinstance(context, bool) else None,
+                priced=rid in priced_ids or _catalogue_priced(row),
             )
         )
     return out
 
 
-def unfit(c: Candidate, need: Need, *, cooling: Mapping[str, Any], paid_ok: bool) -> str | None:
-    """Why ``c`` cannot serve ``need`` (``None`` if it can). State is checked by the caller."""
+def unfit(
+    c: Candidate, need: Need, *, cooling: Mapping[str, Any], paid_ok: bool, priced_only: bool = False
+) -> str | None:
+    """Why ``c`` cannot serve ``need`` (``None`` if it can). State is checked by the caller. ``priced_only``
+    (a dollar limit is set): a paid model with no known price cannot be counted against it, so it is unfit."""
     if c.id in cooling:
         return "cooling down"
     if c.cost_class not in _COST_RANK:
         return "unknown cost class"
     if c.cost_class == "paid" and not paid_ok:
         return "paid not allowed"
+    if c.cost_class == "paid" and priced_only and not c.priced:
+        return "no known price"
     if need.tools and "tools" not in c.tags:
         return "no tool calling"
     if need.vision and "vision" not in c.tags:
@@ -139,7 +155,12 @@ def unfit(c: Candidate, need: Need, *, cooling: Mapping[str, Any], paid_ok: bool
 
 
 def rank(
-    candidates: Sequence[Candidate], need: Need, *, cooling: Mapping[str, Any], paid_ok: bool
+    candidates: Sequence[Candidate],
+    need: Need,
+    *,
+    cooling: Mapping[str, Any],
+    paid_ok: bool,
+    priced_only: bool = False,
 ) -> tuple[list[Candidate], dict[str, str]]:
     """Usable automatic candidates (state ``auto``) ordered free first, then pool order; plus skip reasons."""
     usable: list[Candidate] = []
@@ -148,7 +169,7 @@ def rank(
         reason = (
             "not automatic (state manual)"
             if c.state != "auto"
-            else unfit(c, need, cooling=cooling, paid_ok=paid_ok)
+            else unfit(c, need, cooling=cooling, paid_ok=paid_ok, priced_only=priced_only)
         )
         if reason is None:
             usable.append(c)

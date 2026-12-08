@@ -24,7 +24,8 @@ OR = "openrouter"
 CATALOG = {
     "resources": [
         {"id": "openrouter/paid/big", "provider": OR, "cost_class": "paid", "tags": ["tools", "vision"],
-         "limits": {"context": 200000}},
+         "limits": {"context": 200000, "price_input": 3, "price_output": 15}},
+        {"id": "openrouter/paid/mystery", "provider": OR, "cost_class": "paid", "tags": []},
         {"id": "openrouter/free/small:free", "provider": OR, "cost_class": "free", "tags": ["tools"],
          "limits": {"context": 8192}},
         {"id": "openrouter/free/long:free", "provider": OR, "cost_class": "free", "tags": [],
@@ -904,6 +905,9 @@ def with_meter(core: Core, clock: Clock) -> None:
         core.run("module", "grant", {"id": "meter", "capability": cap}, actor="t")
     core.run("module", "activate", {"id": "meter"}, actor="t")
     core.manager._entry("meter").instance.clock = clock
+    core.manager._entry(
+        "router"
+    ).instance.refresh_inline = True  # the spend refresh runs in the caller, for tests
 
 
 def seed(core: Core, model: str, inp: int = 0, out: int = 0, provider: str = OR) -> None:
@@ -955,19 +959,6 @@ def test_dollar_limit_allows_paid_until_reached(core: Core, clock: Clock) -> Non
         "reached": True,
         "unpriced": 0,
     }
-
-
-def test_limit_waits_for_the_cache_then_stops_paid(core: Core, clock: Clock) -> None:
-    grant_paid(core)
-    with_meter(core, clock)
-    rt(core, "spend_limit", cents_per_day=100, after="free")
-    assert route(core, request(image=True)) == "paid/big"
-    seed(core, "paid/big", inp=1_000_000)  # $3.00, over the limit
-    assert route(core, request(image=True)) == "paid/big"  # total cached for 30 s
-    clock.now += 31
-    assert route(core, request(image=True)) == "x/default"
-    rt(core, "spend_limit", cents_per_day=1000, after="free")  # raising the limit drops the cached total
-    assert route(core, request(image=True)) == "paid/big"
 
 
 def test_limit_counts_subagents_and_operator_prices(core: Core, clock: Clock) -> None:
@@ -1024,15 +1015,107 @@ def test_no_limit_keeps_the_old_paid_rules(core: Core, clock: Clock) -> None:
 
 def test_limit_fails_closed_when_spend_is_unknown(core: Core, clock: Clock) -> None:
     grant_paid(core)
+    inst = _router(core)
     rt(core, "spend_limit", cents_per_day=500, after="free")  # the meter is not running
     assert route(core, request(image=True)) == "x/default"
     assert rt(core, "explain", tokens=100)["paid_allowed"] is False
     with pytest.raises(SignalboxError):
         rt(core, "spend")
     with_meter(core, clock)
+    assert route(core, request(image=True)) == "x/default"  # the failed read is remembered for a few seconds
+    clock.now += 6
+    inst.refresh_inline = False
+    route(core, request(image=True))  # the hot path only starts a refresh and answers "unknown"
+    inst._refresher.join(5)
+    assert route(core, request(image=True)) == "paid/big"  # the refresh found the meter again
+
+
+def test_hot_path_never_reads_the_meter(core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
     inst = _router(core)
-    inst._spend_cache = None
-    assert route(core, request(image=True)) == "paid/big"  # the meter answers again
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    calls: list[str] = []
+    real = type(inst.ctx).call
+
+    def counting(self: Any, module: str, action: str, args: Any) -> Any:
+        calls.append(module)
+        return real(self, module, action, args)
+
+    monkeypatch.setattr(type(inst.ctx), "call", counting)
+    assert route(core, request(image=True)) == "paid/big"
+    calls.clear()
+    assert rt(core, "explain", tokens=100)["paid_allowed"] is True
+    assert "meter" not in calls  # fresh cache: no read
+    clock.now += 31
+    inst.refresh_inline = False
+    assert route(core, request(image=True)) == "x/default"  # stale cache: unknown, no paid ...
+    inst._refresher.join(5)
+    assert "meter" in calls  # ... and the read happened off the request
+    assert route(core, request(image=True)) == "paid/big"
+
+
+def test_paid_use_asks_for_a_new_total_at_once(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    assert route(core, request(image=True)) == "paid/big"  # total 0
+    seed(core, "paid/big", inp=1_000_000)  # $3.00: over the limit, not yet in the cached total
+    assert route(core, request(image=True)) == "paid/big"  # the cache is stale by design ...
+    assert (
+        route(core, request(image=True)) == "x/default"
+    )  # ... but the charge above refreshed it: no 30 s wait
+
+
+def test_unpriced_paid_model_is_never_used_under_a_limit(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    _cool_free(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    mystery = "openrouter/paid/mystery"
+    assert rt(core, "explain", tokens=100)["providers"][0]["skipped"][mystery] == "no known price"
+    assert route(core, request()) == "paid/big"  # the priced one is chosen
+    fail(core, "paid/big", status=429, turn="t9")  # priced model cooling: only the unpriced one is left
+    assert route(core, request(), turn="t8") == "x/default"  # never the unpriced one
+    rt(core, "spend_limit", cents_per_day=0, after="free")
+    rt(core, "rule_add", consumer="main", min_tier="T1")
+    rt(core, "budget", paid_requests_per_day=5)
+    assert route(core, request(), turn="t7") == "paid/mystery"  # no limit: the old rules decide
+
+
+def test_unpriced_unregistered_child_model_is_steered_free_under_a_limit(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    ctx = {"provider": OR, "turn_id": "p1", "api_request_id": "p-1", "delegated": True,
+           "delegated_consumer": "subagent:writer", "delegated_free_only": False}  # fmt: skip
+    out = core.bridge.dispatch_llm_request(request(model="vendor/secret-paid-model"), ctx)
+    assert out is not None and out["model"] == "free/small:free"
+
+
+def test_route_timeout_under_an_ask_limit_blocks_the_next_turn(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="ask")
+    route(core, request(model="paid/big"))  # warm: the candidates are remembered
+    _cool_free(core)
+    ctx = {"provider": OR, "turn_id": "z", "api_request_id": "tmo-1"}
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None  # nothing free is left: it goes out ...
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"  # ... and the next turn is stopped
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    inst.route_timeout(request(model="paid/big"), {**ctx, "api_request_id": "tmo-2"})
+    assert inst.gate({"model": "x/unknown"}) is None  # "free": nothing is blocked
+
+
+def test_route_timeout_prefers_free_over_the_configured_paid_model(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=1, after="free")
+    seed(core, "paid/big", inp=1_000_000)
+    route(core, request(model="paid/big"))  # warm
+    out = _router(core).route_timeout(request(model="paid/big"), {"provider": OR, "api_request_id": "tmo-3"})
+    assert out is not None and out["model"] == "free/small:free"
 
 
 def test_limit_needs_the_paid_grant_and_rejects_bad_values(core: Core, clock: Clock) -> None:
@@ -1053,6 +1136,7 @@ def test_after_ask_blocks_new_main_turns(core: Core, clock: Clock) -> None:
     assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g2"}) is None  # not reached
     seed(core, "paid/big", inp=1_000_000)  # $3.00
     clock.now += 31
+    _router(core)._refresh_spend()
     message = core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g3"})
     # the bridge writes the sentence; a gate can only return a code (the exact wording is in the audit record)
     assert message is not None and "paid limit reached" in message
@@ -1066,10 +1150,21 @@ def test_after_ask_blocks_new_main_turns(core: Core, clock: Clock) -> None:
     assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "g4"}) is None  # "free" never blocks
 
 
+def test_ask_gate_blocks_main_turns_only(core: Core, clock: Clock) -> None:
+    with_meter(core, clock)
+    rt(core, "spend_limit", cents_per_day=1, after="ask")
+    seed(core, "paid/big", inp=1_000_000)
+    clock.now += 31
+    _router(core)._refresh_spend()
+    assert _router(core).gate({"model": "x/unknown", "parent_session_id": "s0"}) is None  # a subagent's turn
+    assert _router(core).gate({"model": "x/unknown", "parent_session_id": None}) == PAID_LIMIT_CODE
+
+
 def test_gate_returns_the_code_not_prose(core: Core, clock: Clock) -> None:
     with_meter(core, clock)
     rt(core, "spend_limit", cents_per_day=1, after="ask")
     seed(core, "paid/big", inp=1_000_000)
+    _router(core)._refresh_spend()
     assert _router(core).gate({"model": "x/unknown"}) == PAID_LIMIT_CODE
 
 
@@ -1128,6 +1223,24 @@ def test_subscribed_needs_the_free_grant_and_is_never_charged(core: Core, clock:
     assert route(core, request()) == "x/default"  # gated like free
 
 
+def test_subscribed_wait_follows_the_quota_rule_not_the_failure_rule(core: Core, clock: Clock) -> None:
+    res(core, "list_add", id="openrouter/free/small:free", cost_kind="subscribed")
+    rt(core, "rules_set", quota=True, failure=False)
+    fail(core, "free/small:free", status=429)
+    assert [(r[1], r[2]) for r in cooldown_rows(core)] == [(clock.now + 3600, "limit reached")]
+
+
+def test_quota_rule_off_keeps_a_pinned_subscribed_primary(core: Core, clock: Clock) -> None:
+    res(core, "list_add", id="openrouter/free/small:free", cost_kind="subscribed")
+    rt(core, "pin", consumer="main", id="openrouter/free/small:free")
+    fail(core, "free/small:free", status=429)
+    assert route(core, request(), turn="a") == "free/long:free"  # rule 1 on: set aside
+    rt(core, "rules_set", quota=False, failure=True)
+    clock.now += 70  # past the resolve cache
+    assert route(core, request(), turn="b") == "free/small:free"  # rule 1 off: the pinned primary stays
+    assert [r[2] for r in cooldown_rows(core)] == ["limit reached"]  # still recorded
+
+
 def test_quota_rule_off_keeps_the_primary(core: Core) -> None:
     from types import SimpleNamespace
 
@@ -1166,6 +1279,7 @@ def test_switches_default_to_on(core: Core) -> None:
 
 
 def test_check_spend_limit_warns_and_undoes(core: Core) -> None:
+    grant_paid(core)
     rt(core, "spend_limit", cents_per_day=200, after="ask")
     out = check(core, "spend_limit", '{"cents_per_day": 500, "after": "free"}')
     warn = [f for f in out["findings"] if f["severity"] == "warning"]
@@ -1178,6 +1292,22 @@ def test_check_spend_limit_warns_and_undoes(core: Core) -> None:
     assert (
         rt(core, "spend_limit", cents_per_day=200, after="ask")["cents_per_day"] == 200
     )  # unchanged by checks
+
+
+def test_check_spend_limit_without_the_paid_grant_says_nothing_goes_paid(core: Core) -> None:
+    out = check(core, "spend_limit", '{"cents_per_day": 500, "after": "free"}')
+    assert [(f["severity"], f["code"]) for f in out["findings"]] == [("info", "paid_inactive")]
+    assert (
+        "llm.paid" in out["findings"][0]["message"] and "may now be used" not in out["findings"][0]["message"]
+    )
+
+
+def test_check_spend_limit_to_zero_hands_back_to_the_old_rules(core: Core) -> None:
+    grant_paid(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    out = check(core, "spend_limit", '{"cents_per_day": 0, "after": "free"}')
+    assert [(f["severity"], f["code"]) for f in out["findings"]] == [("info", "limit_removed")]
+    assert "paid rule" in out["findings"][0]["message"]
 
 
 def test_check_rules_set_has_an_undo(core: Core) -> None:
