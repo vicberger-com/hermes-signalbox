@@ -352,3 +352,36 @@ M-1, M-2 and L-1 are fixed. H-1 is fixed for a reached or unknown total, but not
 (N-1, Medium). That case still lets paid spend go uncounted and unstopped under a limit while nothing free is
 usable. It should be fixed or explicitly accepted by the operator before merge, and the user guide's claim
 corrected. N-2 can follow.
+
+## Re-check 2
+
+This is a scoped re-check of N-1 and N-2 in fix commit `5c6d33b`, done on 2026-12-08 by the same reviewer. I read
+`router_module.py` and `state.py` (`deadline`) at `5c6d33b`. I ran the probes from the session scratchpad, on the
+`test_router.py` fixtures, with `--no-cov`, and all of them passed.
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| N-1 | ADDRESSED | Under any limit, the gate now blocks a main turn whose configured model is unregistered, or paid with no price, whenever nothing free is usable. It blocks below the limit too (`router_module.py:990-993`). R3 (`vendor/secret`) and R3b (`paid/mystery`): `paid_limit_reached` from the first of three turns, at $0 of $1. R1 and R2 are unchanged: a priced paid model is blocked only when the limit is reached, and a usable free model is not blocked. The guide now says the same. |
+| N-2 | ADDRESSED | The gate's spend read runs on its own thread under a 1 s thread-local store deadline, and the gate waits for it for 1 s at most (`:1011-1030`). R7, with a 2.5 s read: the gate blocked within 1.03 s, inside the bridge's 2 s deadline, so it no longer fails open. A late read counts as unknown. |
+
+**Cold start.** It is now stricter. With nothing remembered, the configured model counts as unpriced
+(`:1073`), so under any limit the first main turn is blocked, even for a free configured model far below the
+limit. R9 shows this: the first turn was blocked, and after the warm-up the next turn was allowed. That is fail
+closed; the cost is availability. The warm-up starts at activation, when a limit is set, and at each blocked
+gate. If the registry cannot be read at all, every main turn stays blocked while a limit is set. This is safe,
+and the Spending rule shows it.
+
+**N-3 (Low, new): the gate's spend readers can pile up.** The code is `router_module.py:1011-1029`. Each gate that
+finds no usable total and no recorded failure starts a new reader thread. It does not check whether the last
+reader is still running, and a failure is recorded only when a read ends. So while reads are slower than 1 s,
+every main turn adds one thread. R8, with a 3 s read: four turns in a row started three readers, and two were
+still alive afterwards. A read that hangs would add one thread per main turn without bound, each doing meter and
+registry reads on a store that is already slow.
+
+The direction stays fail closed: each of those turns is blocked as unknown, so the pile-up costs resources, not
+money. Proposed disposition: start a reader only when none is alive. A turn that finds one running waits on it,
+up to the same 1 s, or counts as unknown.
+
+**Conclusion of re-check 2.** N-1 and N-2 are fixed. No open finding lets paid spend pass the limit. N-3 and the
+deferred L-2, L-3 and L-4 are Low. On security grounds the branch is fit to merge, with N-3 recorded for a
+follow-up.
