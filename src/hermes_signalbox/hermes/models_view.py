@@ -62,7 +62,7 @@ T: dict[str, str] = {
     "h_quota_use": "Goes back to your primary when the quota resets.",
     "h_quota_subscription": "A subscription's allowance can't be read, so Signalbox can't predict its reset. "
     "It waits the time you set and tries again.",
-    "h_deep": "Hermes decides when to hand research off; Signalbox will decide from piece 2.",
+    "h_deep": "Hermes decides when to hand research off; Signalbox will decide from a later release.",
     "h_failure": "A model that failed is left alone for this long, then tried again.",
     "h_spend_all": "The limit covers all paid spend of the day, main conversation and subagents together.",
     "h_spend_inflight": "It stops new paid work. Requests already running when the limit is reached finish, "
@@ -403,7 +403,8 @@ def _rules(
                              "last_acted": _last_acted(history, ("quota", "limit_reached"), now, tz),
                              "blocked_by": ""}  # fmt: skip
     if subscribed and router_ok:
-        quota["parts"]["wait"] = _words(int(router.get("subscription_wait_seconds", 3600)))
+        quota["wait_seconds"] = int(router.get("subscription_wait_seconds", 3600))
+        quota["parts"]["wait"] = _words(quota["wait_seconds"])
     if not primary or not row:
         quota["blocked_by"] = T["r_no_primary"]
     elif not subscribed and _quota_percent(primary, quotas) is None:
@@ -423,6 +424,7 @@ def _rules(
     cooldown = int(router.get("cooldown_seconds", 60)) if router_ok else 60
     usable = [m for m in models if m["state"] != "disabled"]
     failure: dict[str, Any] = {"on": _switch_on(router, "failure"), "parts": {"cooldown": _words(cooldown)},
+                               "seconds": cooldown,
                                "help": [T["h_failure"]],
                                "last_acted": _last_acted(history, ("failing",), now, tz),
                                "blocked_by": "" if len(usable) > 1 or _failed(listed)
@@ -460,6 +462,9 @@ def _rules(
         "parts": {"amount": amount, "after": T["after_ask"] if after == "ask" else T["after_free"],
                   "today": _dollars(int(spend["cents_today"])) if spend_ok else ""},
         "help": help_, "last_acted": "", "blocked_by": blocked,
+        # for the page's editors and its change set (Task 7): the values as stored, never shown as such
+        "cents_per_day": limit, "after_key": "ask" if after == "ask" else "free",
+        "paid_granted": paid_granted if isinstance(paid_granted, bool) else None,
     }  # fmt: skip
     return {"quota": quota, "deep_work": deep, "failure": failure, "spending": spending}
 

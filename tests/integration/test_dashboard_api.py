@@ -248,7 +248,9 @@ def test_models_history_refuses_any_other_period_with_400(
     models: tuple[TestClient, _FakeCore], period: str
 ) -> None:
     client, fake = models
-    assert client.get(_BASE + "/history", params={"period": period}).status_code == 400
+    r = client.get(_BASE + "/history", params={"period": period})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Choose 24 hours, 7 days or 30 days."  # models_view.T["bad_period"]
     assert fake.calls == []
 
 

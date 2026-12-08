@@ -421,9 +421,11 @@ async def models_area_route() -> Any:
 
 @router.get("/models/history")
 async def models_history_route(period: str = "7d") -> Any:
-    from hermes_signalbox.hermes.models_view import models_history, period_start
+    from hermes_signalbox.hermes.models_view import T, models_history, period_start
 
-    span = _check(_PERIOD, period)
+    if not _PERIOD.match(period):  # the page's own sentence, not the generic "invalid name"
+        raise HTTPException(status_code=400, detail=T["bad_period"])
+    span = period
     now = datetime.now(UTC)
     since = int(period_start(span, now))
     return models_history(

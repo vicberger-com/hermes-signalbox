@@ -99,6 +99,56 @@
         h("button", { type: "button", className: "sy-button", "data-sy": "confirm-no", onClick: props.onCancel }, "Cancel")));
   }
 
+  // The change path (ADR-0019), shared by the module screen and the Models area (Task 7). Each step is
+  // { op, args, label, key }. Checks run in order and change nothing; applying consents to exactly those checks.
+  function checkSteps(steps) {
+    var items = [];
+    var chain = Promise.resolve();
+    steps.forEach(function (e) {
+      chain = chain.then(function () {
+        return api("/change/check", "POST", { op: e.op, args: e.args }).then(function (d) {
+          items.push({ key: e.key, label: e.label, op: e.op, args: e.args, check: d || {} });
+        });
+      });
+    });
+    return chain.then(function () { return items; });
+  }
+  function verdict(c) {
+    var items = (c && c.items) || [];
+    var none = items.some(function (x) { return x.check.next === "none"; });
+    var anyway = items.some(function (x) { return x.check.next === "apply anyway"; });
+    return { none: none, anyway: anyway };
+  }
+  // Applies the checked items in order; `done` collects each applied change record. With `recheck`, every step
+  // after the first is checked again just before it is applied: an ordered set (add a pool, then a model to
+  // it) changes what the later steps find, and the core refuses a check whose findings have moved. A fresh
+  // check is applied only within what the person consented to (Apply, or Apply anyway with a reason).
+  function applySteps(items, why, done, recheck) {
+    var chain = Promise.resolve();
+    items.forEach(function (x, i) {
+      chain = chain.then(function () {
+        var fresh = recheck && i > 0 ? api("/change/check", "POST", { op: x.op, args: x.args }) : Promise.resolve(x.check);
+        return fresh.then(function (c) {
+          c = c || {};
+          if (c.next === "none" || (c.next === "apply anyway" && !why)) {
+            var stop = new Error((c.findings || []).filter(function (f) { return f.severity === "critical" || f.severity === "high"; })
+              .map(function (f) { return String(f.message || ""); }).join(" "));
+            stop.status = 400;
+            stop.step = i;
+            throw stop;
+          }
+          var body = { check_id: c.check_id };
+          if (c.next === "apply anyway") { body.apply_anyway = true; body.reason = why; }
+          return api("/change/apply", "POST", body).then(function (d) { done.push((d && d.change) || {}); });
+        });
+      });
+    });
+    return chain;
+  }
+  function undoOne(changeId) {
+    return api("/change/undo/" + encodeURIComponent(changeId), "POST", {});
+  }
+
   function Fields(props) {
     var fields = props.fields || [];
     if (!fields.length) return null;
@@ -634,24 +684,11 @@
     function runChecks() {
       var keys = Object.keys(edits[0]);
       if (!keys.length) return;
-      var items = [];
-      var chain = Promise.resolve();
-      keys.forEach(function (k) {
+      checkSteps(keys.map(function (k) {
         var e = edits[0][k];
-        chain = chain.then(function () {
-          return api("/change/check", "POST", { op: e.op, args: e.args }).then(function (d) {
-            items.push({ key: k, label: e.label, check: d || {} });
-          });
-        });
-      });
-      chain.then(function () { checked[1]({ items: items }); reason[1](""); },
+        return { key: k, label: e.label, op: e.op, args: e.args };
+      })).then(function (items) { checked[1]({ items: items }); reason[1](""); },
         function (e) { checked[1]({ error: failure(e).text }); });
-    }
-    function verdict(c) {
-      var items = (c && c.items) || [];
-      var none = items.some(function (x) { return x.check.next === "none"; });
-      var anyway = items.some(function (x) { return x.check.next === "apply anyway"; });
-      return { none: none, anyway: anyway };
     }
     function applyChecks() {
       var c = checked[0];
@@ -660,22 +697,14 @@
       var why = String(reason[0] || "").trim();
       if (v.none || (v.anyway && why.length < 5)) return;
       var done = [];
-      var chain = Promise.resolve();
-      c.items.forEach(function (x) {
-        chain = chain.then(function () {
-          var body = { check_id: x.check.check_id };
-          if (x.check.next === "apply anyway") { body.apply_anyway = true; body.reason = why; }
-          return api("/change/apply", "POST", body).then(function (d) { done.push((d && d.change) || {}); });
-        });
-      });
-      chain.then(function () {
+      applySteps(c.items, why, done, false).then(function () {
         applied[1]({ changes: done }); edits[1]({}); checked[1](null); reason[1](""); props.refresh();
       }, function (e) {
         applied[1]({ changes: done, error: failure(e).text }); checked[1](null); props.refresh();
       });
     }
     function undoChange(changeId) {
-      api("/change/undo/" + encodeURIComponent(changeId), "POST", {}).then(function () {
+      undoOne(changeId).then(function () {
         var was = applied[0] || { changes: [] };
         applied[1]({ changes: (was.changes || []).map(function (c) {
           return c.id === changeId ? Object.assign({}, c, { undone: true, can_undo: false }) : c;

@@ -104,6 +104,14 @@ async function main() {
   (scenario.urls || []).forEach((u) => { out.safe[u] = view.safeUrl(u); out.hosts[u] = view.hostOf(u); });
   (scenario.rows || []).forEach((row) => { out.models.push(view.rowModel(row, scenario.labels || {})); });
   if (typeof view.fromAddress === "function") out.address = view.fromAddress();
+  // Task 7: plain functions called with JSON arguments; a throw is reported as its message
+  out.results = (scenario.calls || []).map((call) => {
+    try {
+      return { value: JSON.parse(JSON.stringify(view[call[0]].apply(null, call[1]))) };
+    } catch (error) {
+      return { error: String(error && error.message || error) };
+    }
+  });
   const component = view[scenario.view || "Modules"];
   if (typeof component !== "function") throw new Error("no such view: " + scenario.view);
   const props = Object.assign({
