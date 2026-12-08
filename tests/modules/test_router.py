@@ -2370,7 +2370,8 @@ def test_f3_strip_and_history_name_the_default_consumer(core: Core) -> None:
 # Final review F2: the gate's codes say which of three causes stopped the turn, over the whole decision table
 # (the same table is in the gate's docstring).
 
-_FREE, _PRICED, _UNPRICED, _UNREG = "free/small:free", "paid/big", "paid/mystery", "vendor/not-in-the-registry"
+_FREE, _PRICED, _UNPRICED = "free/small:free", "paid/big", "paid/mystery"
+_UNREG = "vendor/not-in-the-registry"
 _GATE_TABLE = [
     # (limit $, after, hard_stop, spend, model, subagent turn, free model usable, priced paid usable, code)
     (0, "free", False, "below", _PRICED, False, False, True, None),

@@ -38,7 +38,8 @@ T: dict[str, str] = {
     "strip_limit": "{provider} subscription limit reached, on {current} for now",
     "strip_paid": "{primary} is a paid model and paid use isn't allowed now, on {current}",
     "strip_not_suited": "{primary} can't take this kind of request, on {current}",
-    "strip_hermes_model": "Signalbox couldn't choose a model for the last request, so Hermes's own model took it",
+    "strip_hermes_model": "Signalbox couldn't choose a model for the last request, "
+    "so Hermes's own model took it",
     "strip_other": "on {current}",
     "hermes_own": "Hermes's own model",
     "subagent_line": "{role} working on {model} · {for_}",
@@ -82,8 +83,8 @@ T: dict[str, str] = {
     "h_spend_old": "A limit on paid requests set earlier also still applies.",
     "h_spend_reached": "Today's limit is reached.",
     "h_spend_unpriced": "{n} paid responses had no known price, so today's total may be low.",
-    "h_spend_model_price": "Your conversation's model has no known price, so Hermes won't use it while a daily "
-    "limit is set. Give it a price or choose another primary.",
+    "h_spend_model_price": "Your conversation's model has no known price, "
+    "so Hermes won't use it while a daily limit is set. Give it a price or choose another primary.",
     "after_free": "stay on free models",
     "after_ask": "stop and ask me",
     # history

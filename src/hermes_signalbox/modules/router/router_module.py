@@ -53,10 +53,12 @@ MAX_CENTS_PER_DAY = 10_000_000
 AFTER_LIMIT = ("free", "ask")
 PAID_LIMIT_CODE = "paid_limit_reached"  # a gate returns a code; the bridge writes the sentence (ADR-0006)
 PAID_LIMIT_MESSAGE = "Today's paid limit is reached. Raise it in Signalbox to continue on paid models."
-SPEND_UNKNOWN_CODE = "paid_spend_unknown"  # final review F2: the total cannot be read (meter or registry down)
+SPEND_UNKNOWN_CODE = "paid_spend_unknown"  # final review F2: the total can't be read (meter or registry down)
 SPEND_UNKNOWN_MESSAGE = "Today's paid spend can't be read, so paid models wait until it can."
 MODEL_PRICE_CODE = "model_price_unknown"  # final review F2: the configured model has no known price
-MODEL_PRICE_MESSAGE = "The conversation's model has no known price, so it isn't used while a daily limit is set."
+MODEL_PRICE_MESSAGE = (
+    "The conversation's model has no known price, so it isn't used while a daily limit is set."
+)
 _NOT_PAID = frozenset({"free", "self-hosted", "subscribed"})  # every other class counts as paid in the total
 SPEND_SOFT_SECONDS = 10.0  # a total this old is refreshed off the request path, before it expires
 SPEND_FAILURE_SECONDS = 5.0  # how long a failed read stays "unknown" before the next try
@@ -572,7 +574,8 @@ class RouterModule(StateTables):
 
     def _previous_choice(self, consumer: str) -> str:
         """The model this consumer was last given ('' when it never was), a one-request detour not counted.
-        Remembered in memory; after a restart read once from the decision log, which keeps the newest choices."""
+        Remembered in memory; after a restart read once from the decision log, which keeps the newest
+        choices."""
         found = self._last.get(consumer)
         if found is None:
             rows = self._q(
@@ -650,7 +653,8 @@ class RouterModule(StateTables):
                 return "quota", stamp
             return ("limit_reached" if reason == "limit reached" else "failing"), stamp
         found = next((c for c in self._candidates(primary.split("/", 1)[0]) if c.id == primary), None)
-        if found is not None and found.cost_class == "paid" and not self._paid_ok(self.settings["consumer"], tier):
+        routed = self.settings["consumer"]
+        if found is not None and found.cost_class == "paid" and not self._paid_ok(routed, tier):
             return "paid_not_allowed", ""
         if not current:
             return "in_use", ""
@@ -760,7 +764,8 @@ class RouterModule(StateTables):
         usable, skipped = rank(candidates, need, cooling=cooling, paid_ok=paid_ok, priced_only=priced_only)
         if not usable:
             return None, "no candidate", skipped, passed_over
-        return usable[0], "free first" if usable[0].cost_class != "paid" else "paid rule", skipped, passed_over
+        why = "free first" if usable[0].cost_class != "paid" else "paid rule"
+        return usable[0], why, skipped, passed_over
 
     def route(self, request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
         provider = context.get("provider")
@@ -1084,7 +1089,8 @@ class RouterModule(StateTables):
         extra = {"detail": detail} if detail else {}
         message = {PAID_LIMIT_CODE: PAID_LIMIT_MESSAGE, MODEL_PRICE_CODE: MODEL_PRICE_MESSAGE,
                    SPEND_UNKNOWN_CODE: SPEND_UNKNOWN_MESSAGE}[code]  # fmt: skip
-        self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason=reason, message=message, **extra)
+        who = self.settings["consumer"]
+        self.ctx.audit("hard_stop", consumer=who, reason=reason, message=message, **extra)
         return code
 
     def _paid_room(self, today: tuple[int, int] | None, limit: int) -> bool:
@@ -1605,9 +1611,9 @@ class RouterModule(StateTables):
         current, tier, reason = newest or ("", "T1", "")
         code, until = self._why(primary, current, tier, reason)
         if code == "in_use" and newest is not None and not current:
-            code = "hermes_model"  # final review F6: Hermes's own model took the newest request, no cause known
+            code = "hermes_model"  # final review F6: Hermes's own model took it, no cause known
         since = ""
-        if current and code != "not_suited":  # a one-request detour has no switch to date it (final review F1)
+        if current and code != "not_suited":  # final review F1: a one-request detour has no switch to date it
             rows = self._q(
                 f"SELECT at FROM {self._t('switches')} WHERE consumer = ? AND to_id = ? "  # nosec B608
                 "ORDER BY id DESC LIMIT 1",
@@ -1694,9 +1700,7 @@ class RouterModule(StateTables):
             steps.append(self._step("keep", id=kept))  # pins the kept model too
             base = kept
         if pin != base:
-            steps.append(
-                self._step("pin", consumer=who, id=pin) if pin else self._step("auto", consumer=who)
-            )
+            steps.append(self._step("pin", consumer=who, id=pin) if pin else self._step("auto", consumer=who))
         return steps
 
     def check(self, action: str, args: str) -> dict[str, Any]:

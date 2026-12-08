@@ -461,9 +461,12 @@ def test_f1_not_suited_says_the_primary_could_not_take_the_request() -> None:
 
 def test_f6_hermes_model_says_hermes_chose_the_last_request() -> None:
     strip = _area(strip=_strip("hermes_model", ""))["strip"]
-    assert strip["sentence"] == "Signalbox couldn't choose a model for the last request, so Hermes's own model took it"
+    assert strip["sentence"] == (
+        "Signalbox couldn't choose a model for the last request, so Hermes's own model took it"
+    )
     assert strip["light"] == "amber" and strip["actions"] == []
-    assert _area(strip=_strip("in_use", ""))["strip"]["sentence"] == "your primary · waiting for the first request"
+    waiting = _area(strip=_strip("in_use", ""))["strip"]["sentence"]
+    assert waiting == "your primary · waiting for the first request"
 
 
 def test_f6_a_cause_with_no_model_chosen_names_hermes_own_model() -> None:
@@ -474,7 +477,8 @@ def test_f6_a_cause_with_no_model_chosen_names_hermes_own_model() -> None:
 def test_f3_the_routed_consumer_is_the_one_the_router_names() -> None:
     sw = {"switches": [{"at": "2026-12-07T10:00:00Z", "consumer": "agent:x", "from": FLASH, "to": DEEPSEEK,
                         "code": "quota"}], "from": "", "consumer": "agent:x"}  # fmt: skip
-    assert _area(history=sw, strip=_strip() | {"consumer": "agent:x"})["rules"]["quota"]["last_acted"] == "15:00"
+    agent = _strip() | {"consumer": "agent:x"}
+    assert _area(history=sw, strip=agent)["rules"]["quota"]["last_acted"] == "15:00"
     [row] = models_history(history=sw, changes={"changes": []}, period="24h", now=NOW, tz=TZ,
                            listed=_listed())["rows"]  # fmt: skip
     assert row["what"] == "Gemini 2.5 Flash → DeepSeek V3 (free)"
@@ -488,8 +492,10 @@ def test_f3_the_routed_consumer_is_the_one_the_router_names() -> None:
 
 
 def test_f2_spending_rule_says_the_conversation_model_has_no_known_price() -> None:
-    line = ("Your conversation's model has no known price, so Hermes won't use it while a daily limit is set. "
-            "Give it a price or choose another primary.")  # fmt: skip
+    line = (
+        "Your conversation's model has no known price, so Hermes won't use it while a daily limit is set. "
+        "Give it a price or choose another primary."
+    )
     assert line in _area(spend=_spend(model_unpriced=True))["rules"]["spending"]["help"]
     assert line not in _area(spend=_spend(model_unpriced=False))["rules"]["spending"]["help"]
     assert line not in _area(spend=_spend())["rules"]["spending"]["help"]
