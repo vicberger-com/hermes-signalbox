@@ -1389,7 +1389,10 @@ def test_no_limit_timeout_passthrough_does_not_block(core: Core) -> None:
 
 
 def test_route_timeout_block_survives_a_subagent_turn(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
     inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")  # a dollar limit: only a main turn is blocked
     with inst._fast:
         inst._halt = True
     assert inst.gate({"model": "x/unknown", "parent_session_id": "s0"}) is None  # a subagent turn: not it
@@ -1605,3 +1608,258 @@ def test_response_hook_through_the_bridge_waits_for_the_meter(core: Core, clock:
     seed(core, "paid/big", inp=1_000_000)  # router and meter observe the same response in parallel
     inst._refresher.join(5)
     assert inst._spend_cache is not None and inst._spend_cache[1] == 300
+
+
+# --- Task 3: primary, keep, back, strip and switch history -------------------------------------------------
+
+LONG = "openrouter/free/long:free"
+SMALL = "openrouter/free/small:free"
+
+
+def _exhaust(core: Core, scope: str, end: str = "2027-01-20T00:00:00Z") -> None:
+    from types import SimpleNamespace
+
+    _router(core).on_exhausted(SimpleNamespace(data={"scope": scope, "period_end": end, "quota": "q"}))
+
+
+def test_primary_in_use(core: Core) -> None:
+    assert has(rt(core, "primary_set", id=LONG), {"primary": LONG})
+    assert route(core, request()) == "free/long:free"
+    out = rt(core, "strip")
+    assert (out["primary"], out["current"], out["code"]) == (LONG, LONG, "in_use")
+    assert out["until"] == ""
+    assert rt(core, "status")["pins"] == {"main": LONG}
+
+
+def test_strip_without_a_primary(core: Core) -> None:
+    assert rt(core, "strip") == {"primary": "", "current": "", "code": "no_primary", "since": "", "until": ""}
+    route(core, request())
+    out = rt(core, "strip")
+    assert out["code"] == "no_primary" and out["current"] == SMALL
+
+
+def test_quota_moves_off_primary_and_strip_says_why(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    route(core, request())
+    _exhaust(core, LONG)
+    assert route(core, request()) == "free/small:free"
+    out = rt(core, "strip")
+    assert (out["primary"], out["current"], out["code"]) == (LONG, SMALL, "quota")
+    assert out["until"] == "2027-01-20T00:00:00Z"
+    assert out["since"]  # the switch off the primary
+
+
+def test_a_quota_on_the_provider_is_the_primary_s_quota(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    _exhaust(core, "provider:openrouter")
+    route(core, request())
+    assert rt(core, "strip")["code"] == "quota"
+
+
+def test_keep_and_back(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    route(core, request())
+    _exhaust(core, LONG)
+    route(core, request())
+    current = rt(core, "strip")["current"]
+    assert has(rt(core, "keep", id=current), {"kept": current})
+    route(core, request())
+    out = rt(core, "strip")
+    assert (out["code"], out["current"], out["until"]) == ("kept", SMALL, "")
+    assert has(rt(core, "back"), {"primary": LONG})
+    assert not [r for r in cooldown_rows(core) if r[0] == LONG]
+    assert route(core, request()) == "free/long:free"
+    assert rt(core, "strip")["code"] == "in_use"
+    assert rt(core, "status")["pins"] == {"main": LONG}
+
+
+def test_back_needs_a_primary(core: Core) -> None:
+    with pytest.raises(SignalboxError):
+        rt(core, "back")
+
+
+def test_primary_set_clears_kept_and_empty_id_clears_the_primary(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    rt(core, "keep", id=SMALL)
+    inst = _router(core)
+    assert inst._kv("kept") == SMALL and rt(core, "status")["pins"] == {"main": SMALL}
+    rt(core, "primary_set", id=LONG)
+    assert inst._kv("kept") is None and rt(core, "status")["pins"] == {"main": LONG}
+    rt(core, "primary_set", id="")
+    assert rt(core, "strip")["code"] == "no_primary" and rt(core, "status")["pins"] == {}
+    with pytest.raises(SignalboxError):
+        rt(core, "primary_set", id="bad id!")
+    with pytest.raises(SignalboxError):
+        rt(core, "keep", id="bad id!")
+
+
+def test_strip_failing_limit_reached_and_paid_not_allowed(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    fail(core, "free/long:free", status=500)
+    route(core, request())
+    out = rt(core, "strip")
+    assert out["code"] == "failing" and out["until"]
+    res(core, "list_add", id=SMALL, cost_kind="subscribed")
+    rt(core, "primary_set", id=SMALL)
+    fail(core, SMALL.split("/", 1)[1], status=429, turn="t2")
+    route(core, request(), turn="t2")
+    assert rt(core, "strip")["code"] == "limit_reached"
+    rt(core, "primary_set", id="openrouter/paid/big")  # no llm.paid grant
+    route(core, request(), turn="t3")
+    out = rt(core, "strip")
+    assert out["code"] == "paid_not_allowed" and out["current"] != "openrouter/paid/big"
+
+
+def test_quota_wins_over_failure_and_kept_wins_over_the_cause(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    fail(core, "free/long:free", status=500)
+    _exhaust(core, LONG)
+    route(core, request())
+    assert rt(core, "strip")["code"] == "quota"  # the quota reason is kept over the failure
+    rt(core, "keep", id=SMALL)
+    route(core, request())
+    assert rt(core, "strip")["code"] == "kept"
+
+
+def test_switch_rows_survive_decision_pruning(core: Core) -> None:
+    inst = _router(core)
+    cands = {c.id: c for c in inst._candidates(OR)}
+    pair = (cands[SMALL], cands[LONG])
+    need = need_for(request())
+    for n in range(1200):
+        inst._record(need, pair[n % 2], "test")
+    module = sys.modules[type(inst).__module__]
+    count = inst._q(f"SELECT count(*) FROM {inst._t('decisions')}")[0][0]  # noqa: S608
+    assert count <= module.KEEP_DECISIONS + module.PRUNE_SLACK
+    out = rt(core, "history", **_period(inst.clock))
+    assert len(out["switches"]) == 1199  # the first choice has nothing before it
+    assert set(out["switches"][0]) == {"at", "consumer", "from", "to", "code"}
+    assert out["switches"][0]["consumer"] == "main" and {
+        out["switches"][0]["from"],
+        out["switches"][0]["to"],
+    } == {SMALL, LONG}
+    assert out["from"]
+
+
+def test_switches_keep_the_newest_5000(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    inst = _router(core)
+    module = sys.modules[type(inst).__module__]
+    assert module.KEEP_SWITCHES == 5000
+    monkeypatch.setattr(module, "KEEP_SWITCHES", 20)
+    cands = {c.id: c for c in inst._candidates(OR)}
+    pair = (cands[SMALL], cands[LONG])
+    need = need_for(request())
+    for n in range(100):
+        inst._record(need, pair[n % 2], "test")
+        inst.clock.now += 1
+    assert inst._q(f"SELECT count(*) FROM {inst._t('switches')}")[0][0] == 20  # noqa: S608
+    out = rt(core, "history", since=0, until=int(inst.clock.now + 10))
+    assert len(out["switches"]) == 20
+    assert out["switches"][0]["at"] > out["switches"][-1]["at"]  # newest first
+    assert out["from"] == out["switches"][-1]["at"]  # pruned: the history starts at the oldest kept switch
+
+
+def test_history_period_and_consumers_and_codes(core: Core) -> None:
+    inst = _router(core)
+    cands = {c.id: c for c in inst._candidates(OR)}
+    need = need_for(request())
+    rt(core, "primary_set", id=LONG)
+    inst._record(need, cands[LONG], "t")
+    _exhaust(core, LONG)
+    inst.clock.now += 100
+    inst._record(need, cands[SMALL], "t")
+    inst._record(need, cands[LONG], "t", consumer="subagent:coder")  # another consumer: no switch yet
+    inst._record(need, cands[SMALL], "t", consumer="subagent:coder")
+    out = rt(core, "history", since=0, until=int(inst.clock.now + 10))
+    rows = {(r["consumer"], r["from"], r["to"]): r["code"] for r in out["switches"]}
+    assert rows == {("main", LONG, SMALL): "quota", ("subagent:coder", LONG, SMALL): ""}
+    assert rt(core, "history", since=0, until=int(inst.clock.now - 50))["switches"] == []
+    with pytest.raises(SignalboxError):
+        rt(core, "history", since=10, until=5)
+
+
+def test_history_survives_a_restart(core: Core) -> None:
+    inst = _router(core)
+    cands = {c.id: c for c in inst._candidates(OR)}
+    need = need_for(request())
+    inst._record(need, cands[SMALL], "t")
+    inst._last.clear()  # the module restarted: the previous choice is read from the decision log
+    inst._record(need, cands[LONG], "t")
+    assert len(rt(core, "history", **_period(inst.clock))["switches"]) == 1
+
+
+def test_check_primary_set_undo(core: Core) -> None:
+    out = check(core, "primary_set", json.dumps({"id": LONG}))
+    assert out["undo"][0] == {"action": "primary_set", "args": {"id": ""}}
+    first = _change(rt(core, "primary_set", id=LONG))
+    assert first["can_undo"] is True
+    second = _change(rt(core, "primary_set", id=SMALL))
+    core.run("change", "undo", {"id": second["id"]}, actor="cli")
+    assert rt(core, "strip")["primary"] == LONG and rt(core, "status")["pins"] == {"main": LONG}
+    core.run("change", "undo", {"id": first["id"]}, actor="cli")
+    assert rt(core, "strip")["primary"] == "" and rt(core, "status")["pins"] == {}
+
+
+def test_check_keep_and_back_undo(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    kept = _change(rt(core, "keep", id=SMALL))
+    core.run("change", "undo", {"id": kept["id"]}, actor="cli")
+    assert _router(core)._kv("kept") is None and rt(core, "status")["pins"] == {"main": LONG}
+    rt(core, "keep", id=SMALL)
+    back = _change(rt(core, "back"))
+    assert rt(core, "status")["pins"] == {"main": LONG} and _router(core)._kv("kept") is None
+    core.run("change", "undo", {"id": back["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {"main": SMALL} and _router(core)._kv("kept") == SMALL
+
+
+def test_check_back_says_a_cleared_cool_down_stays_cleared(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    _exhaust(core, LONG)
+    out = check(core, "back", "{}")
+    assert [f["code"] for f in out["findings"]] == ["cooldown_cleared"]
+    assert out["undo"] is not None
+
+
+def test_task_3_actions_are_for_operators_not_the_model(core: Core) -> None:
+    for action, args in (("primary_set", {"id": LONG}), ("keep", {"id": LONG}), ("back", {})):
+        with pytest.raises(SignalboxError):
+            rt(core, action, actor="hermes", **args)
+    assert rt(core, "strip", actor="hermes")["code"] == "no_primary"
+    assert rt(core, "history", actor="hermes", **_period(_router(core).clock))["switches"] == []
+
+
+# Carry-overs from Task 2's review.
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_halt_without_a_limit_blocks_any_next_turn(core: Core) -> None:
+    inst = _router(core)
+    with inst._fast:
+        inst._halt = True
+    assert inst.gate({"model": "x/unknown", "parent_session_id": "s0"}) == "route_timeout"  # as before Task 2
+    assert inst.gate({"model": "x/unknown"}) is None
+
+
+def test_halt_under_a_limit_waits_for_a_main_turn(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    with inst._fast:
+        inst._halt = True
+    assert inst.gate({"model": "x/unknown", "parent_session_id": "s0"}) is None
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"
+    assert inst.gate({"model": "x/unknown"}) is None
+
+
+def test_spend_read_failure_is_logged_on_the_change_only(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inst = _router(core)
+    lines: list[str] = []
+    monkeypatch.setattr(type(inst.ctx), "log", lambda self, stream, event, **f: lines.append(event))
+    results: list[Any] = [None, None, None, (5, 0), (5, 0), None, None]
+    monkeypatch.setattr(inst, "_compute_spend", lambda: results.pop(0))
+    for _ in range(7):
+        inst._refresh_spend()
+    assert lines == ["spend_read_failed", "spend_read_recovered", "spend_read_failed"]

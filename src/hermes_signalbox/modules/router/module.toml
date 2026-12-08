@@ -20,7 +20,7 @@ request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 [contributes]
 hooks = ["middleware:llm_request", "api_request_error", "post_api_request", "gate:pre_llm_call"]
 commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
-            "readiness", "check", "spend_limit", "spend", "rules_set"]
+            "readiness", "check", "spend_limit", "spend", "rules_set", "primary_set", "keep", "back", "strip", "history"]
 panels = ["router.status"]
 log_streams = ["router"]
 
@@ -155,3 +155,32 @@ model = true
 
 [results]
 standard = "Every request Hermes sends is routed to a model from the registry; each one that is not says why."
+
+[actions.primary_set]
+meaning = "Make a model the primary: the main session is pinned to it, and any Keep ends. An empty id removes the primary."
+changes_state = true
+model = false
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.keep]
+meaning = "Stay on a model instead of going back to the primary. An empty id ends the Keep."
+changes_state = true
+model = false
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.back]
+meaning = "Go back to the primary: pin it, end its cool-down and end any Keep."
+changes_state = true
+model = false
+
+[actions.strip]
+meaning = "The primary model, the model in use, and a code for why they differ, for the status strip."
+changes_state = false
+model = true
+
+[actions.history]
+meaning = "Model switches over a period: when, for which consumer, from which model to which, and why."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }

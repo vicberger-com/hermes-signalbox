@@ -111,9 +111,10 @@ after each paid request, when the limit changes, and when Hermes reports a respo
 a read already running is repeated once after it). One refresh runs at a time. The refresh also reads the
 operator price list (never on the request path): until it has been read, or when its read fails, no paid model
 counts as priced. The stored limit is read when the module starts. A failed read, or one that raises, is
-written to the router log and not repeated for 5 seconds. The turn gate reads inline only when there is no usable
+written to the router log once, when reading goes from working to failing (and once when it recovers); it is not tried again for 5 seconds. The turn gate reads inline only when there is no usable
 total and no recent failure. `spend` reads
-fresh and fails when the meter or the registry cannot answer.
+fresh and fails when the meter or the registry cannot answer. After more than 30 seconds without a fresh total,
+today's spend counts as unknown, so a request that times out then can block the next main turn.
 `after = "free"` goes on with free and subscribed models once the limit is reached; `after = "ask"` also blocks
 new main turns (not subagent turns, which carry `parent_session_id`) through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
 the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
@@ -121,6 +122,7 @@ paid models.", is in the `module.router.hard_stop` audit record. A limit that is
 be read does not block turns. A request whose route timed out and that no free model could replace goes out
 as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
 reached or unknown, and always under `after = "ask"`.
+Without a dollar limit that block applies to the next turn of any kind, as before; under a limit it waits for a main turn (a subagent turn leaves it set).
 
 **Subscribed models** rank with free and self-hosted ones, need `llm.free`, are never charged and never count
 toward the limit. A subscribed model that answers 429 is set aside for `subscription_wait_seconds` (reason
@@ -129,6 +131,40 @@ toward the limit. A subscribed model that answers 429 is set aside for `subscrip
 **Rule switches.** `rules_set {quota, failure}` (both on by default). `quota` off: a quota cool-down or a subscription's
 `limit reached` wait does not apply to the pinned primary, so it stays chosen. `failure` off: failed requests
 count as attempts but nothing is cooled down (a subscribed model's 429 wait is not a failure and still applies).
+
+## Primary, keep and back
+
+The **primary** is the model the main session is pinned to (`primary_set {id}` stores it, pins `main` to it and
+ends any Keep; an empty id removes it). When the pinned primary cannot be used (a used-up quota, a subscription's
+`limit reached` wait, a failure cool-down, or paid use that is not allowed), the router chooses another model as
+usual. `keep {id}` pins `main` to a model and remembers it as kept (an empty id ends the Keep and leaves the pin);
+`back` pins the primary again, ends the primary's own cool-down (not a quota on its provider) and ends the Keep.
+
+`strip` answers `{primary, current, code, since, until}` for the status strip. `current` is the model of the
+newest `main` decision. `since` is when `current` was switched to (empty when no switch is on record) and
+`until` is when the cause ends (a cool-down's end; empty otherwise). `code`, first match wins:
+
+| Code | When |
+|---|---|
+| `no_primary` | No primary is set |
+| `in_use` | `current` is the primary (also before any request, or when no cause is found) |
+| `kept` | `current` is the model the operator kept |
+| `quota` | The primary (or its provider, or everything) is cooling down for a used-up quota |
+| `limit_reached` | The primary is a subscription in its `limit reached` wait |
+| `failing` | The primary is cooling down after failures (also when nothing else explains the difference) |
+| `paid_not_allowed` | The primary is paid and paid use is not allowed now |
+
+Sentences for the codes belong to the page, not the router.
+
+## Switch history
+
+Every time a consumer is given a different model than its previous choice, the router writes a row to the
+`switches` table (`at`, `consumer`, `from_id`, `to_id`, `code`, `cost_class`); the newest 5000 are kept, far more
+than the 1000 decisions, so a month of switches survives. `code` is the strip code for `main` and empty for any
+other consumer. The first choice a consumer ever gets is not a switch.
+`history {since, until}` (seconds since 1970, UTC, like `results`) answers `{switches: [{at, consumer, from, to,
+code}], from}`, newest first; `from` is the earliest time the history covers (when it began, or the oldest kept
+switch once older ones were dropped).
 
 ## Log (`module log router`)
 
@@ -140,7 +176,8 @@ Stream `router`. No prompt or message text is logged.
 | `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
 | `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
 | `cooldown` (limit reached) | A subscribed model answered 429 and was set aside for `subscription_wait_seconds` | `resource`, `reason`, `seconds` |
-| `spend_read_failed` | Today's paid total could not be read (the meter or registry did not answer, or the read raised) | `error` (`unreadable` or the error type) |
+| `spend_read_failed` | Today's paid total could not be read (the meter or registry did not answer, or the read raised); logged when reading goes from working to failing, not on every try | `error` (`unreadable` or the error type) |
+| `spend_read_recovered` | Today's paid total could be read again after a failure | |
 
 ## Results (`module results router`)
 
@@ -160,15 +197,15 @@ or the resources module is not running. The supervisor turns a "not ok" into the
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `spend`, `check {action, args}` | yes |
-| Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}`, `spend_limit {cents_per_day, after}`, `rules_set {quota, failure}` | no |
+| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `spend`, `strip`, `history {since, until}`, `check {action, args}` | yes |
+| Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}`, `spend_limit {cents_per_day, after}`, `rules_set {quota, failure}`, `primary_set {id}`, `keep {id}`, `back` | no |
 | Panel | `router.status` | |
 | Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `subscription_wait_seconds` (3600, 60-86400), `hard_stop` (false) | |
 
 Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the six change
 actions. A paid rule or a higher budget is a warning when paid models can then actually be used (the
 `llm.paid` grant, a rule and a budget above 0 all present). Otherwise the check notes what is still missing.
-Pins, rules and the budget can be undone with `change undo <id>`. A cleared cool-down cannot be put back.
+Pins, rules, the budget, the primary, Keep and Back can be undone with `change undo <id>` (Back's ended cool-down cannot be put back). A cleared cool-down cannot be put back.
 
 `hard_stop` stays off by default (operator decision Q-SY-H6-SD-1, 2026-12-06,
 `docs/qa/23-h6-secure-defaults.md`). With it off, a request the router cannot place goes out with the model Hermes

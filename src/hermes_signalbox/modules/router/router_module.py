@@ -42,6 +42,7 @@ _CONSUMER = re.compile(r"(main|(subagent|function|agent):[A-Za-z0-9._-]{1,64})\Z
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}\Z")
 _PROVIDER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 KEEP_DECISIONS = 1000
+KEEP_SWITCHES = 5000  # newest model switches kept (a month of History); decisions are pruned far sooner
 PRUNE_SLACK = 100  # H1 C-14: prune once the log is this many rows over KEEP_DECISIONS, in one statement
 _TURNS = 1000
 KNOWN_SECONDS = 600.0  # how long remembered candidates may serve the timeout fallback (ADR-0013)
@@ -102,6 +103,10 @@ class RouterModule(StateTables):
         self._fast = threading.Lock()
         self._known: dict[tuple[str, str], tuple[float, tuple[Candidate, ...]]] = {}
         self._decisions: int | None = None  # running row count of the decision log (H1 C-14)
+        self._switch_rows: int | None = None  # running row count of the switch log
+        self._last: dict[str, str] = {}  # consumer -> the model it was last given (bounded)
+        self._history_from: str | None = None  # when the switch history starts (cached kv ``history_from``)
+        self._spend_ok = True  # the last spend read worked: the router log says so only when that changes
         self._resolved: dict[str, tuple[float, list[Any]]] = {}  # consumer -> (time, resources.resolve rows)
         self._cool_mem: dict[str, tuple[float, str]] = {}  # resource or scope -> (until, reason)
         self._owed: list[tuple[str, str]] = []  # (day, resource): paid pass-throughs not yet written
@@ -157,12 +162,18 @@ class RouterModule(StateTables):
         state.create_table("spend", [("day", text), ("paid", num)], primary_key=["day"])
         state.create_table("kv", [("key", text), ("value", text)], primary_key=["key"])
         state.create_table(
+            "switches",
+            [("id", text), ("at", text), ("consumer", text), ("from_id", text), ("to_id", text),
+             ("code", text), ("cost_class", text)],
+            primary_key=["id"],
+        )  # fmt: skip
+        state.create_table(
             "decisions",
             [("id", text), ("at", text), ("consumer", text), ("tier", text), ("tokens", num),
              ("chosen", text), ("cost_class", text), ("reason", text)],
             primary_key=["id"],
         )  # fmt: skip
-        read_only = {"status", "explain", "results", "readiness", "check", "spend"}
+        read_only = {"status", "explain", "results", "readiness", "check", "spend", "strip", "history"}
         params: dict[str, dict[str, type]] = {
             "status": {},
             "explain": {"tokens": int, "tools": bool, "vision": bool, "consumer": str},
@@ -175,6 +186,11 @@ class RouterModule(StateTables):
             "spend_limit": {"cents_per_day": int, "after": str},
             "spend": {},
             "rules_set": {"quota": bool, "failure": bool},
+            "primary_set": {"id": str},
+            "keep": {"id": str},
+            "back": {},
+            "strip": {},
+            "history": {"since": int, "until": int},
             "results": {"since": int, "until": int},
             "readiness": {},
             "check": {"action": str, "args": str},
@@ -206,7 +222,11 @@ class RouterModule(StateTables):
             self._rerun = False
             self._limit_mem = (0, "free")
             self._operator_priced = None
+            self._spend_ok = True
         self._decisions = None
+        self._switch_rows = None
+        self._last.clear()
+        self._history_from = None
 
     def health(self) -> tuple[bool, str]:
         if self.ctx is None:
@@ -254,6 +274,13 @@ class RouterModule(StateTables):
     def _kv(self, key: str) -> str | None:
         rows = self._q(f"SELECT value FROM {self._t('kv')} WHERE key = ?", (key,))  # nosec B608
         return str(rows[0][0]) if rows else None
+
+    def _kv_set(self, key: str, value: str | None) -> None:
+        """Store a value; ``None`` removes the key."""
+        if value is None:
+            self._q(f"DELETE FROM {self._t('kv')} WHERE key = ?", (key,))  # nosec B608
+        else:
+            self._q(f"INSERT OR REPLACE INTO {self._t('kv')} VALUES (?, ?)", (key, value))  # nosec B608
 
     def _limit(self) -> tuple[int, str]:
         """(cents per day, what happens after the limit); 0 cents means no dollar limit, and the old
@@ -337,9 +364,15 @@ class RouterModule(StateTables):
             failure = "unreadable" if found is None else ""
         except Exception as exc:  # a failed read must back off like any other, never kill the refresh thread
             found, failure = None, type(exc).__name__
-        if found is None:
+        with self._fast:
+            changed = (found is not None) != self._spend_ok
+            self._spend_ok = found is not None
+        if changed:  # logged on the change only: a meter that stays down is not logged every few seconds
             with contextlib.suppress(Exception):  # no secrets: the error's type only
-                self.ctx.log("router", "spend_read_failed", error=failure)
+                if found is None:
+                    self.ctx.log("router", "spend_read_failed", error=failure)
+                else:
+                    self.ctx.log("router", "spend_read_recovered")
         entry = (now, None, 0) if found is None else (now, found[0], found[1])
         with self._fast:
             self._spend_cache = entry
@@ -482,15 +515,19 @@ class RouterModule(StateTables):
             cooling.update({c.id: cooling[scope] for c in candidates})
         return cooling
 
-    def _record(self, need: Need, chosen: Candidate | None, reason: str) -> None:
+    def _record(self, need: Need, chosen: Candidate | None, reason: str, consumer: str | None = None) -> None:
         t = self._t("decisions")
         now = self.clock()
         at = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._seq += 1  # orders decisions made within the same millisecond
         key = f"{int(now * 1000):014d}{self._seq % 1_000_000:06d}{_random.token_hex(3)}"
+        who = consumer or self.settings["consumer"]
         chosen_id, cost = (chosen.id, chosen.cost_class) if chosen else ("", "")
-        row = (key, at, self.settings["consumer"], need.tier, need.tokens, chosen_id, cost, reason)
+        before = self._previous_choice(who) if chosen is not None else ""  # read before this row is written
+        row = (key, at, who, need.tier, need.tokens, chosen_id, cost, reason)
         self._q(f"INSERT INTO {t} VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)  # nosec B608
+        if chosen is not None:
+            self._note_choice(who, before, chosen, need, key, at)
         # H1 C-14: count once, then keep a running estimate; prune in one statement when PRUNE_SLACK over.
         # Other processes may add rows too, so a prune recounts.
         if self._decisions is None:
@@ -505,6 +542,84 @@ class RouterModule(StateTables):
                     (count - KEEP_DECISIONS,),
                 )
             self._decisions = min(count, KEEP_DECISIONS)
+
+    def _previous_choice(self, consumer: str) -> str:
+        """The model this consumer was last given ('' when it never was). Remembered in memory; after a
+        restart read once from the decision log, which keeps at least the newest choice."""
+        found = self._last.get(consumer)
+        if found is None:
+            rows = self._q(
+                f"SELECT chosen FROM {self._t('decisions')} WHERE consumer = ? AND chosen != '' "  # nosec B608
+                "ORDER BY id DESC LIMIT 1",
+                (consumer,),
+            )
+            found = str(rows[0][0]) if rows else ""
+        return found
+
+    def _note_choice(
+        self, consumer: str, before: str, chosen: Candidate, need: Need, key: str, at: str
+    ) -> None:
+        """Keep the switch log: a row only when this consumer's model differs from the one it had before. The
+        log is separate from the decisions, which are pruned within minutes of busy use."""
+        if len(self._last) >= 200 and consumer not in self._last:
+            self._last.clear()  # bounded; the next choice reads its previous one from the decision log
+        self._last[consumer] = chosen.id
+        if self._history_from is None:
+            stored = self._kv("history_from")
+            if stored is None:
+                stored = at
+                self._kv_set("history_from", stored)
+            self._history_from = stored
+        if not before or before == chosen.id:
+            return
+        code = ""
+        if consumer == "main":  # the primary belongs to the main session only
+            code = self._why(self._kv("primary") or "", chosen.id, need.tier)[0]
+        t = self._t("switches")
+        row = (key, at, consumer, before, chosen.id, code, chosen.cost_class)
+        self._q(f"INSERT INTO {t} VALUES (?, ?, ?, ?, ?, ?, ?)", row)  # nosec B608
+        if self._switch_rows is None:
+            self._switch_rows = int(self._q(f"SELECT count(*) FROM {t}")[0][0])  # nosec B608
+        else:
+            self._switch_rows += 1
+        if self._switch_rows > KEEP_SWITCHES:
+            excess = self._switch_rows - KEEP_SWITCHES
+            self._q(f"DELETE FROM {t} WHERE id IN (SELECT id FROM {t} ORDER BY id LIMIT ?)", (excess,))  # nosec B608
+            self._switch_rows = KEEP_SWITCHES
+
+    def _why(self, primary: str, current: str, tier: str = "T1") -> tuple[str, str]:
+        """(strip code, end of its cause or "") for ``current`` against the primary. The order:
+        no primary; the primary in use; the model the operator kept; a quota; a subscription's reached limit;
+        a failure; paid not allowed. Nothing else explains it: the primary is still the one wanted."""
+        if not primary:
+            return "no_primary", ""
+        if current == primary:
+            return "in_use", ""
+        if current and self._kv("kept") == current:
+            return "kept", ""
+        scopes = (primary, f"provider:{primary.split('/', 1)[0]}", "all")
+        marks = ", ".join("?" for _ in scopes)
+        rows = self._q(
+            f"SELECT until, reason FROM {self._t('cooldowns')} "  # nosec B608
+            f"WHERE resource IN ({marks}) AND until > ?",
+            (*scopes, self.clock()),
+        )
+        if rows:
+
+            def order(row: tuple[Any, ...]) -> tuple[int, float]:
+                reason = str(row[1])
+                kind = 0 if reason.startswith("quota") else 1 if reason == "limit reached" else 2
+                return kind, -float(row[0])
+
+            until, reason = min(rows, key=order)
+            stamp = datetime.fromtimestamp(float(until), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if str(reason).startswith("quota"):
+                return "quota", stamp
+            return ("limit_reached" if reason == "limit reached" else "failing"), stamp
+        found = next((c for c in self._candidates(primary.split("/", 1)[0]) if c.id == primary), None)
+        if found is not None and found.cost_class == "paid" and not self._paid_ok("main", tier):
+            return "paid_not_allowed", ""
+        return ("in_use" if not current else "failing"), ""
 
     def _write_spend(self, day: str) -> None:
         spend = self._t("spend")
@@ -770,7 +885,7 @@ class RouterModule(StateTables):
             chosen, reason = self._guard_paid_default(
                 request, need, provider, reason, consumer, free_only or exhausted
             )
-        self._record(need, chosen, reason)
+        self._record(need, chosen, reason, consumer)
         return chosen, need, reason
 
     def _guard_paid_default(
@@ -841,8 +956,11 @@ class RouterModule(StateTables):
         if self.ctx is None:
             return None
         main_turn = not meta.get("parent_session_id")
+        limit, after = self._limit()
+        # ADR-0013: without a dollar limit any next turn is blocked, as before. Under a limit a subagent's
+        # turn leaves the block set for the next main turn.
         with self._fast:
-            halt = self._halt and main_turn  # a subagent's turn leaves it set: the next main turn is blocked
+            halt = self._halt and (main_turn or limit <= 0)
             if halt:
                 self._halt = False
         if halt:  # ADR-0013: a slow route let a paid model through without a free fallback
@@ -852,10 +970,7 @@ class RouterModule(StateTables):
             code = self._hard_stop(meta)
             if code is not None:
                 return code
-        limit, after = self._limit()
-        if (
-            limit > 0 and after == "ask" and not meta.get("parent_session_id")
-        ):  # a subagent's turn is not blocked
+        if limit > 0 and after == "ask" and main_turn:  # a subagent's turn is not blocked
             today, failed, _ = self._cached_spend()
             if today is None and not failed:  # a turn start may wait for the total (the request path may not)
                 today = self._refresh_spend()
@@ -1169,6 +1284,92 @@ class RouterModule(StateTables):
         self.ctx.audit("rules_set", quota=str(quota).lower(), failure=str(failure).lower())
         return {"quota": quota, "failure": failure}
 
+    def primary_set(self, id: str) -> dict[str, Any]:
+        """The primary model: the one the main session is pinned to. Choosing one ends a Keep. An empty id
+        removes the primary (and its pin); only the undo of a first primary uses that."""
+        if id != "":
+            _check(_ID, id, "resource id")
+        old = self._kv("primary")
+        pin = self._row("pins", "main")
+        if id:
+            self._kv_set("primary", id)
+            self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (id,))  # nosec B608
+        else:
+            self._kv_set("primary", None)
+            if old is not None and pin == old:
+                self._q(f"DELETE FROM {self._t('pins')} WHERE consumer = 'main'")  # nosec B608
+        self._kv_set("kept", None)
+        self.ctx.audit("primary_set", resource=id or "none")
+        return {"primary": id}
+
+    def keep(self, id: str) -> dict[str, Any]:
+        """Stay on this model instead of going back to the primary. An empty id ends a Keep and leaves the
+        pin as it is (only an undo uses that)."""
+        if id != "":
+            _check(_ID, id, "resource id")
+            self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (id,))  # nosec B608
+        self._kv_set("kept", id or None)
+        self.ctx.audit("keep", resource=id or "none")
+        return {"kept": id}
+
+    def back(self) -> dict[str, Any]:
+        """Go back to the primary: pin it, end its cool-down and any Keep."""
+        primary = self._kv("primary")
+        if not primary:
+            raise SignalboxError("There is no primary model to go back to.")
+        self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (primary,))  # nosec B608
+        self._q(f"DELETE FROM {self._t('cooldowns')} WHERE resource = ?", (primary,))  # nosec B608
+        with self._fast:
+            self._cool_mem.pop(primary, None)
+        self._kv_set("kept", None)
+        self.ctx.audit("back", resource=primary)
+        return {"primary": primary}
+
+    def _newest(self) -> tuple[str, str]:
+        """(model, size class) of the newest decision for the main session; empty when there is none."""
+        rows = self._q(
+            f"SELECT chosen, tier FROM {self._t('decisions')} WHERE consumer = 'main' "  # nosec B608
+            "ORDER BY id DESC LIMIT 1"
+        )
+        return (str(rows[0][0]), str(rows[0][1])) if rows else ("", "T1")
+
+    def strip(self) -> dict[str, Any]:
+        """Read-only, for the status strip: the primary, the model in use, and a code for why they differ
+        (sentences are the page's). ``since`` is when the model in use was switched to; ``until`` is when the
+        cause ends, for a quota, a reached limit or a failure."""
+        primary = self._kv("primary") or ""
+        current, tier = self._newest()
+        code, until = self._why(primary, current, tier)
+        since = ""
+        if current:
+            rows = self._q(
+                f"SELECT at FROM {self._t('switches')} WHERE consumer = 'main' AND to_id = ? "  # nosec B608
+                "ORDER BY id DESC LIMIT 1",
+                (current,),
+            )
+            since = str(rows[0][0]) if rows else ""
+        return {"primary": primary, "current": current, "code": code, "since": since, "until": until}
+
+    def history(self, since: int, until: int) -> dict[str, Any]:
+        """Read-only: the model switches in a period, newest first, from the switch log (the newest
+        ``KEEP_SWITCHES`` are kept). ``from`` is the earliest time the history covers: when it began, or the
+        oldest kept switch once older ones were dropped."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        stamp = "%Y-%m-%dT%H:%M:%SZ"
+        lo, hi = (datetime.fromtimestamp(x, UTC).strftime(stamp) for x in (since, until))
+        t = self._t("switches")
+        rows = self._q(
+            f"SELECT at, consumer, from_id, to_id, code FROM {t} "  # nosec B608
+            "WHERE at >= ? AND at <= ? ORDER BY id DESC",
+            (lo, hi),
+        )
+        oldest, kept = self._q(f"SELECT min(at), count(*) FROM {t}")[0]  # nosec B608
+        begun = self._kv("history_from") or ""
+        covers = str(oldest) if kept >= KEEP_SWITCHES and oldest else begun
+        keys = ("at", "consumer", "from", "to", "code")
+        return {"switches": [dict(zip(keys, r, strict=True)) for r in rows], "from": covers}
+
     def cooldown_clear(self, id: str) -> dict[str, Any]:
         _check(_ID, id, "resource id")
         self._q(f"DELETE FROM {self._t('cooldowns')} WHERE resource = ?", (id,))  # nosec B608
@@ -1210,6 +1411,24 @@ class RouterModule(StateTables):
         if isinstance(cents, bool) or not isinstance(cents, int) or cents < 0:
             return str(cents)
         return f"${cents // 100}.{cents % 100:02d}"
+
+    @staticmethod
+    def _step(action: str, **args: str) -> dict[str, Any]:
+        return {"action": action, "args": args}
+
+    def _pin_steps(self, base: str | None) -> list[dict[str, Any]]:
+        """Undo steps that put the main pin and the Keep back as they are now, once a change has left the
+        main pin on ``base`` (and no Keep, unless it set one)."""
+        steps: list[dict[str, Any]] = []
+        kept, pin = self._kv("kept"), self._row("pins", "main")
+        if kept:
+            steps.append(self._step("keep", id=kept))  # pins the kept model too
+            base = kept
+        if pin != base:
+            steps.append(
+                self._step("pin", consumer="main", id=pin) if pin else self._step("auto", consumer="main")
+            )
+        return steps
 
     def check(self, action: str, args: str) -> dict[str, Any]:
         """What ``action`` with ``args`` would do to the router's own state, whether it can spend money, and
@@ -1277,6 +1496,27 @@ class RouterModule(StateTables):
             summary = "Change the quota and failure rules."
             switches = {"quota": self._switch("quota"), "failure": self._switch("failure")}
             undo = [{"action": "rules_set", "args": switches}]
+        elif action in ("primary_set", "keep", "back"):
+            primary = self._kv("primary")
+            if action == "primary_set":
+                summary = f"Make {a.get('id')} the primary model."
+                undo = [self._step("primary_set", id=primary or ""), *self._pin_steps(primary)]
+            elif action == "keep":
+                summary = f"Stay on {a.get('id')} instead of going back to the primary."
+                undo = [] if self._kv("kept") else [self._step("keep", id="")]
+                undo += self._pin_steps(str(a.get("id") or ""))
+            else:
+                summary = f"Go back to the primary model, {primary or 'none is set'}."
+                undo = self._pin_steps(primary)
+                if primary and self._q(
+                    f"SELECT resource FROM {self._t('cooldowns')} WHERE resource = ? AND until > ?",  # nosec B608
+                    (primary, self.clock()),
+                ):
+                    findings.append(self._finding(
+                        "info", "cooldown_cleared",
+                        "The primary is tried again at once. Its cool-down cannot be put back; it starts "
+                        "again if the model fails again.",
+                    ))  # fmt: skip
         elif action == "cooldown_clear":
             summary = f"End {a.get('id')}'s cool-down."
             undo = None
