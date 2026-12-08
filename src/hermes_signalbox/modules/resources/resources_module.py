@@ -211,7 +211,10 @@ class ResourcesModule(StateTables):
             out["catalogue_price"] = (
                 {"input": p_in, "output": p_out} if p_in is not None and p_out is not None else None
             )
-            out["priced"] = out["catalogue_price"] is not None
+            # a paid model's 0 / 0 catalogue price is "unknown", as routing reads it (final review F5)
+            out["priced"] = (
+                self._price_known(out) if out["cost_class"] == "paid" else out["catalogue_price"] is not None
+            )
         return out
 
     def _get(self, rid: str) -> dict[str, Any]:

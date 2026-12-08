@@ -606,3 +606,22 @@ def test_m1_no_relabel_warning_when_the_kind_stays_or_the_model_is_free(imported
     assert not _relabel(_review(core, "list_edit", json.dumps({"id": PAID, "good_at": "x"})))
     # an edit that leaves the kind as it is keeps it subscribed; a later move back to paid is not warned
     assert not _relabel(_review(core, "list_edit", json.dumps({"id": PAID, "cost_kind": "paid"})))
+
+
+def test_f5_a_zero_catalogue_price_is_not_priced_for_a_paid_model(core: Core, tmp_path: Path) -> None:
+    # Final review F5: the picker asks for a price, and shows "(price not known)", for a paid model whose
+    # catalogue price is 0 / 0, as the routing already treats it.
+    _import_catalog(core, tmp_path, [
+        {"id": "local/zero", "kind": "model", "cost_class": "paid",
+         "limits": {"price_input": 0, "price_output": 0}},
+        {"id": "local/costs", "kind": "model", "cost_class": "paid",
+         "limits": {"price_input": 1, "price_output": 0}},
+        {"id": "local/gratis", "kind": "model", "cost_class": "free",
+         "limits": {"price_input": 0, "price_output": 0}},
+    ])  # fmt: skip
+    assert act(core, "show", id="local/zero")["priced"] is False
+    assert act(core, "show", id="local/zero")["catalogue_price"] == {"input": 0, "output": 0}
+    assert act(core, "show", id="local/costs")["priced"] is True
+    assert act(core, "show", id="local/gratis")["priced"] is True  # free: its 0 / 0 is its price
+    rows = {r["id"]: r["priced"] for r in act(core, "list")["resources"]}
+    assert rows["local/zero"] is False
