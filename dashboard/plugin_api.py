@@ -16,6 +16,7 @@ gate changes.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ _PERIOD = re.compile(r"(24h|7d|30d)\Z")  # H6 WP5: the module screen's Results p
 _KINDS = ("health", "usage", "security", "changes")
 _MODES = ("auto", "manual", "disabled")
 _MAX_BODY = 64 * 1024  # the page sends {"mode": "..."}
+_MODELS_QUERY = re.compile(r"[A-Za-z0-9 ._:/@+-]{0,80}")  # the catalogue search box; matched whole
+_OFFSET = re.compile(r"[0-9]{1,6}")
+_CATALOG_PAGE = 50  # rows per page of the catalogue
+_CATALOG_MAX_OFFSET = 900  # one provider read is at most 1000 rows: offset + a page and a peek must fit
 
 
 def _data_dir() -> Path:
@@ -377,3 +382,126 @@ async def change_undo_session(session_id: str, request: Request) -> Any:
     return _call(
         "change", "undo_session", {"id": target, **_consent(await _json_body(request, optional=True))}
     )
+
+
+# --- The Models area (Task 6) -----------------------------------------------------------------------
+# Reads only. The page's writes go through /change/check and /change/apply (ops ``module action`` and
+# ``module grant``). Every input comes through ``_read``, so a failed read becomes a sentence in the view.
+def _act(module: str, action: str, **args: Any) -> Any:
+    return _read("module", "action", {"id": module, "action": action, "args": args})
+
+
+def _paid_granted(show: Any) -> bool | None:
+    """Whether the router holds ``llm.paid`` (from ``module show``); None when unreadable, never a guess."""
+    granted = show.get("granted") if isinstance(show, dict) else None
+    return "llm.paid" in [str(c) for c in granted] if isinstance(granted, list) else None
+
+
+@router.get("/models")
+async def models_area_route() -> Any:
+    """The Models area. Answers 200 even with the API off: the view says so in words."""
+    from hermes_signalbox.hermes.models_view import models_area
+
+    now = datetime.now(UTC)
+    day_ago = int((now - timedelta(hours=24)).timestamp())
+    return models_area(
+        listed=_act("resources", "listed"),
+        strip=_act("router", "strip"),
+        spend=_act("router", "spend"),
+        quotas=_act("meter", "quotas"),
+        roles=_act("workers", "roles"),
+        running=_act("workers", "ledger", state="running", limit=50),
+        pools=_act("resources", "pools"),
+        now=now,
+        router=_act("router", "status"),
+        paid_granted=_paid_granted(_read("module", "show", {"id": "router"})),
+        history=_act("router", "history", since=day_ago, until=int(now.timestamp())),
+    )
+
+
+@router.get("/models/history")
+async def models_history_route(period: str = "7d") -> Any:
+    from hermes_signalbox.hermes.models_view import models_history, period_start
+
+    span = _check(_PERIOD, period)
+    now = datetime.now(UTC)
+    since = int(period_start(span, now))
+    return models_history(
+        history=_act("router", "history", since=since, until=int(now.timestamp())),
+        changes=_read("change", "list", {"n": 50}),
+        period=span,
+        now=now,
+        listed=_act("resources", "listed"),
+    )
+
+
+def _catalog_row(row: Any) -> dict[str, Any]:
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    context = limits.get("context")
+    return {
+        "id": str(row.get("id", "")),
+        "name": str(row.get("name") or row.get("id", "")),
+        "provider": str(row.get("provider", "")),
+        "cost_class": str(row.get("cost_class", "")),
+        "context": context if isinstance(context, int) and not isinstance(context, bool) else None,
+        "priced": bool(row.get("priced")),
+    }
+
+
+def _plain_read(noun: str, verb: str, params: dict[str, Any]) -> Any:
+    """A read whose failure is answered in this route's own words: the core's text is never passed on."""
+    try:
+        return _call(noun, verb, params)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise HTTPException(
+                status_code=503,
+                detail="Signalbox isn't reachable right now, so the catalogue can't be shown.",
+            ) from exc
+        if exc.status_code == 504:
+            raise HTTPException(
+                status_code=504, detail="Signalbox didn't answer in time, so the catalogue can't be shown."
+            ) from exc
+        raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.") from exc
+
+
+@router.get("/models/catalog")
+async def models_catalog(query: str = "", offset: str = "0") -> Any:
+    """The catalogue of models the router could use: the resources list, limited to the router's providers,
+    ``_CATALOG_PAGE`` rows at a time. ``query`` is a name or id fragment (a short, plain character set)."""
+    if not _MODELS_QUERY.fullmatch(query):
+        raise HTTPException(
+            status_code=400,
+            detail="The search can use letters, numbers, spaces and . _ : / @ + - (80 at most).",
+        )
+    if not _OFFSET.fullmatch(offset) or int(offset) > _CATALOG_MAX_OFFSET:
+        raise HTTPException(status_code=400, detail="That page of the catalogue isn't available.")
+    start = int(offset)
+    status = _plain_read("module", "action", {"id": "router", "action": "status", "args": {}})
+    providers = status.get("providers") if isinstance(status, dict) else None
+    if not isinstance(providers, list):
+        raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.")
+    rows: list[dict[str, Any]] = []
+    for provider in dict.fromkeys(str(p) for p in providers):
+        got = _plain_read(
+            "module",
+            "action",
+            {
+                "id": "resources",
+                "action": "list",
+                "args": {"provider": provider, "query": query, "limit": start + _CATALOG_PAGE + 1},
+            },
+        )
+        found = got.get("resources") if isinstance(got, dict) else None
+        if not isinstance(found, list):
+            raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.")
+        rows += [r for r in found if isinstance(r, dict)]
+    rows.sort(
+        key=lambda r: (r.get("priority") if isinstance(r.get("priority"), int) else 0, str(r.get("id")))
+    )
+    page = rows[start : start + _CATALOG_PAGE]
+    return {
+        "rows": [_catalog_row(r) for r in page],
+        "offset": start,
+        "more": len(rows) > start + _CATALOG_PAGE,
+    }

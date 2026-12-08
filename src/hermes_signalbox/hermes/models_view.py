@@ -109,7 +109,7 @@ T: dict[str, str] = {
     "r_paid_unknown": "Your earlier paid-use settings can't be read, so this rule can't be shown.",
     "lasted_now": "still in use",
     "lasted_short": "under a minute",
-    "bad_period": "Choose today, 7 days or 30 days.",
+    "bad_period": "Choose 24 hours, 7 days or 30 days.",
 }
 
 _PROVIDERS = {
@@ -119,7 +119,7 @@ _PROVIDERS = {
 _SELF_HOSTED = {"ollama", "lmstudio", "llama.cpp", "llamacpp", "vllm", "local", "jan"}
 _COSTS = {"free": "free", "paid": "paid", "subscribed": "subscription", "self-hosted": "self-hosted"}
 _AREA_MODULES = {"router", "resources", "workers"}  # the modules whose changes this area makes
-_PERIODS = {"today": "today", "7d": "7d", "7 days": "7d", "30d": "30d", "30 days": "30d"}
+_PERIODS = {"24h": "24h", "24 hours": "24h", "7d": "7d", "7 days": "7d", "30d": "30d", "30 days": "30d"}
 
 
 def _failed(x: Any) -> bool:
@@ -184,15 +184,13 @@ def _cap(name: str) -> str:
 
 
 def period_start(period: str, now: datetime, tz: tzinfo | None = None) -> float:
-    """Unix seconds at which a History filter starts: ``today`` (local midnight), ``7d`` or ``30d``."""
+    """Unix seconds at which a History filter starts: ``24h`` (the last 24 hours, rolling), ``7d`` or ``30d``.
+    ``tz`` is kept for callers that pass the zone; a rolling span does not depend on it."""
     kind = _PERIODS.get(period)
     if kind is None:
         raise ValueError(T["bad_period"])
-    now = _aware(now)
-    if kind == "today":
-        midnight = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        return midnight.timestamp()
-    return (now - timedelta(days=7 if kind == "7d" else 30)).timestamp()
+    days = {"24h": 1, "7d": 7, "30d": 30}[kind]
+    return (_aware(now) - timedelta(days=days)).timestamp()
 
 
 class _Names:
@@ -585,7 +583,7 @@ def models_history(
 
     ``history`` is the router's ``history`` read and ``changes`` the change path's ``list``; ``listed`` (the
     short list) is optional and only gives the names. ``undo_id`` is the change record's id when it can
-    still be undone, else empty. ``period`` is ``today``, ``7d`` or ``30d``.
+    still be undone, else empty. ``period`` is ``24h``, ``7d`` or ``30d``.
     """
     now = _aware(now)
     start = period_start(period, now, tz)

@@ -263,14 +263,17 @@ def test_history_rows() -> None:
 
 def test_history_errors_and_periods() -> None:
     err = SignalboxError(API_OFF)
-    rows = models_history(history=err, changes=err, period="today", now=NOW, tz=TZ)
+    rows = models_history(history=err, changes=err, period="24h", now=NOW, tz=TZ)
     assert rows["rows"] == [] and rows["notes"] == [
         "Signalbox isn't reachable right now, so this page can't show your models."
     ]
-    start = period_start("today", NOW, TZ)
-    assert datetime.fromtimestamp(start, TZ) == datetime(2026, 12, 7, 0, 0, tzinfo=TZ)
-    assert period_start("7d", NOW, TZ) < period_start("today", NOW, TZ)
-    with pytest.raises(ValueError, match=r"Choose today, 7 days or 30 days\."):
+    start = period_start("24h", NOW, TZ)
+    assert datetime.fromtimestamp(start, TZ) == NOW.astimezone(TZ) - timedelta(hours=24)
+    assert period_start("7d", NOW, TZ) < period_start("24h", NOW, TZ) < NOW.timestamp()
+    assert period_start("30d", NOW, TZ) < period_start("7d", NOW, TZ)
+    with pytest.raises(ValueError, match=r"Choose 24 hours, 7 days or 30 days\."):
+        period_start("today", NOW, TZ)
+    with pytest.raises(ValueError, match=r"Choose 24 hours, 7 days or 30 days\."):
         period_start("year", NOW, TZ)
 
 
@@ -306,7 +309,7 @@ def _all_texts() -> list[str]:
         models_history(
             history=sw, changes={"changes": [change]}, period="30d", now=NOW, tz=TZ, listed=_listed()
         ),
-        models_history(history=err, changes=err, period="today", now=NOW, tz=TZ),
+        models_history(history=err, changes=err, period="24h", now=NOW, tz=TZ),
     ]
     return [json.dumps(x, ensure_ascii=False) for x in (*rich, *hist)]
 
@@ -363,7 +366,7 @@ def test_history_never_shows_core_summary_text() -> None:
     records = [{"id": f"c{i}", "at": NOW.timestamp() - 60 * i, "op": op, "module": mod, "summary": text,
                 "can_undo": True, "undone": False}
                for i, (op, mod, text, _) in enumerate(REAL_SUMMARIES)]  # fmt: skip
-    out = models_history(history={"switches": []}, changes={"changes": records}, period="today", now=NOW,
+    out = models_history(history={"switches": []}, changes={"changes": records}, period="24h", now=NOW,
                          tz=TZ, listed=_listed())  # fmt: skip
     assert [r["what"] for r in out["rows"]] == [want for *_, want in REAL_SUMMARIES]
     _assert_plain(json.dumps(out, ensure_ascii=False))
