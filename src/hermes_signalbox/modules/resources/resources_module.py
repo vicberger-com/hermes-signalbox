@@ -164,6 +164,7 @@ class ResourcesModule(StateTables):
                 "cost_kind": str,
                 "price_input": str,
                 "price_output": str,
+                "restore": bool,
             },
             "list_edit": {
                 "id": str,
@@ -358,13 +359,19 @@ class ResourcesModule(StateTables):
             raise SignalboxError(f"The cost must be one of {', '.join(COST_KINDS)}.")
         return text
 
+    @staticmethod
+    def _price_known(row: dict[str, Any]) -> bool:
+        """models.dev lists 0 / 0 for free models; for a paid one that means "unknown", not "costless"."""
+        price = row["catalogue_price"]
+        return price is not None and bool(price["input"] or price["output"])
+
     def _store_listing(self, rid: str, good_at: str, kind: str, p_in: str, p_out: str) -> None:
         """Validate and write the listing row (the caller has merged old values with new)."""
         row = self._get(rid)
         if bool(p_in) != bool(p_out):
             raise SignalboxError("Enter both prices, input and output, or neither.")
         sql = f"SELECT cost_class FROM {self._t('resources')} WHERE id = ?"  # nosec B608
-        if (kind or str(self._q(sql, (rid,))[0][0])) == "paid" and not p_in and not row["priced"]:
+        if (kind or str(self._q(sql, (rid,))[0][0])) == "paid" and not p_in and not self._price_known(row):
             raise SignalboxError(NO_PRICE)
         old = self._listing(rid)
         listed_at = old["listed_at"] if old else _now()
@@ -399,18 +406,32 @@ class ResourcesModule(StateTables):
         return {"models": models, "count": len(models), "max": MAX_LISTED}
 
     def list_add(
-        self, id: str, good_at: str = "", cost_kind: str = "", price_input: str = "", price_output: str = ""
+        self,
+        id: str,
+        good_at: str = "",
+        cost_kind: str = "",
+        price_input: str = "",
+        price_output: str = "",
+        restore: bool = False,
     ) -> dict[str, Any]:
+        """``restore`` puts an entry back exactly as it was (the undo of ``list_edit``): good_at is kept as
+        given, even empty, and the model's state is left alone."""
         row = self._get(id)
         already = id in self._listed_ids()
         if not already and len(self._listed_ids()) >= MAX_LISTED:
             raise SignalboxError(f"The list holds {MAX_LISTED} models; remove one first.")
         p_in = self._price(price_input, "input") if price_input else ""
         p_out = self._price(price_output, "output") if price_output else ""
+        exact = restore and already
         self._store_listing(
-            id, good_at.strip() or self._default_good_at(row), self._kind(cost_kind), p_in, p_out
+            id,
+            good_at.strip() if exact else good_at.strip() or self._default_good_at(row),
+            self._kind(cost_kind),
+            p_in,
+            p_out,
         )
-        self.set_state(id, "auto")
+        if not exact:
+            self.set_state(id, "auto")
         self._record("listed", resource=id)
         return {"listed": id}
 
@@ -617,9 +638,7 @@ class ResourcesModule(StateTables):
                 )
             elif action == "list_edit":
                 summary = f"Change {rid}'s entry on the list."
-                undo = (
-                    [{"action": "list_add", "args": was}] if was else []
-                )  # list_add stores the row as given
+                undo = [{"action": "list_add", "args": {**was, "restore": True}}] if was else []
             else:
                 summary = f"Take {rid} off the list."
                 undo = [{"action": "list_add", "args": was}] if was else []

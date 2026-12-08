@@ -35,11 +35,11 @@ The operator keeps at most 20 models on a short list. `list_add` switches a mode
 is good at (default: the catalogue's tags, `tools` first), its cost kind and optional prices; `list_remove`
 switches it off and drops the entry. `cost_kind` is `free`, `subscribed`, `paid` or `self-hosted`; when set it is
 the `cost_class` that `resolve`, `list` and `show` return, otherwise the catalogue's class. Prices are US dollars
-per million tokens, stored as the operator typed them; a model that is `paid` needs both (the catalogue keeps no
-prices), or the add is refused. `list_remove` is refused while a bound pool holds the model, and names the
+per million tokens, stored as the operator typed them; a `paid` model needs both unless models.dev prices it
+(the operator's price wins), or the add is refused. `list_remove` is refused while a bound pool holds the model, and names the
 consumers using it. `listed` returns each model with `stale` true when the latest applied import no longer lists
 it (the catalogue `stale` tag). Imports compare the catalogue's own class, so a `subscribed` override is never
-shown as a cost change. The cap counts every listed model, switched on or off; only `list_remove` frees a place. Models.dev prices are kept at import with the limits (as `price_input`/`price_output`) and shown as `catalogue_price` and `priced` on `list`/`show` rows; a `paid` model is refused only when neither the operator nor models.dev has a price, and `listed` returns the operator's price, else the catalogue's. Models imported before 0.4.0 get their prices on the next applied import. The list lives in its own table because `create_table` cannot add columns.
+shown as a cost change. The cap counts every listed model, switched on or off; only `list_remove` frees a place. Models.dev prices are kept at import with the limits (as `price_input`/`price_output`) and shown as `catalogue_price` and `priced` on `list`/`show` rows; a `paid` model is refused only when neither the operator nor models.dev has a price, and `listed` returns the operator's price, else the catalogue's. A catalogue price of 0 / 0 does not count as a known price for a `paid` model. Models imported before 0.4.0 show as changed once on their next applied import, when their prices are stored. The list lives in its own table because `create_table` cannot add columns.
 
 ## Imports (reviewed diff)
 
@@ -50,8 +50,8 @@ preview replaces the old one), at most 5 sources pending. `import_apply {import_
 New resources arrive `disabled`. An import replaces only catalog fields (kind, provider, name, cost class,
 catalog tags, limits); state, priority and user tags stay. Resources the source no longer lists get the
 catalog tag `stale`, which clears when the source lists them again. File sources are labelled
-`file:<hash of resolved path>:<name>`. From models.dev only names, limits, prices (as a cost class) and capability tags are
-kept; API URLs and environment variable names are dropped.
+`file:<hash of resolved path>:<name>`. From models.dev only names, limits, exact prices (also as a cost class) and capability tags are
+kept (models imported before 0.4.0 show as changed once on their next applied import, when their prices are stored); API URLs and environment variable names are dropped.
 
 Own catalog format: `{"resources": [{"id", "kind", "provider", "name", "cost_class", "tags", "limits"}]}`.
 

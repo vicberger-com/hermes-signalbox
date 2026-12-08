@@ -166,6 +166,7 @@ args.good_at = { type = "string", meaning = "What it is good at, in a few words 
 args.cost_kind = { type = "string", meaning = "free, subscribed, paid or self-hosted (default: the catalogue's class)." }
 args.price_input = { type = "string", meaning = "US dollars per million input tokens, as a number; needed for paid models." }
 args.price_output = { type = "string", meaning = "US dollars per million output tokens, as a number; needed for paid models." }
+args.restore = { type = "boolean", meaning = "Put an already listed model's entry back exactly as given, keeping its state (used by undo)." }
 
 [actions.list_edit]
 meaning = "Change what a listed model is good at, how it is paid for or its price; empty values stay as they are."

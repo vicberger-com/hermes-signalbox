@@ -543,3 +543,26 @@ def test_unpriced_paid_model_still_needs_prices(core: Core, tmp_path: Path) -> N
     _import_catalog(core, tmp_path, [{"id": "local/costly", "kind": "model", "cost_class": "paid"}])
     with pytest.raises(SignalboxError, match="doesn't know this model's price"):
         act(core, "list_add", id="local/costly")
+
+
+def test_zero_catalogue_price_does_not_count_as_known_for_paid(imported: Core) -> None:
+    core = imported  # FREE is 0 / 0 in models.dev
+    with pytest.raises(SignalboxError, match="doesn't know this model's price"):
+        act(core, "list_add", id=FREE, cost_kind="paid")
+    with pytest.raises(SignalboxError, match="doesn't know this model's price"):
+        act(core, "list_add", id=FREE)
+        act(core, "list_edit", id=FREE, cost_kind="paid")
+    act(core, "list_add", id=FREE, cost_kind="paid", price_input="3", price_output="15")
+    assert act(core, "listed")["models"][0]["price"] == {"input": 3.0, "output": 15.0}
+
+
+def test_undo_of_list_edit_keeps_state_and_empty_good_at(core: Core, tmp_path: Path) -> None:
+    _import_catalog(core, tmp_path, [{"id": "local/plain", "kind": "model", "cost_class": "free"}])
+    act(core, "list_add", id="local/plain")
+    assert act(core, "listed")["models"][0]["good_at"] == ""
+    act(core, "set_state", id="local/plain", state="disabled")
+    undo = _review(core, "list_edit", json.dumps({"id": "local/plain", "good_at": "x"}))["undo"]
+    act(core, "list_edit", id="local/plain", good_at="x")
+    act(core, undo[0]["action"], **undo[0]["args"])
+    row = act(core, "listed")["models"][0]
+    assert (row["good_at"], row["state"]) == ("", "disabled")
