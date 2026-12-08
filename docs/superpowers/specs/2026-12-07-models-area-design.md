@@ -21,8 +21,18 @@ This is the first of three pieces:
    or deep with a one-line reason. Deep work is carried out by handing it to a research subagent.
 3. **People and priority** (later): family members linked to names, a default kind of work per person,
    overrides ("priority", "take your time", "quick"), and what happens when everyone is on at once.
+4. **Security and utility setting** (later, needs 3): one slider per person over a heat chart of concrete
+   settings (where requests may go, who sorts them, paid spending, whether Signalbox may change Hermes's own
+   settings, when Hermes asks before acting, outside tools, circuit breaker, model switches), single-cell
+   overrides, a household floor nobody goes below, and "shared things follow the stricter person". The
+   operator is about 70/30 security over utility; others in the household may choose differently.
 
-Piece 1 must leave room for 2 and 3 without building them.
+Piece 1 must leave room for 2 to 4 without building them. Where piece 1 needs an answer piece 4 will later
+make per person, it uses the operator's own position ("Careful", 70/30).
+
+**The operator's providers.** A Claude subscription (flat price; its allowance is not readable, only "limit
+reached"), a Hugging Face account and an OpenRouter pay-as-you-go key (both priced per use), and soon one or
+more self-hosted instances, which will become the primary with everything else working as subagents.
 
 ## 2. Principle for the whole dashboard: the GUI is its own product
 
@@ -74,9 +84,9 @@ Decided by the operator; applies to this area now and to every other area later.
 
 - **Provider boundary.** The router changes only the request's `model`; it cannot change provider, base URL
   or key (router README, "Failover"). It routes only for providers in `[modules.router] providers`
-  (default `["openrouter"]`). The short list, the primary and every rule can only use models reachable
-  through those providers. Models from other providers must not be offered, or must show why they cannot be
-  chosen.
+  (default `["openrouter"]`). So within one conversation, switching and failover stay inside the provider
+  that conversation uses. Reaching other providers is done with subagents (section 8, "Reaching several
+  providers"), and a primary on another provider takes effect from the next conversation.
 - **Prompt cache.** Hermes caches each conversation's prefix per model; switching model mid-conversation
   discards it and raises cost. Switches must be deliberate (rules), not per request churn, and History
   should make their cost visible where the meter can price it.
@@ -101,7 +111,8 @@ Decided by the operator; applies to this area now and to every other area later.
 
 ## 7. The screens
 
-Layout B, chosen by the operator: a status strip, then four tabs. Model names below are examples.
+Layout B, chosen by the operator: a status strip, then four tabs (Models, Subagents, When to switch,
+History), plus Settings last for projects and less-used options. Model names below are examples.
 
 ```
 [●] Gemini 2.5 Flash   your primary · in use      ⤷ Research subagent working on Claude Sonnet 4.5 · 4 min
@@ -141,8 +152,10 @@ Layout B, chosen by the operator: a status strip, then four tabs. Model names be
 - Lights: green working, amber slow or near quota, red failing or cooling down (with time to retry), grey off.
 - **Today**: quota share for subscribed models, tasks or requests for others, cooling-down time when red.
 - **Make primary** on any row; the current primary has none.
-- **Add a model** opens a picker over the catalogue the registry already imports, filtered to models the
-  router can reach (section 6), searchable, showing good-at, cost kind and context size. Adding a model
+- Each row also shows its provider (Claude, Hugging Face, OpenRouter, self-hosted), because what a model can
+  be used for depends on it (section 8).
+- **Add a model** opens a picker over the catalogue the registry already imports, limited to providers the
+  operator has set up in Hermes, searchable, showing provider, good-at, cost kind and context size. Adding a model
   switches it on and puts it on the list; the 21st is refused with "the list holds 20; remove one first".
 - Row menu: change the good-at label, set cost kind (free, subscribed, paid), set a quota for a subscribed
   model, remove from the list.
@@ -159,8 +172,11 @@ Layout B, chosen by the operator: a status strip, then four tabs. Model names be
 - One row per worker role: job name, its model (or "uses the profile <name>" for a persona), cost kind,
   **Change**. Change offers the short list only.
 - **Add a subagent**: name, what it is for (one sentence, which Hermes's model sees when choosing a role), its
-  model from the short list. Under the hood this is a worker role with a pool of one model bound to
-  `subagent:<role>`; the operator never sees pools or consumers.
+  model from the short list, on any provider. Under the hood: a model on the main conversation's provider is
+  a worker role with a pool of one model bound to `subagent:<role>`; a model on another provider is a
+  persona role running as a Hermes profile on that provider. The operator never sees pools, consumers or
+  profiles. Example set for the operator: Research on the Claude subscription, Graphics on Hugging Face,
+  Coding on a free OpenRouter model.
 - A Research subagent is offered by default because rule 2 depends on it.
 
 ### 7.4 When to switch tab
@@ -168,7 +184,11 @@ Layout B, chosen by the operator: a status strip, then four tabs. Model names be
 Four rules, each a sentence with an on/off switch and clickable values. Each shows when it last acted.
 
 1. **Quota.** "When *my primary* runs out of quota, use *the best free model in my list* until the quota
-   resets, then go back." Needs a quota on the primary; if none is set the rule says so and offers to set one.
+   resets, then go back." For a per-use model this uses a meter quota (the rule offers to set one if none
+   exists). For a subscription, whose allowance Signalbox cannot read, "runs out" means the provider answered
+   "limit reached"; the model is set aside and retried after a wait the operator sets (default 1 hour), and the
+   rule says it cannot predict the reset. The fallback must be on the same provider as the conversation; if
+   none is listed, the rule says so.
 2. **Deep work.** "When a task needs deep work (research, several passes, long reasoning), hand it to *the
    Research subagent* on *Claude Sonnet 4.5*, then return to my primary." In piece 1 Hermes's model decides
    when to hand off (the role's one-sentence purpose tells it when); the line under the rule says "Hermes
@@ -211,13 +231,39 @@ free sorter model with a one-line reason; C, let Hermes's model hand deep work t
 chose **B with A as backup**, with deep work carried out the C way. Piece 1 uses C alone, which needs no new
 judgment and leaves the main conversation's cache intact.
 
-**What "primary" means** (my call, for the operator to check): (a) the router's pin for the main
-conversation, applied at the next request; (b) Hermes's own configured model, which applies to new sessions
-only; (c) both. Proposed: **(c)**. Make primary sets the router's pin at once and also sets Hermes's
-configured model so new sessions start on it, and the area shows nothing about the difference. Reason: (a)
-alone leaves Hermes and Signalbox disagreeing about "the model" when Signalbox is stopped; (b) alone does
-not apply to the conversation the operator is in. The builder check found that ADR-0005's allow-list
-permits only `skills.disabled`, so (c) needs that allow-list widened: open question 2 in section 12.
+**Reaching several providers.** A, subagents per provider: the main conversation stays on one provider, and
+each subagent runs on the provider of its model. B, a local gateway in front of every provider, so the router
+can switch anything at any time (another component holding every key; unclear whether a Claude subscription
+can be reached through one). C, extend Signalbox to change provider per request (unverified against Hermes,
+and reverses the bridge's model-only rule). The operator chose **A, configurable**: it matches the plan of a
+self-hosted main agent with everything else as workers, needs no new component, and keeps each key with its
+provider. B can be added later if switching provider mid-conversation turns out to matter.
+
+**What "primary" means.** The model the main conversation runs on: a provider and a model. Changing it
+within the conversation's provider applies at the next request (the router's pin). Changing it to another
+provider applies from the next conversation, because Hermes binds a conversation to its provider; the GUI
+says "from your next conversation" when that is the case. Both write Hermes's own model setting so Hermes and
+Signalbox agree even when Signalbox is stopped. Earlier options considered: router pin only (applies at once
+but only while Signalbox runs, and cannot cross providers) and Hermes's setting only (never applies to the
+current conversation).
+
+**Primary per project** (from the operator: "configurable"). The default is set once: for the operator, the
+self-hosted model as primary once it exists, with subagents on the other providers. A **project** carries its
+own primary and its own subagents, for example "Claude as primary for this project". Switching project
+switches both; the strip names the project when one is active ("Project: Book draft · Claude Sonnet 4.5").
+Projects are listed under Settings in this area (a fifth tab, after History), each with its primary, its
+subagents and which rules apply. My call, for the operator to check: a project is implemented as a Hermes
+profile (profiles already carry their own model, provider, skills and history, and are kept apart from
+each other), and choosing one in the GUI means new conversations use it. The builder must confirm how
+Hermes lets a running gateway or desktop app switch profile.
+
+**Writing Hermes's settings.** ADR-0005 lets Signalbox write exactly one Hermes setting, `skills.disabled`.
+Setting the primary, creating persona subagents and creating projects need Hermes's model, provider and
+profile settings too, so the allow-list must be widened. The operator decided this is a choice each person
+makes on the security–utility setting (piece 4). Until piece 4 exists, piece 1 uses the operator's position:
+**each such change is shown and needs confirming before it applies** ("This changes Hermes's model to Claude
+Sonnet 4.5 from your next conversation. Apply?"), on top of the change path's check and undo. The widening
+needs its own ADR, superseding ADR-0005's allow-list, with a fresh security review.
 
 ## 9. What has to change underneath (requirements, not a plan)
 
@@ -231,7 +277,11 @@ permits only `skills.disabled`, so (c) needs that allow-list widened: open quest
   count, the per-size rule and the separate grant (the command-line controls may stay); a "kept by you"
   override; a structured, plain-language reason on every decision that switched away from the primary, which
   the strip and History read.
-- **Workers**: creating a role with one model from the GUI, hiding pool and binding.
+- **Workers**: creating a role with one model from the GUI, hiding pool and binding; for a model on another
+  provider, creating the persona's Hermes profile with that provider and model.
+- **Projects**: a named primary plus subagents, stored as a Hermes profile, chosen from Settings.
+- **Hermes settings writes**: a new ADR widening ADR-0005's allow-list to model, provider and profile
+  creation, each write confirmed by the operator before it applies (section 8), with a security review.
 - **Readiness**: anything that stops a rule from working (no quota on the primary, meter not running, no
   prices, primary not reachable) is shown on that rule in words, never as a missing grant name.
 - **Permissions**: the GUI never asks the operator to grant capabilities by name. Turning a rule on that needs
@@ -267,16 +317,8 @@ Each function in the area has its own way to see it was done and done right:
 
 ## 12. Open for the operator
 
-Raised by the builder check; only the operator can answer, and each changes what gets built.
+The builder check's two questions are answered (providers and quota windows: section 1 and rule 1; writing
+Hermes's settings: section 8). Still open, smaller:
 
-1. **Subscribed models: which provider, and how do their quotas reset?** The router can only switch between
-   models of the provider Hermes is using (OpenRouter by default). If the operator's subscriptions (for
-   example a Claude or Gemini plan) are reached directly rather than through that provider, the primary and
-   rule 1 cannot move between them without a gateway. The meter's quotas reset per UTC day or month only; a
-   plan with a rolling window (for example every 5 hours) needs a new kind of period.
-2. **Primary, (c) or (a).** ADR-0005 lets Signalbox write exactly one Hermes setting, `skills.disabled`.
-   Option (c) needs that allow-list widened to Hermes's model setting, a security decision. Without it,
-   primary is (a): the router's choice, applied at once but only while Signalbox runs.
-
-Smaller, can wait: whether the strip's colour marker for a new switch is enough, or a desktop notification is
-wanted later.
+- Whether a project is a Hermes profile (my call in section 8) fits how the operator thinks of a project.
+- Whether the strip's colour marker for a new switch is enough, or a desktop notification is wanted later.
