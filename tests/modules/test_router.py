@@ -1655,7 +1655,8 @@ def test_primary_in_use(core: Core) -> None:
 
 
 def test_strip_without_a_primary(core: Core) -> None:
-    assert rt(core, "strip") == {"primary": "", "current": "", "code": "no_primary", "since": "", "until": ""}
+    assert rt(core, "strip") == {"consumer": "main", "primary": "", "current": "", "code": "no_primary",
+                                 "since": "", "until": ""}  # fmt: skip
     route(core, request())
     out = rt(core, "strip")
     assert out["code"] == "no_primary" and out["current"] == SMALL
@@ -2317,3 +2318,42 @@ def test_f6_a_pass_through_is_hermes_model_on_the_strip(core: Core) -> None:
     rt(core, "primary_set", id=LONG)
     assert route(core, request(), turn="c") == "free/long:free"
     assert rt(core, "strip")["code"] == "in_use"
+
+
+# Final review F3: the primary belongs to the configured consumer, not to a literal "main".
+
+AGENT = "agent:x"
+
+
+@pytest.mark.parametrize("core", [f'consumer = "{AGENT}"\n'], indirect=True)
+def test_f3_make_primary_applies_to_the_configured_consumer(core: Core) -> None:
+    res(core, "bind", consumer=AGENT, pool="main")
+    step = {"op": "module action", "args": {"id": "router", "action": "primary_set", "args": {"id": LONG}}}
+    checked = core.run("change", "check", step, actor="t")
+    core.run("change", "apply", {"check_id": checked["check_id"]}, actor="t")
+    assert rt(core, "status")["pins"] == {AGENT: LONG}
+    assert route(core, request(), turn="a") == "free/long:free"
+    out = rt(core, "strip")
+    assert (out["consumer"], out["primary"], out["current"], out["code"]) == (AGENT, LONG, LONG, "in_use")
+    _exhaust(core, LONG)
+    assert route(core, request(), turn="b") == "free/small:free"
+    assert rt(core, "strip")["code"] == "quota"
+    rows = _switch_rows(core)
+    assert [(r["consumer"], r["code"]) for r in rows] == [(AGENT, "quota")]
+    assert rt(core, "history", since=0, until=int(_router(core).clock.now + 10))["consumer"] == AGENT
+    rt(core, "keep", id=SMALL)
+    assert rt(core, "status")["pins"] == {AGENT: SMALL}
+    rt(core, "back")
+    assert rt(core, "status")["pins"] == {AGENT: LONG}
+    rt(core, "pin", consumer=AGENT, id=SMALL)
+    undo = check(core, "keep", json.dumps({"id": LONG}))["undo"]
+    assert {"action": "pin", "args": {"consumer": AGENT, "id": SMALL}} in undo
+    rt(core, "back")
+    assert rt(core, "status")["pins"] == {AGENT: LONG}
+    rt(core, "primary_set", id="")
+    assert rt(core, "status")["pins"] == {}
+
+
+def test_f3_strip_and_history_name_the_default_consumer(core: Core) -> None:
+    assert rt(core, "strip")["consumer"] == "main"
+    assert rt(core, "history", since=0, until=10)["consumer"] == "main"

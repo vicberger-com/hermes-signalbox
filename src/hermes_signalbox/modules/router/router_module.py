@@ -597,7 +597,7 @@ class RouterModule(StateTables):
         if not before or before == chosen.id:
             return
         code = ""
-        if consumer == "main":  # the primary belongs to the main session only
+        if consumer == self.settings["consumer"]:  # the primary belongs to the routed consumer only
             code = self._why(self._kv("primary") or "", chosen.id, need.tier, reason)[0]
         t = self._t("switches")
         row = (key, at, consumer, before, chosen.id, code, chosen.cost_class)
@@ -643,7 +643,7 @@ class RouterModule(StateTables):
                 return "quota", stamp
             return ("limit_reached" if reason == "limit reached" else "failing"), stamp
         found = next((c for c in self._candidates(primary.split("/", 1)[0]) if c.id == primary), None)
-        if found is not None and found.cost_class == "paid" and not self._paid_ok("main", tier):
+        if found is not None and found.cost_class == "paid" and not self._paid_ok(self.settings["consumer"], tier):
             return "paid_not_allowed", ""
         if not current:
             return "in_use", ""
@@ -1458,14 +1458,15 @@ class RouterModule(StateTables):
         if id != "":
             _check(_ID, id, "resource id")
         old = self._kv("primary")
-        pin = self._row("pins", "main")
+        who = self.settings["consumer"]
+        pin = self._row("pins", who)
         if id:
             self._kv_set("primary", id)
-            self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (id,))  # nosec B608
+            self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES (?, ?)", (who, id))  # nosec B608
         else:
             self._kv_set("primary", None)
             if old is not None and pin == old:
-                self._q(f"DELETE FROM {self._t('pins')} WHERE consumer = 'main'")  # nosec B608
+                self._q(f"DELETE FROM {self._t('pins')} WHERE consumer = ?", (who,))  # nosec B608
         self._kv_set("kept", None)
         self.ctx.audit("primary_set", resource=id or "none")
         return {"primary": id}
@@ -1475,7 +1476,8 @@ class RouterModule(StateTables):
         pin as it is (only an undo uses that)."""
         if id != "":
             _check(_ID, id, "resource id")
-            self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (id,))  # nosec B608
+            pins = f"INSERT OR REPLACE INTO {self._t('pins')} VALUES (?, ?)"  # nosec B608
+            self._q(pins, (self.settings["consumer"], id))
         self._kv_set("kept", id or None)
         self.ctx.audit("keep", resource=id or "none")
         return {"kept": id}
@@ -1485,7 +1487,8 @@ class RouterModule(StateTables):
         primary = self._kv("primary")
         if not primary:
             raise SignalboxError("There is no primary model to go back to.")
-        self._q(f"INSERT OR REPLACE INTO {self._t('pins')} VALUES ('main', ?)", (primary,))  # nosec B608
+        pins = f"INSERT OR REPLACE INTO {self._t('pins')} VALUES (?, ?)"  # nosec B608
+        self._q(pins, (self.settings["consumer"], primary))
         self._q(f"DELETE FROM {self._t('cooldowns')} WHERE resource = ?", (primary,))  # nosec B608
         with self._fast:
             self._cool_mem.pop(primary, None)
@@ -1494,11 +1497,12 @@ class RouterModule(StateTables):
         return {"primary": primary}
 
     def _newest(self) -> tuple[str, str, str] | None:
-        """(model, size class, reason) of the newest decision for the main session, the model empty when the
+        """(model, size class, reason) of the routed consumer's newest decision, the model empty when the
         router chose none (Hermes's own model went out); ``None`` when there is no decision yet."""
         rows = self._q(
-            f"SELECT chosen, tier, reason FROM {self._t('decisions')} WHERE consumer = 'main' "  # nosec B608
-            "ORDER BY id DESC LIMIT 1"
+            f"SELECT chosen, tier, reason FROM {self._t('decisions')} WHERE consumer = ? "  # nosec B608
+            "ORDER BY id DESC LIMIT 1",
+            (self.settings["consumer"],),
         )
         return (str(rows[0][0]), str(rows[0][1]), str(rows[0][2])) if rows else None
 
@@ -1515,12 +1519,13 @@ class RouterModule(StateTables):
         since = ""
         if current and code != "not_suited":  # a one-request detour has no switch to date it (final review F1)
             rows = self._q(
-                f"SELECT at FROM {self._t('switches')} WHERE consumer = 'main' AND to_id = ? "  # nosec B608
+                f"SELECT at FROM {self._t('switches')} WHERE consumer = ? AND to_id = ? "  # nosec B608
                 "ORDER BY id DESC LIMIT 1",
-                (current,),
+                (self.settings["consumer"], current),
             )
             since = str(rows[0][0]) if rows else ""
-        return {"primary": primary, "current": current, "code": code, "since": since, "until": until}
+        return {"consumer": self.settings["consumer"], "primary": primary, "current": current, "code": code,
+                "since": since, "until": until}  # fmt: skip
 
     def history(self, since: int, until: int) -> dict[str, Any]:
         """Read-only: the model switches in a period, newest first, from the switch log (the newest
@@ -1540,7 +1545,8 @@ class RouterModule(StateTables):
         begun = self._kv("history_from") or ""
         covers = str(oldest) if kept >= KEEP_SWITCHES and oldest else begun
         keys = ("at", "consumer", "from", "to", "code")
-        return {"switches": [dict(zip(keys, r, strict=True)) for r in rows], "from": covers}
+        return {"switches": [dict(zip(keys, r, strict=True)) for r in rows], "from": covers,
+                "consumer": self.settings["consumer"]}  # fmt: skip
 
     def cooldown_clear(self, id: str) -> dict[str, Any]:
         _check(_ID, id, "resource id")
@@ -1589,16 +1595,17 @@ class RouterModule(StateTables):
         return {"action": action, "args": args}
 
     def _pin_steps(self, base: str | None) -> list[dict[str, Any]]:
-        """Undo steps that put the main pin and the Keep back as they are now, once a change has left the
-        main pin on ``base`` (and no Keep, unless it set one)."""
+        """Undo steps that put the routed consumer's pin and the Keep back as they are now, once a change has
+        left that pin on ``base`` (and no Keep, unless it set one)."""
         steps: list[dict[str, Any]] = []
-        kept, pin = self._kv("kept"), self._row("pins", "main")
+        who = self.settings["consumer"]
+        kept, pin = self._kv("kept"), self._row("pins", who)
         if kept:
             steps.append(self._step("keep", id=kept))  # pins the kept model too
             base = kept
         if pin != base:
             steps.append(
-                self._step("pin", consumer="main", id=pin) if pin else self._step("auto", consumer="main")
+                self._step("pin", consumer=who, id=pin) if pin else self._step("auto", consumer=who)
             )
         return steps
 

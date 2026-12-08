@@ -43,7 +43,8 @@ def _listed() -> dict[str, Any]:
 def _strip(
     code: str = "in_use", current: str = FLASH, until: str = "", since: str = "", primary: str = FLASH
 ) -> dict[str, Any]:
-    return {"primary": primary, "current": current, "code": code, "since": since, "until": until}
+    return {"consumer": "main", "primary": primary, "current": current, "code": code, "since": since,
+            "until": until}  # fmt: skip
 
 
 def _spend(**more: Any) -> dict[str, Any]:
@@ -467,3 +468,19 @@ def test_f6_hermes_model_says_hermes_chose_the_last_request() -> None:
 def test_f6_a_cause_with_no_model_chosen_names_hermes_own_model() -> None:
     quota = _area(strip=_strip("quota", "", "2026-12-07T12:00:00Z"))["strip"]
     assert quota["sentence"] == "Gemini 2.5 Flash quota used up, on Hermes's own model until 17:00"
+
+
+def test_f3_the_routed_consumer_is_the_one_the_router_names() -> None:
+    sw = {"switches": [{"at": "2026-12-07T10:00:00Z", "consumer": "agent:x", "from": FLASH, "to": DEEPSEEK,
+                        "code": "quota"}], "from": "", "consumer": "agent:x"}  # fmt: skip
+    assert _area(history=sw, strip=_strip() | {"consumer": "agent:x"})["rules"]["quota"]["last_acted"] == "15:00"
+    [row] = models_history(history=sw, changes={"changes": []}, period="24h", now=NOW, tz=TZ,
+                           listed=_listed())["rows"]  # fmt: skip
+    assert row["what"] == "Gemini 2.5 Flash → DeepSeek V3 (free)"
+    assert row["why"] == "Gemini 2.5 Flash quota used up"
+    main = {"switches": [dict(sw["switches"][0], consumer="main")], "from": "", "consumer": "agent:x"}
+    [other] = models_history(history=main, changes={"changes": []}, period="24h", now=NOW, tz=TZ,
+                             listed=_listed())["rows"]  # fmt: skip
+    assert other["why"] != "Gemini 2.5 Flash quota used up"  # "main" is not the routed consumer here
+    assert _area(history=main)["rules"]["quota"]["last_acted"] == "15:00"  # the strip names "main" here
+    assert _area(history=main, strip=_strip() | {"consumer": "agent:x"})["rules"]["quota"]["last_acted"] == ""

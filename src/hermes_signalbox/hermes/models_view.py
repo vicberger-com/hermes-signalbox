@@ -241,11 +241,18 @@ def _switch_on(router: Any, name: str) -> bool:
     return bool((router.get("switches") or {}).get(name, True))
 
 
-def _last_acted(history: Any, codes: tuple[str, ...], now: datetime, tz: tzinfo | None) -> str:
+def _routed(read: Any) -> str:
+    """The consumer the router's primary belongs to, as its ``strip`` or ``history`` read names it."""
+    return str(read.get("consumer") or "main") if isinstance(read, Mapping) else "main"
+
+
+def _last_acted(
+    history: Any, codes: tuple[str, ...], now: datetime, tz: tzinfo | None, routed: str = "main"
+) -> str:
     if _failed(history) or not isinstance(history, Mapping):
         return ""
     for row in history.get("switches", []):  # newest first
-        if row.get("consumer") == "main" and row.get("code") in codes:
+        if row.get("consumer") == routed and row.get("code") in codes:
             at = _when_utc(row.get("at"))
             return _clock(at, now, tz) if at else ""
     return ""
@@ -402,6 +409,8 @@ def _rules(
     router_ok = not _failed(router) and isinstance(router, Mapping)
     primary = str(strip.get("primary", "")) if not _failed(strip) and isinstance(strip, Mapping) else ""
     row = names.rows.get(primary)
+    # the consumer the primary belongs to: the strip names it, else the history read does
+    routed = _routed(strip if isinstance(strip, Mapping) and strip.get("consumer") else history)
 
     # 1. quota
     fallback = next(
@@ -415,7 +424,7 @@ def _rules(
                              "parts": {"model": names.name(primary) if primary else "",
                                        "fallback": fallback["name"] if fallback else ""},
                              "help": [T["h_quota_subscription"] if subscribed else T["h_quota_use"]],
-                             "last_acted": _last_acted(history, ("quota", "limit_reached"), now, tz),
+                             "last_acted": _last_acted(history, ("quota", "limit_reached"), now, tz, routed),
                              "blocked_by": ""}  # fmt: skip
     if subscribed and router_ok:
         quota["wait_seconds"] = int(router.get("subscription_wait_seconds", 3600))
@@ -441,7 +450,7 @@ def _rules(
     failure: dict[str, Any] = {"on": _switch_on(router, "failure"), "parts": {"cooldown": _words(cooldown)},
                                "seconds": cooldown,
                                "help": [T["h_failure"]],
-                               "last_acted": _last_acted(history, ("failing",), now, tz),
+                               "last_acted": _last_acted(history, ("failing",), now, tz, routed),
                                "blocked_by": "" if len(usable) > 1 or _failed(listed)
                                else T["r_no_other"]}  # fmt: skip
 
@@ -594,8 +603,10 @@ def _change_what(summary: str, names: _Names) -> str:
     return T["hist_change_other"]
 
 
-def _why(code: str, consumer: str, from_: str) -> str:
-    if consumer != "main":
+def _why(code: str, consumer: str, from_: str, routed: str = "main") -> str:
+    if consumer != routed:
+        if not consumer.startswith("subagent:"):
+            return T["hist_router"]
         return T["hist_subagent"].format(role=_cap(consumer.removeprefix("subagent:")))
     table = {"in_use": "hist_back", "quota": "hist_quota", "limit_reached": "hist_limit",
              "failing": "hist_failing",
@@ -630,6 +641,7 @@ def models_history(
         notes.append(T["note_switches"])
     else:
         newer: dict[str, datetime] = {}  # per consumer: when its next switch happened (newest first)
+        routed = _routed(history)
         for sw in history.get("switches", []):
             at, consumer = _when_utc(sw.get("at")), str(sw.get("consumer", "main"))
             if at is None:
@@ -640,11 +652,11 @@ def models_history(
                 continue
             old, new = names.name(str(sw.get("from", ""))), names.name(str(sw.get("to", "")))
             what = f"{old} → {new}"
-            if consumer != "main":
+            if consumer.startswith("subagent:"):
                 what = f"{T['subagent_title'].format(role=_cap(consumer.removeprefix('subagent:')))}: {what}"
             rows.append((at.timestamp(), {
                 "kind": "switch", "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "when": _clock(at, now, tz),
-                "what": what, "why": _why(str(sw.get("code", "")), consumer, old),
+                "what": what, "why": _why(str(sw.get("code", "")), consumer, old, routed),
                 "lasted": _span((ended - at).total_seconds()) if ended and ended - at >= timedelta(minutes=1)
                 else T["lasted_short"] if ended else T["lasted_now"],
                 "undo_id": "",

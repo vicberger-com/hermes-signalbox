@@ -148,20 +148,21 @@ count as attempts but nothing is cooled down (a subscribed model's 429 wait is n
 
 ## Primary, keep and back
 
-The **primary** is the model the main session is pinned to (`primary_set {id}` stores it, pins `main` to it and
+The **primary** is the model the main session is pinned to. The main session is the routed consumer (the
+`consumer` setting, `main` by default); every pin, strip and switch code below is about that consumer.
+`primary_set {id}` stores the primary, pins the consumer to it and
 ends any Keep; an empty id removes it). When the pinned primary cannot be used (a used-up quota, a subscription's
 `limit reached` wait, a failure cool-down, or paid use that is not allowed), the router chooses another model as
-usual. `keep {id}` pins `main` to a model and remembers it as kept (an empty id ends the Keep and leaves the pin);
+usual. `keep {id}` pins the consumer to a model and remembers it as kept (an empty id ends the Keep and leaves the pin);
 `back` pins the primary again, ends the primary's own cool-down (not a quota on its provider) and ends the Keep.
 
-`strip` answers `{primary, current, code, since, until}` for the status strip. `current` is the model of the
-newest `main` decision. `since` is when `current` was switched to (empty when no switch is on record) and
+`strip` answers `{consumer, primary, current, code, since, until}` for the status strip. `current` is the model
+of the consumer's newest decision. `since` is when `current` was switched to (empty when no switch is on record) and
 `until` is when the cause ends (a cool-down's end; empty otherwise). `code`, first match wins:
 
 | Code | When |
 |---|---|
 | `no_primary` | No primary is set |
-| `hermes_model` | The newest `main` request went out on Hermes's own model (the router chose none, `current` is empty) and no cause below explains it; with a cause (a quota, a limit, a failure, paid not allowed) that cause's code is given, still with `current` empty |
 | `in_use` | `current` is the primary (also before any request, when `current` is empty) |
 | `kept` | `current` is the model the operator kept |
 | `quota` | The primary (or its provider, or everything) is cooling down for a used-up quota |
@@ -170,6 +171,7 @@ newest `main` decision. `since` is when `current` was switched to (empty when no
 | `paid_not_allowed` | The primary is paid and paid use is not allowed now |
 | `not_suited` | The primary could not take that one request: no tool calling or image input, too small a context, no known price under a daily limit, or a provider the router does not route |
 | `other` | Nothing known explains the difference (for example the primary is no longer pinned) |
+| `hermes_model` | The newest request went out on Hermes's own model (the router chose none, `current` is empty) and none of the causes above explains it; with a cause (a quota, a limit, a failure, paid not allowed) that cause's code is given, still with `current` empty |
 
 A request the pinned model could not take records why in its decision's `reason` (`...; pinned <id> <why>`).
 Such a one-request detour is not a switch: neither it nor the way back is written to the switch history, and
@@ -181,10 +183,10 @@ Sentences for the codes belong to the page, not the router.
 
 Every time a consumer is given a different model than its previous choice, the router writes a row to the
 `switches` table (`at`, `consumer`, `from_id`, `to_id`, `code`, `cost_class`); the newest 5000 are kept, far more
-than the 1000 decisions, so a month of switches survives. `code` is the strip code for `main` and empty for any
+than the 1000 decisions, so a month of switches survives. `code` is the strip code for the routed consumer and empty for any
 other consumer. The first choice a consumer ever gets is not a switch.
 `history {since, until}` (seconds since 1970, UTC, like `results`) answers `{switches: [{at, consumer, from, to,
-code}], from}`, newest first; `from` is the earliest time the history covers (when it began, or the oldest kept
+code}], from, consumer}`, newest first (`consumer` is the routed consumer); `from` is the earliest time the history covers (when it began, or the oldest kept
 switch once older ones were dropped).
 
 ## Log (`module log router`)
