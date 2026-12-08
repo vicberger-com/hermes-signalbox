@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.hermes.models_view import models_area, models_history, period_start
+from hermes_signalbox.hermes.models_view import T, models_area, models_history, period_start
 
 NOW = datetime(2026, 12, 7, 11, 30, tzinfo=UTC)
 TZ = timezone(timedelta(hours=5))  # 12:00 UTC reads as 17:00 here
@@ -159,6 +159,15 @@ def test_subagents_section() -> None:
     assert subs["research"]["model"] == "Claude Sonnet 4.5" and subs["research"]["cost"] == "subscription"
     assert subs["research"]["label"] == "Research"
     assert subs["graphics"]["model"] == "uses the profile art"
+
+
+def test_the_area_lists_the_pools_that_exist() -> None:
+    # Add a subagent needs every pool by name, also one that is empty or bound to nothing
+    pools = {"pools": [*_pools()["pools"], {"name": "role-spare", "description": "", "members": 0,
+                                            "consumers": [], "models": []}]}  # fmt: skip
+    assert _area(pools=pools)["pool_names"] == ["role-research", "role-spare"]
+    failed = _area(pools=SignalboxError("x"))
+    assert failed["pool_names"] is None and T["note_pools"] in failed["notes"]
 
 
 def test_rules_blocked_by_in_words() -> None:

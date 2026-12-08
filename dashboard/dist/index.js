@@ -119,10 +119,25 @@
     var anyway = items.some(function (x) { return x.check.next === "apply anyway"; });
     return { none: none, anyway: anyway };
   }
+  // How serious a check's answer is: the highest finding's rank (info 0 ... critical 3), -1 for nothing; what
+  // the answer asks for (Apply anyway, no apply) counts too.
+  var SEVERITY_RANK = { info: 0, warning: 1, high: 2, critical: 3 };
+  function checkRank(c) {
+    var rank = -1;
+    ((c && c.findings) || []).forEach(function (f) {
+      var r = SEVERITY_RANK[f && f.severity];
+      if (r !== undefined && r > rank) rank = r;
+    });
+    if (c && c.next === "none") rank = Math.max(rank, 3);
+    if (c && c.next === "apply anyway") rank = Math.max(rank, 2);
+    return rank;
+  }
   // Applies the checked items in order; `done` collects each applied change record. With `recheck`, every step
   // after the first is checked again just before it is applied: an ordered set (add a pool, then a model to
   // it) changes what the later steps find, and the core refuses a check whose findings have moved. A fresh
-  // check is applied only within what the person consented to (Apply, or Apply anyway with a reason).
+  // check is applied only when it is no more serious than what the person saw for that same step (ADR-0019:
+  // consent covers what was shown). Otherwise the set stops before that step with `escalated`, `step` and the
+  // fresh check (`fresh`), so the page can show it and ask for a new Apply.
   function applySteps(items, why, done, recheck) {
     var chain = Promise.resolve();
     items.forEach(function (x, i) {
@@ -130,6 +145,14 @@
         var fresh = recheck && i > 0 ? api("/change/check", "POST", { op: x.op, args: x.args }) : Promise.resolve(x.check);
         return fresh.then(function (c) {
           c = c || {};
+          if (recheck && i > 0 && checkRank(c) > checkRank(x.check)) {
+            var raised = new Error("");
+            raised.status = 400;
+            raised.step = i;
+            raised.escalated = true;
+            raised.fresh = c;
+            throw raised;
+          }
           if (c.next === "none" || (c.next === "apply anyway" && !why)) {
             var stop = new Error((c.findings || []).filter(function (f) { return f.severity === "critical" || f.severity === "high"; })
               .map(function (f) { return String(f.message || ""); }).join(" "));
@@ -1173,10 +1196,58 @@
   // Command text never reaches the page: a message from the core that holds any is replaced by the page's own.
   var COMMAND_TEXT = /hermes |signalbox |\/signalbox|--|llm\.paid|llm\.free|\[api\]/;
   var ACTION_WORDS = /\b(pin|budget|rule_add)\b/i;
+  // Internal names in core text: a quoted identifier, a pool, a role pool, a consumer, a raw provider/model id.
+  var INTERNAL_TEXT = /\x27[^\x27\s]+\x27|\x22[^\x22\s]+\x22|\bpool\b|role-|subagent:|[A-Za-z0-9][\w.-]*\/[\w.:@+-]*\w/i;
+  var STALE_TEXT = /changed since it was checked/;
+  var EXPIRED_TEXT = /no check .* is open/;
+  var STALE = "Something changed since this was checked. Check it again.";
+  var EXPIRED = "This check has run out. Check the change again.";
+  var NOTED = "The check noted something about this step.";
+  var RECHECKED = "Checked again just before it was applied, this step found more than was shown. Look at what it " +
+    "found, then apply again. The steps already applied stay as they are; Undo puts each back.";
+  // What each finding means, by its code (hermes_signalbox.changes, and the router's and resources' checks), so
+  // the page says it in its own words; a code it does not know falls back to the core's text when that is plain.
+  var FINDING_WORDS = {
+    paid: "Paid models cost money. With this change they are allowed, up to your daily limit.",
+    paid_inactive: "Nothing is paid for yet: paid models also need to be allowed and a daily limit above $0.",
+    limit_removed: "With no daily limit, paid models are used only as far as the older paid settings allow.",
+    cooldown_cleared: "The model is tried again at once. If it fails again, it is left alone again.",
+    pool_empty: "No switched-on model is left for this job, so Hermes chooses its model until one is added.",
+    switched_off: "This model is switched off; it is used only after you switch it on.",
+    unbound: "Signalbox stops choosing the model for this job; Hermes chooses instead.",
+    in_use: "This model is still in use. It can come off your list once everything that uses it has another model.",
+    no_undo: "This step can't be undone from here.",
+    check_failed: "Signalbox couldn't check this step. Apply it anyway only if you know what it changes.",
+    unchecked: "This step isn't checked before it is applied, and it can't be undone from here.",
+    not_requested: "This permission can't be given: the part of Signalbox that would get it doesn't ask for it.",
+    policy_denied: "This permission can't be given on this computer.",
+    allows: "This gives the permission this step names.",
+    any_program: "This lets a part of Signalbox run any program as you.",
+    needed_by: "Something else that is running needs this. Apply it anyway only with a reason.",
+    needs: "This needs another part of Signalbox that isn't running.",
+    restarts: "The part of Signalbox this belongs to restarts to use the new value.",
+    next_start: "The new value applies the next time it starts.",
+    sensitive: "This setting can't be changed here.",
+    cannot_work: "After this change, a part of Signalbox can't do its work. Undo it, or fix what it needs.",
+    stops: "This stops a part of Signalbox that can't run without what is taken away.",
+    start_effect: "Starting it makes its work active.",
+    stop_effect: "Stopping it ends its work until it starts again.",
+    removed: "This deletes its data and can't be undone.",
+    removed_kept: "This removes it but keeps its data; it can't be undone from here."
+  };
 
   function plainText(text, fallback) {
     var t = String(text || "").trim();
-    return !t || COMMAND_TEXT.test(t) || ACTION_WORDS.test(t) ? fallback : t;
+    if (!t) return fallback;
+    if (STALE_TEXT.test(t)) return STALE;
+    if (EXPIRED_TEXT.test(t)) return EXPIRED;
+    return COMMAND_TEXT.test(t) || ACTION_WORDS.test(t) || INTERNAL_TEXT.test(t) ? fallback : t;
+  }
+  function findingText(x) {
+    x = x || {};
+    var code = String(x.code || "");
+    if (Object.prototype.hasOwnProperty.call(FINDING_WORDS, code)) return FINDING_WORDS[code];
+    return plainText(String(x.message || "") + (x.fix ? " " + String(x.fix) : ""), NOTED);
   }
   function plainError(e, fallback) {
     var f = failure(e);
@@ -1356,74 +1427,111 @@
   function ModelsArea(props) {
     var tab = useState("models");
     var st = useLoad("/models", props.tick, props.settled);
-    var flow = useState(null); // the change set on screen: { title, steps, items, error, done, why, busy }
+    // The change set on screen: { title, steps, items, error, done, why, busy, token, from, applied, notice }.
+    // `from` is the first step still to apply after a set stopped on a fresh finding; `applied` holds the change
+    // records of the steps before it.
+    var flow = useState(null);
     var seen = useState(readSeen()); // the strip state last looked at
+    // Set at once, not on the next render: the change set whose answers count (`flow`, from its token) and
+    // whether an apply is on its way (`applying`), so a late answer or a second click does nothing.
+    var lock = React.useRef({ flow: 0, applying: false });
     var area = st.data || {};
     var name = namer(area);
+    function live(f) { return (f.token || 0) === lock.current.flow; }
 
     function start(title, steps) {
-      var f = { title: title, items: null, error: "", done: null, why: "", busy: false,
+      var f = { title: title, items: null, error: "", done: null, why: "", busy: false, token: ++lock.current.flow,
         steps: steps.map(function (s, i) { return { key: String(i), op: s.op, args: s.args, label: describeStep(s, name) }; }) };
       flow[1](f);
-      checkSteps(f.steps).then(function (items) { flow[1](Object.assign({}, f, { items: items })); },
-        function (e) { flow[1](Object.assign({}, f, { error: plainError(e, "This change couldn't be checked. Try again.") })); });
+      checkSteps(f.steps).then(function (items) { if (live(f)) flow[1](Object.assign({}, f, { items: items })); },
+        function (e) { if (live(f)) flow[1](Object.assign({}, f, { error: plainError(e, "This change couldn't be checked. Try again.") })); });
+    }
+    function close() {
+      lock.current.flow++;
+      flow[1](null);
     }
     function apply() {
       var f = flow[0];
-      if (!f || !f.items || f.busy) return;
-      var v = verdict(f);
+      if (!f || !f.items || f.busy || lock.current.applying) return;
+      var from = f.from || 0;
+      var rest = f.items.slice(from);
+      var v = verdict({ items: rest });
       var why = String(f.why || "").trim();
       if (v.none || (v.anyway && why.length < 5)) return;
+      var applied = (f.applied || []).slice();
       var done = [];
-      flow[1](Object.assign({}, f, { busy: true }));
-      applySteps(f.items, why, done, true).then(function () {
-        flow[1](Object.assign({}, f, { busy: false, done: done, error: "" }));
+      lock.current.applying = true;
+      flow[1](Object.assign({}, f, { busy: true, error: "" }));
+      applySteps(rest, why, done, true).then(function () {
+        lock.current.applying = false;
+        if (live(f)) flow[1](Object.assign({}, f, { busy: false, done: applied.concat(done), error: "", notice: "" }));
         props.refresh();
       }, function (e) {
-        flow[1](Object.assign({}, f, { busy: false, done: done, error: plainError(e, "This change wasn't applied.") }));
+        lock.current.applying = false;
         if (done.length) props.refresh();
+        if (!live(f)) return;
+        if (e && e.escalated) {
+          // a step found more than the person saw: show what it found and wait for a new Apply
+          var at = from + e.step;
+          var items = f.items.slice();
+          items[at] = Object.assign({}, items[at], { check: e.fresh });
+          flow[1](Object.assign({}, f, { busy: false, items: items, from: at, applied: applied.concat(done), error: "",
+            why: e.fresh.next === "apply anyway" ? "" : f.why, notice: RECHECKED }));
+          return;
+        }
+        flow[1](Object.assign({}, f, { busy: false, done: applied.concat(done), error: plainError(e, "This change wasn't applied.") }));
       });
     }
     function undo(i) {
       var f = flow[0];
-      var ch = f && f.done && f.done[i];
+      var key = f && f.done ? "done" : "applied";
+      var ch = f && f[key] && f[key][i];
       if (!ch) return;
       undoOne(ch.id).then(function () {
-        var list = f.done.slice();
+        var list = f[key].slice();
         list[i] = Object.assign({}, ch, { undone: true, can_undo: false });
-        flow[1](Object.assign({}, f, { done: list }));
+        var next = Object.assign({}, f);
+        next[key] = list;
+        if (live(f)) flow[1](next);
         props.refresh();
-      }, function (e) { flow[1](Object.assign({}, f, { error: plainError(e, "That step couldn't be undone.") })); });
+      }, function (e) { if (live(f)) flow[1](Object.assign({}, f, { error: plainError(e, "That step couldn't be undone.") })); });
+    }
+    function appliedList(f, list) {
+      return h("ul", null, list.map(function (ch, i) {
+        return h("li", { key: ch.id || i }, f.steps[i] ? f.steps[i].label : "A change to your models", ch.undone ? " (undone) " : " ",
+          ch.can_undo ? h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "models-undo-" + i,
+            onClick: function () { undo(i); } }, "Undo") : null);
+      }));
     }
 
     function changePanel() {
       var f = flow[0];
       if (!f) return null;
-      var v = f.items ? verdict(f) : { none: false, anyway: false };
+      var from = f.from || 0;
+      var applied = f.applied || [];
+      var v = f.items ? verdict({ items: f.items.slice(from) }) : { none: false, anyway: false };
       var why = String(f.why || "");
-      var close = h("button", { type: "button", className: "sy-button", "data-sy": "models-cancel", onClick: function () { flow[1](null); } },
+      var closeButton = h("button", { type: "button", className: "sy-button", "data-sy": "models-cancel", onClick: close },
         f.done ? "Close" : "Cancel");
       if (f.done) {
         return h("div", { className: "sy-models-change", role: "group", "aria-label": f.title, "data-sy": "models-change" },
           h("h3", null, f.title),
           h("p", { role: "status", className: "sy-summary" }, f.error ? "It stopped before the end. These steps were applied:" : "Applied."),
-          f.done.length ? h("ul", null, f.done.map(function (ch, i) {
-            return h("li", { key: ch.id || i }, f.steps[i] ? f.steps[i].label : "A change to your models", ch.undone ? " (undone) " : " ",
-              ch.can_undo ? h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "models-undo-" + i,
-                onClick: function () { undo(i); } }, "Undo") : null);
-          })) : null,
+          f.done.length ? appliedList(f, f.done) : null,
           f.error ? h("p", { role: "alert", className: "sy-error", "data-sy": "models-change-error" }, f.error) : null,
-          h("div", { className: "sy-bar" }, close));
+          h("div", { className: "sy-bar" }, closeButton));
       }
       return h("div", { className: "sy-models-change", role: "group", "aria-label": f.title, "data-sy": "models-change" },
         h("h3", null, f.title),
-        h("ol", null, f.steps.map(function (s, i) {
-          var it = f.items && f.items[i];
+        applied.length ? h("div", { "data-sy": "models-applied" },
+          h("p", { className: "sy-summary" }, "Already applied:"), appliedList(f, applied)) : null,
+        f.notice ? h("p", { role: "alert", className: "sy-reason", "data-sy": "models-recheck-note" }, f.notice) : null,
+        h("ol", { start: from + 1 }, f.steps.slice(from).map(function (s, k) {
+          var it = f.items && f.items[from + k];
           var found = it ? (it.check.findings || []) : [];
           return h("li", { key: s.key }, s.label,
             !it ? null : found.length ? h("ul", null, found.map(function (x, j) {
-              return h("li", { key: j, className: "sy-sev-" + x.severity }, (SEVERITY_WORDS[x.severity] || "Note") + ": " +
-                plainText(String(x.message || "") + (x.fix ? " " + String(x.fix) : ""), "The check noted something about this step."));
+              return h("li", { key: j, className: "sy-sev-" + x.severity }, (SEVERITY_WORDS[x.severity] || "Note") + ": " + findingText(x));
             })) : h("span", { className: "sy-desc" }, "Nothing to note."));
         })),
         !f.items && !f.error ? h(Status, { text: "Checking…" }) : null,
@@ -1437,7 +1545,7 @@
           f.items && !v.none ? h("button", { type: "button", className: "sy-button", "data-sy": "models-apply",
             "aria-disabled": f.busy || (v.anyway && why.trim().length < 5) ? "true" : "false", onClick: apply },
             f.busy ? "Applying…" : v.anyway ? "Apply anyway" : "Apply") : null,
-          close));
+          closeButton));
     }
 
     var section = function () {
@@ -1713,7 +1821,10 @@
     var err = useState("");
     var subs = props.area.subagents || [];
     var models = (props.area.models || []).filter(function (m) { return m.state !== "disabled"; });
-    var pools = subs.filter(function (s) { return s.model_id; }).map(function (s) { return "role-" + s.name; }); // payload
+    // the pools that exist, by name (also an empty or unbound one); unknown when they couldn't be read, and then
+    // no subagent change is offered, since the page could not tell which pools to create
+    var known = Array.isArray(props.area.pool_names);
+    var pools = known ? props.area.pool_names : [];
     var research = subs.some(function (s) { return s.name === "research"; });
     function setForm(key, value) { var next = Object.assign({}, form[0]); next[key] = value; form[1](next); err[1](""); }
     function modelSelect(marker, value, onChange, skip) {
@@ -1753,13 +1864,15 @@
             h("td", null, String(s.purpose || "")),
             h("td", null, String(s.model || "")),
             h("td", null, String(s.cost || "")),
-            h("td", null, s.persona ? h("span", { className: "sy-desc" }, "Changed with projects, in the next release") : open ? h("span", { className: "sy-bar" },
+            h("td", null, s.persona ? h("span", { className: "sy-desc" }, "Changed with projects, in the next release") : !known ? null : open ? h("span", { className: "sy-bar" },
               modelSelect("change-model-" + s.name, choice[0], function (v) { choice[1](v); err[1](""); }, s.model_id),
               h("button", { type: "button", className: "sy-button", "data-sy": "change-apply-" + s.name, onClick: function () { change(s); } }, "Use this model"),
               h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "change-cancel-" + s.name, onClick: function () { changing[1](null); } }, "Cancel")) :
               h("button", { type: "button", className: "sy-button", "data-sy": "change-" + s.name, "aria-label": "Change the " + String(s.label || s.name) + " subagent's model",
                 onClick: function () { changing[1](s.name); choice[1](""); err[1](""); } }, "Change")));
         }))) : h("p", { className: "sy-empty" }, "No subagents yet."),
+      !known ? h("p", { role: "status", className: "sy-help", "data-sy": "subagents-unknown" },
+        "Subagents can't be added or changed until Signalbox can read which models they use. Refresh to try again.") :
       h("div", { className: "sy-add-model", role: "group", "aria-label": "Add a subagent", "data-sy": "subagent-add" },
         h("h3", null, "Add a subagent"),
         research ? null : h("p", { className: "sy-help", "data-sy": "research-offer" }, "A Research subagent is offered first: the deep work rule in When to switch hands research to it. ",
@@ -2032,6 +2145,7 @@
     safeUrl: safeUrl, hostOf: hostOf, rowModel: rowModel, sourceLinks: sourceLinks, formatWhen: formatWhen,
     failure: failure, fromAddress: fromAddress,
     addSubagent: addSubagent, changeSubagentModel: changeSubagentModel, setSpending: setSpending, replaceAndRemove: replaceAndRemove,
+    plainText: plainText, findingText: findingText,
     ModelsArea: ModelsArea,
     Modules: Modules, Inbox: Inbox, Report: Report, Page: Page, ModuleScreen: ModuleScreen, CoreScreen: CoreScreen,
   };

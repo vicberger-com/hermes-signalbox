@@ -186,7 +186,7 @@ def test_models_area_answers_200_with_the_views_keys_and_reads_every_input(
     fake.replies[("show", "router")] = {"granted": ["llm.paid", "llm.free"]}
     r = client.get(_BASE)
     assert r.status_code == 200
-    assert set(r.json()) == {"strip", "models", "subagents", "rules", "notes"}
+    assert set(r.json()) == {"strip", "models", "subagents", "pool_names", "rules", "notes"}
     actions = {(p["id"], p["action"]) for n, v, p in fake.calls if (n, v) == ("module", "action")}
     assert actions >= {
         ("resources", "listed"), ("router", "strip"), ("router", "spend"), ("meter", "quotas"),

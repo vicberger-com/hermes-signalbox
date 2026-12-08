@@ -469,6 +469,14 @@ def _rules(
     return {"quota": quota, "deep_work": deep, "failure": failure, "spending": spending}
 
 
+def _pool_names(pools: Any) -> list[str] | None:
+    """Every pool by name, also an empty or unbound one (a new subagent's pool may already exist); None when
+    the pools could not be read, so the page offers no subagent change it cannot build."""
+    if _failed(pools) or not isinstance(pools, Mapping):
+        return None
+    return sorted({str(p.get("name", "")) for p in pools.get("pools", []) if p.get("name")})
+
+
 def models_area(
     *,
     listed: Any,
@@ -514,6 +522,7 @@ def models_area(
         "strip": _strip_view(strip, names, _second_lines(running, names, now), now, tz),
         "models": models,
         "subagents": subagents,
+        "pool_names": _pool_names(pools),
         "rules": _rules(inputs, names, models, subagents, now, tz),
         "notes": notes,
     }

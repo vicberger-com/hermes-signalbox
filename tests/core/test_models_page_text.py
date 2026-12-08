@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sy_dashboard import INDEX, loaded, render
+from sy_dashboard import BASE, INDEX, loaded, render
 from sy_dashboard import by_marker as _by
 from sy_dashboard import find_all as _all
 from sy_dashboard import text_of as _text
@@ -435,3 +435,304 @@ def test_the_models_tab_of_the_page_writes_its_address() -> None:
         view="Page", state=["modules", 0, {"loading": False, "at": None}], clicks=[{"target": "tab-models"}]
     )
     assert out["clicks"][0]["addresses"][-1][1] == "/signalbox?profile=default#models"
+
+
+# --- fix round 1: consent on re-check, plain check messages, apply guards ---------------------------------
+
+CHECK, APPLY = f"{BASE}/change/check", f"{BASE}/change/apply"
+
+
+def _check(cid: str, nxt: str = "apply", *found: tuple[str, str, str]) -> dict[str, Any]:
+    return {
+        "check_id": cid * 16,
+        "next": nxt,
+        "findings": [{"severity": s, "code": c, "message": m, "fix": ""} for s, c, m in found],
+    }
+
+
+def _flow(*checks: dict[str, Any], **more: Any) -> dict[str, Any]:
+    built = models_changes.add_subagent("coding", "Writes code", FREE, set())
+    steps = [
+        {"key": str(i), "op": s["op"], "args": s["args"], "label": f"step {i}"} for i, s in enumerate(built)
+    ]
+    steps = steps[: len(checks)]
+    items = [dict(s, check=c) for s, c in zip(steps, checks, strict=True)]
+    flow = {
+        "title": "Add",
+        "steps": steps,
+        "items": items,
+        "error": "",
+        "done": None,
+        "why": "",
+        "busy": False,
+    }
+    flow.update(more)
+    return flow
+
+
+def _flows(click: dict[str, Any]) -> list[Any]:
+    """Every value the change set (ModelsArea's third state) was set to."""
+    return [v for i, v in click["sets"] if i == 2]
+
+
+HIGH = ("high", "check_failed", "x")
+
+
+def test_a_recheck_that_finds_more_than_was_seen_stops_and_asks_again() -> None:
+    # The reason was given for step 0's finding; step 1 was seen with nothing to note. Its fresh check now
+    # needs a reason of its own, so it is not applied with the old one (ADR-0019: consent to what was seen).
+    fresh = _check("2", "apply anyway", ("high", "needed_by", "Another part needs this running."))
+    flow = _flow(_check("0", "apply anyway", HIGH), _check("1"), why="a good reason")
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area()), flow],
+        clicks=[{"target": "models-apply"}],
+        replies={CHECK: fresh, APPLY: {"change": {"id": "a1", "can_undo": True}}},
+    )
+    click = out["clicks"][0]
+    assert _sent(click) == [
+        ("/change/apply", {"check_id": "0" * 16, "apply_anyway": True, "reason": "a good reason"}),
+        ("/change/check", {"op": flow["steps"][1]["op"], "args": flow["steps"][1]["args"]}),
+    ]
+    after = _flows(click)[-1]
+    assert after["from"] == 1 and after["items"][1]["check"] == fresh and after["why"] == ""
+    assert after["applied"] == [{"id": "a1", "can_undo": True}] and after["done"] is None
+    # the panel shows the fresh finding in its words, the applied step with Undo, and asks for a new reason
+    tree = render(view="ModelsArea", state=["models", loaded(_area()), after])["tree"]
+    panel = _by(tree, "models-change")
+    text = _text(panel)
+    assert "Needs your reason" in text and "step 1" in text
+    assert _by(panel, "models-recheck-note") and _text(_by(panel, "models-undo-0")) == "Undo"
+    assert _by(panel, "models-reason")["props"]["value"] == ""
+    assert _text(_by(panel, "models-apply")) == "Apply anyway"
+    assert _by(panel, "models-apply")["props"]["aria-disabled"] == "true"
+    _plain_rendered(tree)
+
+
+def test_a_recheck_that_turns_critical_leaves_no_apply() -> None:
+    fresh = _check("2", "none", ("critical", "policy_denied", "no"))
+    flow = _flow(_check("0"), _check("1", "apply", ("warning", "pool_empty", "Pool role-coding is empty")))
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area()), flow],
+        clicks=[{"target": "models-apply"}],
+        replies={CHECK: fresh, APPLY: {"change": {"id": "a1"}}},
+    )
+    after = _flows(out["clicks"][0])[-1]
+    assert [u for u, _ in _sent(out["clicks"][0])] == ["/change/apply", "/change/check"]
+    tree = render(view="ModelsArea", state=["models", loaded(_area()), after])["tree"]
+    assert not _all(tree, lambda n: n["props"].get("data-sy") == "models-apply")
+    assert "Stops this change" in _text(_by(tree, "models-change"))
+
+
+def test_a_recheck_at_or_below_what_was_seen_applies_within_the_consent() -> None:
+    # bind's pool_empty warning goes away once pool_add has run: lower than seen, applied as before
+    lower = render(
+        view="ModelsArea",
+        clicks=[{"target": "models-apply"}],
+        state=[
+            "models",
+            loaded(_area()),
+            _flow(_check("0"), _check("1", "apply", ("warning", "pool_empty", "e"))),
+        ],
+        replies={CHECK: _check("2"), APPLY: {"change": {"id": "a"}}},
+    )
+    assert _sent(lower["clicks"][0])[-1] == ("/change/apply", {"check_id": "2" * 16})
+    assert _flows(lower["clicks"][0])[-1]["done"] == [{"id": "a"}, {"id": "a"}]
+    # the same high finding the person saw and gave the reason for: applied with that reason
+    same = render(
+        view="ModelsArea",
+        clicks=[{"target": "models-apply"}],
+        state=[
+            "models",
+            loaded(_area()),
+            _flow(_check("0"), _check("1", "apply anyway", HIGH), why="known risk"),
+        ],
+        replies={CHECK: _check("2", "apply anyway", HIGH), APPLY: {"change": {"id": "a"}}},
+    )
+    assert _sent(same["clicks"][0])[-1] == (
+        "/change/apply",
+        {"check_id": "2" * 16, "apply_anyway": True, "reason": "known risk"},
+    )
+
+
+def test_apply_after_a_stop_goes_on_from_the_step_that_stopped() -> None:
+    flow = _flow(
+        _check("0"),
+        _check("2", "apply", ("warning", "pool_empty", "e")),
+        **{"from": 1, "applied": [{"id": "a1", "can_undo": True}]},
+    )
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area()), flow],
+        clicks=[{"target": "models-apply"}],
+        replies={APPLY: {"change": {"id": "a2"}}},
+    )
+    assert _sent(out["clicks"][0]) == [("/change/apply", {"check_id": "2" * 16})]
+    done = _flows(out["clicks"][0])[-1]["done"]
+    assert [d["id"] for d in done] == ["a1", "a2"]
+
+
+def test_a_double_click_on_apply_sends_one_request() -> None:
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area()), _flow(_check("0"))],
+        clicks=[{"target": "models-apply", "repeat": 2}],
+        replies={APPLY: {"change": {"id": "a"}}},
+    )
+    assert _sent(out["clicks"][0]) == [("/change/apply", {"check_id": "0" * 16})]
+
+
+def test_a_check_answered_after_cancel_is_dropped() -> None:
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area()), _flow(_check("0"))],
+        clicks=[{"target": "primary-" + FREE}, {"target": "models-cancel"}],
+        delays={CHECK: 30},
+        replies={CHECK: _check("9")},
+        wait=80,
+    )
+    assert _flows(out["clicks"][1]) == [None]
+    assert [v for i, v in out["later"]["sets"] if i == 2] == []
+
+
+def test_only_the_newest_change_takes_its_check() -> None:
+    out = render(
+        view="ModelsArea",
+        state=["models", loaded(_area())],
+        clicks=[{"target": "strip-back_now"}, {"target": "strip-keep"}],
+        delays={CHECK: 30},
+        replies={CHECK: _check("9")},
+        wait=80,
+    )
+    taken = [v for i, v in out["later"]["sets"] if i == 2]
+    assert len(taken) == 1 and taken[0]["items"][0]["args"]["action"] == "keep"
+
+
+FALLBACK = "The check noted something about this step."
+
+
+def test_findings_are_shown_in_the_page_words_by_code() -> None:
+    flow = _flow(
+        _check(
+            "0",
+            "apply",
+            ("warning", "paid", "Paid models may now be used, up to $5.00 a day. They cost money."),
+        ),
+        _check("1", "apply", ("warning", "pool_empty", "Pool role-coding has no model switched on, so ...")),
+        _check("2", "apply", ("info", "zzz_new", "Plain words from a check.")),
+        _check("3", "apply", ("info", "zzz_new", "Add x/y to pool role-coding.")),
+    )
+    tree = render(view="ModelsArea", state=["models", loaded(_area()), flow])["tree"]
+    text = _text(_by(tree, "models-change"))
+    assert "Paid models cost money" in text and "up to your daily limit" in text
+    assert "role-coding" not in text and "pool" not in text.lower().replace("spool", "")
+    assert "Plain words from a check." in text and FALLBACK in text
+    _plain_rendered(tree)
+
+
+@pytest.mark.parametrize(
+    ("message", "want"),
+    [
+        ("Add x/y to pool role-coding.", "F"),
+        ("pool 'role-coding' exists", "F"),
+        ("The subagent:coding consumer is bound.", "F"),
+        ("openrouter/qwen/qwen3-coder:free is switched off", "F"),
+        (
+            "Not applied: Make a the primary model. What it changes has changed since it was checked; "
+            "check it again.",
+            "Something changed since this was checked. Check it again.",
+        ),
+        (
+            "no check '0123456789abcdef' is open (each check is used once, for 15 minutes); check the change "
+            "again",
+            "This check has run out. Check the change again.",
+        ),
+        ("It can't be used right now.", "It can't be used right now."),
+    ],
+)
+def test_core_text_with_internal_names_falls_back(message: str, want: str) -> None:
+    [got] = render(view="Modules", state=[], calls=[["plainText", [message, "F"]]])["results"]
+    assert got == {"value": want}
+
+
+def test_every_known_finding_code_has_page_words() -> None:
+    codes = [
+        "paid",
+        "paid_inactive",
+        "limit_removed",
+        "cooldown_cleared",
+        "pool_empty",
+        "switched_off",
+        "unbound",
+        "in_use",
+        "no_undo",
+        "check_failed",
+        "unchecked",
+        "not_requested",
+        "policy_denied",
+        "allows",
+        "any_program",
+        "needed_by",
+        "needs",
+        "restarts",
+        "next_start",
+        "sensitive",
+        "cannot_work",
+        "stops",
+        "start_effect",
+        "stop_effect",
+        "removed",
+        "removed_kept",
+    ]
+    calls = [
+        ["findingText", [{"code": c, "severity": "info", "message": "pool x", "fix": ""}]] for c in codes
+    ]
+    out = render(view="Modules", state=[], calls=calls)["results"]
+    for code, got in zip(codes, out, strict=True):
+        assert got["value"] and got["value"] != FALLBACK, code
+        _assert_plain(got["value"])
+
+
+def _pooled(**pools: list[str]) -> dict[str, Any]:
+    roles = {"roles": [{"name": "coding", "description": "Writes code"}]}
+    listed = [
+        {
+            "name": f"role-{n}",
+            "consumers": [f"subagent:{n}"] if n == "coding" else [],
+            "models": [{"id": m} for m in ids],
+        }
+        for n, ids in pools.items()
+    ]
+    return _area(roles=roles, running={"runs": []}, pools={"pools": listed})
+
+
+def test_add_a_subagent_uses_the_pools_that_exist() -> None:
+    area = _pooled(coding=[], review=[])
+    assert area["pool_names"] == ["role-coding", "role-review"]
+    form = {"name": "review", "purpose": "Reviews code", "model": FREE}
+    out = render(
+        view="ModelsArea",
+        state=["subagents", loaded(area), None, "", None, "", form, ""],
+        clicks=[{"target": "subagent-submit"}],
+    )
+    want = models_changes.add_subagent("review", "Reviews code", FREE, {"role-coding", "role-review"})
+    assert _sent(out["clicks"][0]) == [("/change/check", s) for s in want]
+    # the Coding subagent has a pool but no model: Change gives it one without creating the pool again
+    out = render(
+        view="ModelsArea",
+        state=["subagents", loaded(area), None, "", "coding", FREE],
+        clicks=[{"target": "change-apply-coding"}],
+    )
+    want = models_changes.add_subagent("coding", "Writes code", FREE, {"role-coding"})[:-1]
+    assert _sent(out["clicks"][0]) == [("/change/check", s) for s in want]
+
+
+def test_subagents_cannot_be_changed_when_the_pools_are_not_known() -> None:
+    area = _area(pools=Exception())
+    tree = render(view="ModelsArea", state=["subagents", loaded(area)])["tree"]
+    assert not _all(
+        tree, lambda n: str(n["props"].get("data-sy", "")).startswith(("change-", "subagent-submit"))
+    )
+    assert _by(tree, "subagents-unknown")
+    _plain_rendered(tree)

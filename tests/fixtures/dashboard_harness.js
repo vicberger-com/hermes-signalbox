@@ -27,6 +27,8 @@ const React = {
     return [value, (next) => { setCalls.push([index, next]); }];
   },
   useEffect() {},
+  // a ref lives as long as the one render: clicks on that render share it, as they would share a real ref
+  useRef(initial) { return { current: initial }; },
 };
 const registered = {};
 // A failure is a message (a refusal: status 400) or {message, status}: the host's fetchJSON error carries the
@@ -36,12 +38,23 @@ function failed(spec) {
   error.status = typeof spec === "string" ? 400 : spec.status;
   return error;
 }
+// scenario.replies: a URL's answer, or a list of answers given in turn (the last one repeats)
+const replyCount = {};
+function reply(url) {
+  const given = (scenario.replies || {})[url];
+  if (!Array.isArray(given)) return given || {};
+  const n = replyCount[url] = (replyCount[url] || 0) + 1;
+  return given[Math.min(n, given.length) - 1] || {};
+}
 const SDK = {
   React,
   fetchJSON(url, options) {
     fetches.push([url, options || null]);
     const failure = (scenario.failures || {})[url];
-    return failure ? Promise.reject(failed(failure)) : Promise.resolve((scenario.replies || {})[url] || {});
+    const answer = failure ? Promise.reject(failed(failure)) : Promise.resolve(reply(url));
+    // scenario.delays: a URL whose answer arrives this many milliseconds later (an answer still on its way)
+    const delay = (scenario.delays || {})[url];
+    return delay ? new Promise((done) => setTimeout(done, delay)).then(() => answer) : answer;
   },
 };
 if (scenario.hostConfirm) {
@@ -127,7 +140,10 @@ async function main() {
     const hits = find(tree, (n) => n.props && n.props["data-sy"] === click.target, []);
     if (!hits.length) { out.clicks.push({ target: click.target, missing: true }); continue; }
     const handler = hits[0].handlers[click.event || "onClick"];
-    if (typeof handler === "function") handler(click.arg === undefined ? {} : click.arg);
+    // click.repeat: the same handler run again at once (a double click before the page re-renders)
+    for (let n = 0; n < (click.repeat || 1); n++) {
+      if (typeof handler === "function") handler(click.arg === undefined ? {} : click.arg);
+    }
     await new Promise((done) => setTimeout(done, 5)); // let the request's promise settle
     out.clicks.push({
       target: click.target,
@@ -136,6 +152,12 @@ async function main() {
       addresses: addresses.slice(before[2]),
       copied: copied.slice(before[3]),
     });
+  }
+  if (scenario.wait) {
+    // what happens after the clicks, while answers still on their way arrive (scenario.delays)
+    const before = [fetches.length, setCalls.length];
+    await new Promise((done) => setTimeout(done, scenario.wait));
+    out.later = { fetches: fetches.slice(before[0]), sets: setCalls.slice(before[1]) };
   }
   process.stdout.write(JSON.stringify(out));
 }
