@@ -37,6 +37,7 @@ T: dict[str, str] = {
     "strip_failing_now": "{primary} failing, on {current}",
     "strip_limit": "{provider} subscription limit reached, on {current} for now",
     "strip_paid": "{primary} is a paid model and paid use isn't allowed now, on {current}",
+    "strip_not_suited": "{primary} can't take this kind of request, on {current}",
     "strip_other": "on {current}",
     "subagent_line": "{role} working on {model} · {for_}",
     "subagent_title": "{role} subagent",
@@ -88,6 +89,7 @@ T: dict[str, str] = {
     "hist_failing": "{from_} failing",
     "hist_kept": "kept by you",
     "hist_paid": "{from_} is paid and paid use wasn't allowed",
+    "hist_not_suited": "{from_} can't take this kind of request",
     "hist_router": "chosen by the router",
     "hist_subagent": "chosen for the {role} subagent",
     "hist_you": "made by you",
@@ -282,6 +284,8 @@ def _strip_view(
         sentence = T["strip_limit"].format(**ctx)
     elif code == "paid_not_allowed":
         sentence = T["strip_paid"].format(**ctx)
+    elif code == "not_suited":  # one request the primary can't take; the next goes back by itself
+        sentence, actions = T["strip_not_suited"].format(**ctx), []
     else:
         sentence = T["strip_other"].format(**ctx)
     out.update(light=light, sentence=sentence, primary=primary, current=current, code=code,
@@ -590,7 +594,8 @@ def _why(code: str, consumer: str, from_: str) -> str:
         return T["hist_subagent"].format(role=_cap(consumer.removeprefix("subagent:")))
     table = {"in_use": "hist_back", "quota": "hist_quota", "limit_reached": "hist_limit",
              "failing": "hist_failing",
-             "kept": "hist_kept", "paid_not_allowed": "hist_paid"}  # fmt: skip
+             "kept": "hist_kept", "paid_not_allowed": "hist_paid",
+             "not_suited": "hist_not_suited"}  # fmt: skip
     return T[table[code]].format(from_=from_) if code in table else T["hist_router"]
 
 

@@ -315,6 +315,7 @@ def _all_texts() -> list[str]:
         _area(strip=_strip("failing", DEEPSEEK, "2026-12-07T11:31:00Z")),
         _area(strip=_strip("limit_reached", DEEPSEEK, "2026-12-07T12:30:00Z", primary=SONNET)),
         _area(strip=_strip("paid_not_allowed", DEEPSEEK)),
+        _area(strip=_strip("not_suited", DEEPSEEK)),
         _area(strip=_strip("no_primary", "")),
         _area(spend=SignalboxError(API_OFF), quotas=SignalboxError(API_OFF)),
         _area(spend=_spend(cents_per_day=0), router=_router(spend_limit={"cents_per_day": 0})),
@@ -330,7 +331,7 @@ def _all_texts() -> list[str]:
         "can_undo": True,
         "undone": False,
     }
-    codes = ("", "quota", "kept", "failing", "limit_reached", "paid_not_allowed", "in_use")
+    codes = ("", "quota", "kept", "failing", "limit_reached", "paid_not_allowed", "in_use", "not_suited")
     sw = {"switches": [{"at": "2026-12-07T10:00:00Z", "consumer": c, "from": FLASH, "to": DEEPSEEK, "code": k}
                        for c in ("main", "subagent:research") for k in codes], "from": ""}  # fmt: skip
     err = SignalboxError(API_OFF)
@@ -438,3 +439,18 @@ def test_a_limit_without_the_paid_grant_says_paid_is_not_allowed_yet() -> None:
 def test_the_spending_help_says_the_conversation_pauses_rather_than_paying() -> None:
     assert PAUSES in _area()["rules"]["spending"]["help"]
     assert PAUSES in _area(spend=_spend(after="ask"))["rules"]["spending"]["help"]
+
+
+def test_f1_not_suited_says_the_primary_could_not_take_the_request() -> None:
+    strip = _area(strip=_strip("not_suited", DEEPSEEK))["strip"]
+    assert strip["sentence"] == "Gemini 2.5 Flash can't take this kind of request, on DeepSeek V3 (free)"
+    assert strip["light"] == "amber" and strip["actions"] == []
+    assert "failing" not in strip["sentence"]
+    assert _row(_area(strip=_strip("not_suited", DEEPSEEK)), FLASH)["light"] == "green"  # no cool-down
+    sw = {"switches": [{"at": "2026-12-07T10:00:00Z", "consumer": "main", "from": FLASH, "to": DEEPSEEK,
+                        "code": "not_suited"}], "from": ""}  # fmt: skip
+    [row] = models_history(history=sw, changes={"changes": []}, period="24h", now=NOW, tz=TZ,
+                           listed=_listed())["rows"]  # fmt: skip
+    assert row["why"] == "Gemini 2.5 Flash can't take this kind of request"
+    other = _area(strip=_strip("other", DEEPSEEK))["strip"]
+    assert other["sentence"] == "on DeepSeek V3 (free)"

@@ -57,6 +57,13 @@ _NOT_PAID = frozenset({"free", "self-hosted", "subscribed"})  # every other clas
 SPEND_SOFT_SECONDS = 10.0  # a total this old is refreshed off the request path, before it expires
 SPEND_FAILURE_SECONDS = 5.0  # how long a failed read stays "unknown" before the next try
 GATE_READ_SECONDS = 1.0  # the turn gate's own spend read: well inside the bridge's 2 s gate timeout (N-2)
+# Final review F1: why a pinned model was passed over for one request, as the decision's reason carries it
+# ("...; pinned <id> <why>"). These reasons belong to that request, not to the model: a detour, not a switch.
+_PIN_NOTE = re.compile(r"; pinned (\S+) ([^;]+)")
+_NOT_SUITED = frozenset(
+    {"no tool calling", "no image input", "context too small", "no known price", "not reachable",
+     "unknown cost class"}
+)  # fmt: skip
 
 
 def _day(ts: float) -> str:
@@ -75,6 +82,12 @@ _int_setting = partial(int_setting, "router")
 def _is_quota_wait(reason: Any) -> bool:
     """A cool-down that belongs to the quota rule: a used-up quota, or a subscription's reached limit."""
     return str(reason).startswith("quota") or str(reason) == "limit reached"
+
+
+def _detour(reason: str) -> bool:
+    """The decision passed over its pinned model only because that model could not take this request."""
+    found = _PIN_NOTE.search(reason)
+    return found is not None and found.group(2) in _NOT_SUITED
 
 
 def _unregistered(provider: str, model: str) -> Candidate:
@@ -534,7 +547,7 @@ class RouterModule(StateTables):
         row = (key, at, who, need.tier, need.tokens, chosen_id, cost, reason)
         self._q(f"INSERT INTO {t} VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)  # nosec B608
         if chosen is not None:
-            self._note_choice(who, before, chosen, need, key, at)
+            self._note_choice(who, before, chosen, need, key, at, reason)
         # H1 C-14: count once, then keep a running estimate; prune in one statement when PRUNE_SLACK over.
         # Other processes may add rows too, so a prune recounts.
         if self._decisions is None:
@@ -551,37 +564,41 @@ class RouterModule(StateTables):
             self._decisions = min(count, KEEP_DECISIONS)
 
     def _previous_choice(self, consumer: str) -> str:
-        """The model this consumer was last given ('' when it never was). Remembered in memory; after a
-        restart read once from the decision log, which keeps at least the newest choice."""
+        """The model this consumer was last given ('' when it never was), a one-request detour not counted.
+        Remembered in memory; after a restart read once from the decision log, which keeps the newest choices."""
         found = self._last.get(consumer)
         if found is None:
             rows = self._q(
-                f"SELECT chosen FROM {self._t('decisions')} WHERE consumer = ? AND chosen != '' "  # nosec B608
-                "ORDER BY id DESC LIMIT 1",
+                f"SELECT chosen, reason FROM {self._t('decisions')} "  # nosec B608
+                "WHERE consumer = ? AND chosen != '' ORDER BY id DESC LIMIT 50",
                 (consumer,),
             )
-            found = str(rows[0][0]) if rows else ""
+            found = next((str(r[0]) for r in rows if not _detour(str(r[1]))), "")
         return found
 
     def _note_choice(
-        self, consumer: str, before: str, chosen: Candidate, need: Need, key: str, at: str
+        self, consumer: str, before: str, chosen: Candidate, need: Need, key: str, at: str, reason: str = ""
     ) -> None:
         """Keep the switch log: a row only when this consumer's model differs from the one it had before. The
-        log is separate from the decisions, which are pruned within minutes of busy use."""
-        if len(self._last) >= 200 and consumer not in self._last:
-            self._last.clear()  # bounded; the next choice reads its previous one from the decision log
-        self._last[consumer] = chosen.id
+        log is separate from the decisions, which are pruned within minutes of busy use. A one-request detour
+        (the pinned model could not take this request) is no switch: neither it nor the way back is logged,
+        and the model it had before stays its previous one (final review F1)."""
         if self._history_from is None:
             stored = self._kv("history_from")
             if stored is None:
                 stored = at
                 self._kv_set("history_from", stored)
             self._history_from = stored
+        if _detour(reason):
+            return
+        if len(self._last) >= 200 and consumer not in self._last:
+            self._last.clear()  # bounded; the next choice reads its previous one from the decision log
+        self._last[consumer] = chosen.id
         if not before or before == chosen.id:
             return
         code = ""
         if consumer == "main":  # the primary belongs to the main session only
-            code = self._why(self._kv("primary") or "", chosen.id, need.tier)[0]
+            code = self._why(self._kv("primary") or "", chosen.id, need.tier, reason)[0]
         t = self._t("switches")
         row = (key, at, consumer, before, chosen.id, code, chosen.cost_class)
         self._q(f"INSERT INTO {t} VALUES (?, ?, ?, ?, ?, ?, ?)", row)  # nosec B608
@@ -594,10 +611,12 @@ class RouterModule(StateTables):
             self._q(f"DELETE FROM {t} WHERE id IN (SELECT id FROM {t} ORDER BY id LIMIT ?)", (excess,))  # nosec B608
             self._switch_rows = KEEP_SWITCHES
 
-    def _why(self, primary: str, current: str, tier: str = "T1") -> tuple[str, str]:
+    def _why(self, primary: str, current: str, tier: str = "T1", reason: str = "") -> tuple[str, str]:
         """(strip code, end of its cause or "") for ``current`` against the primary. The order:
         no primary; the primary in use; the model the operator kept; a quota; a subscription's reached limit;
-        a failure; paid not allowed. Nothing else explains it: the primary is still the one wanted."""
+        a failure; paid not allowed; then what the decision's ``reason`` says: the primary could not take that
+        request (``not_suited``), or it was cooling down or the turn ran out of attempts (``failing``). Else
+        ``other``: nothing known explains it."""
         if not primary:
             return "no_primary", ""
         if current == primary:
@@ -626,7 +645,17 @@ class RouterModule(StateTables):
         found = next((c for c in self._candidates(primary.split("/", 1)[0]) if c.id == primary), None)
         if found is not None and found.cost_class == "paid" and not self._paid_ok("main", tier):
             return "paid_not_allowed", ""
-        return ("in_use" if not current else "failing"), ""
+        if not current:
+            return "in_use", ""
+        note = _PIN_NOTE.search(reason)
+        if note is not None and note.group(1) == primary:
+            if note.group(2) in _NOT_SUITED:
+                return "not_suited", ""
+            if note.group(2) == "cooling down":
+                return "failing", ""
+        if reason.startswith("attempts exhausted"):
+            return "failing", ""
+        return "other", ""
 
     def _write_spend(self, day: str) -> None:
         spend = self._t("spend")
@@ -695,26 +724,36 @@ class RouterModule(StateTables):
     def choose(
         self, need: Need, provider: str, consumer: str | None = None, free_only: bool = False
     ) -> tuple[Candidate | None, str, dict[str, str]]:
+        chosen, reason, skipped, _ = self._choose(need, provider, consumer, free_only)
+        return chosen, reason, skipped
+
+    def _choose(
+        self, need: Need, provider: str, consumer: str | None = None, free_only: bool = False
+    ) -> tuple[Candidate | None, str, dict[str, str], str]:
+        """``choose``, plus why a pinned model was passed over ("pinned <id> <why>", or "")."""
         consumer = consumer or self.settings["consumer"]
         candidates = self._candidates(provider, consumer)
         cooling = self._effective_cooling(provider, candidates)
         paid_ok = not free_only and self._paid_ok(consumer, need.tier)
         priced_only = self._limit()[0] > 0  # under a dollar limit a paid model must have a known price
         pin = self._q(f"SELECT resource FROM {self._t('pins')} WHERE consumer = ?", (consumer,))  # nosec B608
+        passed_over = ""
         if pin:
             pinned = next((c for c in candidates if c.id == pin[0][0]), None)
             held = cooling
             if not self._switch("quota"):  # rule 1 off: a quota or limit cool-down does not move the primary
                 held = {k: v for k, v in cooling.items() if not _is_quota_wait(v)}
-            if (
-                pinned is not None
-                and unfit(pinned, need, cooling=held, paid_ok=paid_ok, priced_only=priced_only) is None
-            ):
-                return pinned, "pinned", {}  # pins obey paid gating too
+            if pinned is None:
+                passed_over = f"pinned {pin[0][0]} not reachable"
+            else:
+                why = unfit(pinned, need, cooling=held, paid_ok=paid_ok, priced_only=priced_only)
+                if why is None:
+                    return pinned, "pinned", {}, ""  # pins obey paid gating too
+                passed_over = f"pinned {pinned.id} {why}"
         usable, skipped = rank(candidates, need, cooling=cooling, paid_ok=paid_ok, priced_only=priced_only)
         if not usable:
-            return None, "no candidate", skipped
-        return usable[0], "free first" if usable[0].cost_class != "paid" else "paid rule", skipped
+            return None, "no candidate", skipped, passed_over
+        return usable[0], "free first" if usable[0].cost_class != "paid" else "paid rule", skipped, passed_over
 
     def route(self, request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
         provider = context.get("provider")
@@ -882,10 +921,13 @@ class RouterModule(StateTables):
     ) -> tuple[Candidate | None, Need, str]:
         need = need_for(request)
         exhausted = self._failures.get(turn, 0) >= self.settings["max_attempts"]
+        passed_over = ""
         if exhausted:
             chosen, reason = None, "attempts exhausted"
         else:
-            chosen, reason, _ = self.choose(need, provider, consumer, free_only)
+            chosen, reason, _, passed_over = self._choose(need, provider, consumer, free_only)
+        if passed_over:
+            reason = f"{reason}; {passed_over}"  # the strip and the switch log read why (final review F1)
         if chosen is None:
             # After repeated failures stay free-first (R1 review): a paid configured model that is allowed
             # must not take over while a free resource is still available.
@@ -1451,23 +1493,23 @@ class RouterModule(StateTables):
         self.ctx.audit("back", resource=primary)
         return {"primary": primary}
 
-    def _newest(self) -> tuple[str, str]:
-        """(model, size class) of the newest decision for the main session; empty when there is none."""
+    def _newest(self) -> tuple[str, str, str]:
+        """(model, size class, reason) of the newest decision for the main session; empty when there is none."""
         rows = self._q(
-            f"SELECT chosen, tier FROM {self._t('decisions')} WHERE consumer = 'main' "  # nosec B608
+            f"SELECT chosen, tier, reason FROM {self._t('decisions')} WHERE consumer = 'main' "  # nosec B608
             "ORDER BY id DESC LIMIT 1"
         )
-        return (str(rows[0][0]), str(rows[0][1])) if rows else ("", "T1")
+        return (str(rows[0][0]), str(rows[0][1]), str(rows[0][2])) if rows else ("", "T1", "")
 
     def strip(self) -> dict[str, Any]:
         """Read-only, for the status strip: the primary, the model in use, and a code for why they differ
         (sentences are the page's). ``since`` is when the model in use was switched to; ``until`` is when the
         cause ends, for a quota, a reached limit or a failure."""
         primary = self._kv("primary") or ""
-        current, tier = self._newest()
-        code, until = self._why(primary, current, tier)
+        current, tier, reason = self._newest()
+        code, until = self._why(primary, current, tier, reason)
         since = ""
-        if current:
+        if current and code != "not_suited":  # a one-request detour has no switch to date it (final review F1)
             rows = self._q(
                 f"SELECT at FROM {self._t('switches')} WHERE consumer = 'main' AND to_id = ? "  # nosec B608
                 "ORDER BY id DESC LIMIT 1",

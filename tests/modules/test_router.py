@@ -2230,3 +2230,65 @@ def test_l1_the_paid_grant_warning_describes_the_daily_limit(core: Core) -> None
         "as the paid rules and the daily paid request budget allow."
     )
     assert paid["fix"] == "Set a daily limit on the router before relying on it."
+
+
+# Final review F1: a primary that cannot take one request (no tool calling, no image input, too small a
+# context, a provider the router does not route) is "not suited", not "failing"; the one-request detour shows
+# on the strip only and leaves no switch-and-back pair in History.
+
+
+def _switch_rows(core: Core) -> list[dict[str, Any]]:
+    inst = _router(core)
+    return list(rt(core, "history", since=0, until=int(inst.clock.now + 10))["switches"])
+
+
+def _detour(core: Core, primary: str, req: dict[str, Any], expected: str) -> None:
+    rt(core, "primary_set", id=primary)
+    assert route(core, request(), turn="a") == primary.split("/", 1)[1] or primary.startswith("ollama/")
+    before = _switch_rows(core)
+    assert route(core, req, turn="b") == expected
+    out = rt(core, "strip")
+    assert (out["primary"], out["code"], out["until"]) == (primary, "not_suited", "")
+    assert out["current"] == f"{OR}/{expected}"
+    assert _switch_rows(core) == before  # the detour is not a switch
+    if not primary.startswith("ollama/"):
+        assert route(core, request(), turn="c") == primary.split("/", 1)[1]
+        assert rt(core, "strip")["code"] == "in_use"
+        assert _switch_rows(core) == before  # and coming back is not one either
+
+
+def test_f1_a_primary_without_tool_calling_is_not_suited_not_failing(core: Core) -> None:
+    _detour(core, LONG, request(tools=True), "free/small:free")
+
+
+def test_f1_a_primary_without_image_input_is_not_suited(core: Core) -> None:
+    grant_paid(core)
+    rt(core, "rule_add", consumer="main", min_tier="T1")
+    rt(core, "budget", paid_requests_per_day=10)
+    _detour(core, LONG, request(image=True), "paid/big")
+
+
+def test_f1_a_primary_with_too_small_a_context_is_not_suited(core: Core) -> None:
+    _detour(core, SMALL, request(chars=40_000), "free/long:free")
+
+
+def test_f1_a_primary_on_a_provider_the_router_does_not_route_is_not_suited(core: Core) -> None:
+    _detour(core, "ollama/qwen3", request(), "free/small:free")
+
+
+def test_f1_many_detours_leave_history_empty(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    route(core, request(), turn="w")
+    for n in range(5):
+        route(core, request(tools=True), turn=f"t{n}")
+        route(core, request(), turn=f"p{n}")
+    assert _switch_rows(core) == []
+
+
+def test_f1_a_real_failure_is_still_failing_and_recorded(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    route(core, request(), turn="a")
+    fail(core, "free/long:free", status=500, turn="a")
+    route(core, request(), turn="b")
+    assert rt(core, "strip")["code"] == "failing"
+    assert [r["code"] for r in _switch_rows(core)] == ["failing"]

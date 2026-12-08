@@ -161,12 +161,18 @@ newest `main` decision. `since` is when `current` was switched to (empty when no
 | Code | When |
 |---|---|
 | `no_primary` | No primary is set |
-| `in_use` | `current` is the primary (also before any request, or when no cause is found) |
+| `in_use` | `current` is the primary (also before any request) |
 | `kept` | `current` is the model the operator kept |
 | `quota` | The primary (or its provider, or everything) is cooling down for a used-up quota |
 | `limit_reached` | The primary is a subscription in its `limit reached` wait |
-| `failing` | The primary is cooling down after failures (also when nothing else explains the difference) |
+| `failing` | The primary is cooling down after failures, or the turn used up its attempts |
 | `paid_not_allowed` | The primary is paid and paid use is not allowed now |
+| `not_suited` | The primary could not take that one request: no tool calling or image input, too small a context, no known price under a daily limit, or a provider the router does not route |
+| `other` | Nothing known explains the difference (for example the primary is no longer pinned) |
+
+A request the pinned model could not take records why in its decision's `reason` (`...; pinned <id> <why>`).
+Such a one-request detour is not a switch: neither it nor the way back is written to the switch history, and
+`since` stays empty for it.
 
 Sentences for the codes belong to the page, not the router.
 
