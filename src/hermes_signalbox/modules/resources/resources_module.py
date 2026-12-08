@@ -205,6 +205,12 @@ class ResourcesModule(StateTables):
         out["source_tags"] = json.loads(out["source_tags"] or "[]")
         out["tags"] = sorted({*out["user_tags"], *out["source_tags"]})
         out["limits"] = json.loads(out["limits"] or "{}")
+        if effective:  # the catalogue's price is shown as ``catalogue_price``, not among the limits
+            p_in, p_out = out["limits"].pop("price_input", None), out["limits"].pop("price_output", None)
+            out["catalogue_price"] = (
+                {"input": p_in, "output": p_out} if p_in is not None and p_out is not None else None
+            )
+            out["priced"] = out["catalogue_price"] is not None
         return out
 
     def _get(self, rid: str) -> dict[str, Any]:
@@ -330,10 +336,10 @@ class ResourcesModule(StateTables):
         return dict(zip(_LISTING.split(", "), rows[0], strict=True)) if rows else None
 
     def _listed_ids(self) -> list[str]:
-        """Listed = has a listing row and is still switched on."""
+        """Listed = has a listing row, whatever its state: switching a model off does not free its place."""
         sql = (
             f"SELECT l.id FROM {self._t('listing')} l JOIN {self._t('resources')} r ON r.id = l.id "  # nosec B608
-            "WHERE r.state != 'disabled' ORDER BY l.listed_at, l.id"
+            "ORDER BY l.listed_at, l.id"
         )
         return [str(i) for (i,) in self._q(sql)]
 
@@ -354,11 +360,11 @@ class ResourcesModule(StateTables):
 
     def _store_listing(self, rid: str, good_at: str, kind: str, p_in: str, p_out: str) -> None:
         """Validate and write the listing row (the caller has merged old values with new)."""
-        self._get(rid)
+        row = self._get(rid)
         if bool(p_in) != bool(p_out):
             raise SignalboxError("Enter both prices, input and output, or neither.")
         sql = f"SELECT cost_class FROM {self._t('resources')} WHERE id = ?"  # nosec B608
-        if (kind or str(self._q(sql, (rid,))[0][0])) == "paid" and not p_in:
+        if (kind or str(self._q(sql, (rid,))[0][0])) == "paid" and not p_in and not row["priced"]:
             raise SignalboxError(NO_PRICE)
         old = self._listing(rid)
         listed_at = old["listed_at"] if old else _now()
@@ -384,7 +390,9 @@ class ResourcesModule(StateTables):
                     "cost_kind": row["cost_class"],
                     "state": row["state"],
                     "stale": "stale" in row["source_tags"],
-                    "price": {"input": float(p_in), "output": float(p_out)} if p_in and p_out else None,
+                    "price": {"input": float(p_in), "output": float(p_out)}
+                    if p_in and p_out
+                    else row["catalogue_price"],
                     "limits": row["limits"],
                 }
             )
@@ -609,7 +617,9 @@ class ResourcesModule(StateTables):
                 )
             elif action == "list_edit":
                 summary = f"Change {rid}'s entry on the list."
-                undo = [{"action": "list_edit", "args": was}] if was else []
+                undo = (
+                    [{"action": "list_add", "args": was}] if was else []
+                )  # list_add stores the row as given
             else:
                 summary = f"Take {rid} off the list."
                 undo = [{"action": "list_add", "args": was}] if was else []

@@ -39,7 +39,7 @@ per million tokens, stored as the operator typed them; a model that is `paid` ne
 prices), or the add is refused. `list_remove` is refused while a bound pool holds the model, and names the
 consumers using it. `listed` returns each model with `stale` true when the latest applied import no longer lists
 it (the catalogue `stale` tag). Imports compare the catalogue's own class, so a `subscribed` override is never
-shown as a cost change. The list lives in its own table because `create_table` cannot add columns.
+shown as a cost change. The cap counts every listed model, switched on or off; only `list_remove` frees a place. Models.dev prices are kept at import with the limits (as `price_input`/`price_output`) and shown as `catalogue_price` and `priced` on `list`/`show` rows; a `paid` model is refused only when neither the operator nor models.dev has a price, and `listed` returns the operator's price, else the catalogue's. Models imported before 0.4.0 get their prices on the next applied import. The list lives in its own table because `create_table` cannot add columns.
 
 ## Imports (reviewed diff)
 

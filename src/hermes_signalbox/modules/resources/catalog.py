@@ -59,7 +59,13 @@ def resource(
     clean_tags = sorted({t for t in tags if isinstance(t, str) and TAG.match(t)})
     if len(clean_tags) > MAX_TAGS:
         raise SignalboxError(f"resource {rid!r}: more than {MAX_TAGS} tags")
-    clean_limits = {k: v for k in ("context", "output") if (v := _int(limits.get(k))) is not None}
+    clean_limits: dict[str, Any] = {
+        k: v for k in ("context", "output") if (v := _int(limits.get(k))) is not None
+    }
+    # the catalogue's price, USD per million tokens, kept with the limits (no new column); both or neither
+    prices = [_num(limits.get("price_input")), _num(limits.get("price_output"))]
+    if all(p is not None for p in prices):
+        clean_limits["price_input"], clean_limits["price_output"] = prices
     return {
         "id": rid,
         "kind": kind,
@@ -106,7 +112,9 @@ def from_models_dev(doc: Any, *, providers: set[str], free_only: bool) -> list[d
             inputs = _seq(_obj(model.get("modalities")).get("input"))
             if "image" in inputs:
                 tags.append("vision")
-            limits = _obj(model.get("limit"))
+            limits = dict(_obj(model.get("limit")))
+            if all(p is not None for p in prices):
+                limits["price_input"], limits["price_output"] = prices
             try:
                 out.append(
                     resource(

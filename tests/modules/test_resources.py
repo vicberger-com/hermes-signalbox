@@ -380,7 +380,7 @@ def test_list_add_switches_on_and_lists(imported: Core) -> None:
     row = out["models"][0]
     assert (row["good_at"], row["cost_kind"], row["state"]) == ("general, fast", "free", "auto")
     assert row["id"] == FREE and row["provider"] == "openrouter" and row["stale"] is False
-    assert row["price"] is None and row["limits"]["context"] == 131072
+    assert row["price"] == {"input": 0.0, "output": 0.0} and row["limits"]["context"] == 131072
     with pytest.raises(SignalboxError, match="read-only"):
         act(core, "list_add", actor="hermes", id=PAID, cost_kind="subscribed")
 
@@ -419,14 +419,15 @@ def test_subscribed_overrides_cost_class_in_resolve(imported: Core) -> None:
 
 def test_paid_without_price_is_refused(imported: Core) -> None:
     core = imported
+    unpriced = "ollama/qwen3"  # imported with no cost
     with pytest.raises(SignalboxError) as exc:
-        act(core, "list_add", id=PAID, cost_kind="paid")
+        act(core, "list_add", id=unpriced, cost_kind="paid")
     assert str(exc.value) == (
         "Signalbox doesn't know this model's price, so it can't keep it within your daily limit. "
         "Enter its price per million tokens."
     )
     assert act(core, "listed")["count"] == 0
-    act(core, "list_add", id=PAID, cost_kind="paid", price_input="3", price_output="15")
+    act(core, "list_add", id=unpriced, cost_kind="paid", price_input="3", price_output="15")
     assert act(core, "listed")["models"][0]["price"] == {"input": 3.0, "output": 15.0}
     with pytest.raises(SignalboxError, match="price"):
         act(core, "list_add", id=FREE, price_input="abc", price_output="1")
@@ -486,4 +487,59 @@ def test_check_gives_undo_for_list_actions(imported: Core) -> None:
         }
     ]
     edit = _review(core, "list_edit", args=json.dumps({"id": PAID, "good_at": "x"}))
-    assert edit["undo"][0]["action"] == "list_edit" and edit["undo"][0]["args"]["good_at"] == "hard problems"
+    assert edit["undo"][0]["action"] == "list_add" and edit["undo"][0]["args"]["good_at"] == "hard problems"
+
+
+# Task 1 review fixes ----------------------------------------------------------------------------------------
+
+
+def test_cap_cannot_be_bypassed_by_switching_a_model_off(core: Core, tmp_path: Path) -> None:
+    ids = [f"local/m{i:02d}" for i in range(22)]
+    _import_catalog(core, tmp_path, [{"id": i, "kind": "model", "cost_class": "free"} for i in ids])
+    for rid in ids[:20]:
+        act(core, "list_add", id=rid)
+    act(core, "set_state", id=ids[0], state="disabled")
+    with pytest.raises(SignalboxError, match="holds 20 models"):
+        act(core, "list_add", id=ids[20])
+    act(core, "set_state", id=ids[0], state="auto")
+    assert act(core, "listed")["count"] == 20
+    act(core, "list_remove", id=ids[0])
+    act(core, "list_add", id=ids[20])
+    assert act(core, "listed")["count"] == 20
+
+
+def test_undo_of_list_edit_restores_the_exact_old_entry(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE, good_at="general")
+    args = json.dumps({"id": FREE, "cost_kind": "subscribed", "price_input": "3", "price_output": "15"})
+    undo = _review(core, "list_edit", args)["undo"]
+    act(core, "list_edit", id=FREE, cost_kind="subscribed", price_input="3", price_output="15")
+    row = act(core, "listed")["models"][0]
+    assert row["cost_kind"] == "subscribed" and row["price"] == {"input": 3.0, "output": 15.0}
+    assert len(undo) == 1
+    act(core, undo[0]["action"], **undo[0]["args"])
+    row = act(core, "listed")["models"][0]
+    assert (row["good_at"], row["cost_kind"], row["price"]) == (
+        "general",
+        "free",
+        {"input": 0.0, "output": 0.0},
+    )
+
+
+def test_priced_paid_model_lists_without_operator_prices(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=PAID, cost_kind="paid")  # models.dev prices it at 3 / 15
+    row = act(core, "listed")["models"][0]
+    assert row["price"] == {"input": 3.0, "output": 15.0} and "price_input" not in row["limits"]
+    assert act(core, "show", id=PAID)["priced"] is True
+    assert act(core, "show", id="ollama/qwen3")["priced"] is False
+    rows = {r["id"]: r["priced"] for r in act(core, "list")["resources"]}
+    assert rows[PAID] is True and rows["ollama/qwen3"] is False
+    act(core, "list_edit", id=PAID, price_input="4", price_output="20")  # the operator's price wins
+    assert act(core, "listed")["models"][0]["price"] == {"input": 4.0, "output": 20.0}
+
+
+def test_unpriced_paid_model_still_needs_prices(core: Core, tmp_path: Path) -> None:
+    _import_catalog(core, tmp_path, [{"id": "local/costly", "kind": "model", "cost_class": "paid"}])
+    with pytest.raises(SignalboxError, match="doesn't know this model's price"):
+        act(core, "list_add", id="local/costly")
