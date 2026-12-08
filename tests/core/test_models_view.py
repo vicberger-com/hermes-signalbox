@@ -238,7 +238,7 @@ def test_history_rows() -> None:
     ], "from": ""}  # fmt: skip
     changes = {"changes": [
         {"id": "c2", "at": datetime(2026, 12, 7, 10, 30, tzinfo=UTC).timestamp(), "op": "module action",
-         "module": "router", "summary": "Make Gemini 2.5 Flash the primary model.", "can_undo": True,
+         "module": "router", "summary": f"Make {FLASH} the primary model.", "can_undo": True,
          "undone": False},
         {"id": "c3", "at": datetime(2026, 12, 7, 10, 40, tzinfo=UTC).timestamp(), "op": "config set",
          "module": "meter", "summary": "Other area.", "can_undo": True, "undone": False},
@@ -257,7 +257,7 @@ def test_history_rows() -> None:
     assert second["what"] == "Gemini 2.5 Flash → DeepSeek V3 (free)"
     assert second["why"] == "Gemini 2.5 Flash quota used up"
     assert second["lasted"] == "1 h"
-    assert change["what"] == "Make Gemini 2.5 Flash the primary model." and change["undo_id"] == "c2"
+    assert change["what"] == "Made Gemini 2.5 Flash your primary model" and change["undo_id"] == "c2"
     assert bare["undo_id"] == "" and bare["what"] == "A change to your models."
 
 
@@ -294,7 +294,7 @@ def _all_texts() -> list[str]:
         "at": NOW.timestamp() - 60,
         "op": "module action",
         "module": "router",
-        "summary": "Make Gemini 2.5 Flash the primary model.",
+        "summary": f"Make {FLASH} the primary model.",
         "can_undo": True,
         "undone": False,
     }
@@ -311,15 +311,75 @@ def _all_texts() -> list[str]:
     return [json.dumps(x, ensure_ascii=False) for x in (*rich, *hist)]
 
 
-def test_no_command_text_anywhere() -> None:
+def _assert_plain(text: str, data: tuple[str, ...] = ()) -> None:
     # Action names are checked as whole words (a plain substring "pin" would hit "spinning" or "spending");
-    # everything else is a substring check.
-    words = ("pin", "budget", "rule_add")
-    parts = ("hermes ", "signalbox ", "/signalbox", "--", "llm.paid", "llm.free", "[api]")
-    # The substrings are case-sensitive, as written: the sentence "Signalbox isn't reachable ..." is the
-    # required wording and starts with a capital.
+    # everything else is a substring check. The substrings are case-sensitive, as written: the sentence
+    # "Signalbox isn't reachable ..." is the required wording and starts with a capital. Names of models
+    # are data and are shown as given, so any in ``data`` are taken out before the check.
+    for name in data:
+        text = text.replace(name, "")
+    for word in ("pin", "budget", "rule_add"):
+        assert not re.search(rf"{word}", text, re.IGNORECASE), word
+    for part in ("hermes ", "signalbox ", "/signalbox", "--", "llm.paid", "llm.free", "[api]"):
+        assert part not in text, part
+
+
+def test_no_command_text_anywhere() -> None:
     for text in _all_texts():
-        for word in words:
-            assert not re.search(rf"\b{word}\b", text, re.IGNORECASE), word
-        for part in parts:
-            assert part not in text, part
+        _assert_plain(text)
+
+
+def test_no_command_text_with_odd_model_names() -> None:
+    odd = _model("openrouter/hermes/x", "hermes x", "openrouter", "free", stale=True)
+    listed = {"models": [*_listed()["models"], odd], "count": 7, "max": 20}
+    text = json.dumps(_area(listed=listed), ensure_ascii=False)
+    assert "hermes x" in text  # a name is data: it is shown, not filtered out
+    _assert_plain(text, data=("hermes x",))
+
+
+REAL_SUMMARIES = [
+    ("module grant", "router", "Grant router use paid models (llm.paid).", "Allowed paid models"),
+    ("module revoke", "router", "Revoke llm.paid from router.", "Stopped allowing paid models"),
+    ("module action", "router", "Allow paid models for main from size class T3.",
+     "Allowed paid models for some requests"),
+    ("module action", "router", "Set the paid budget from 0 to 100 requests a day.",
+     "Set the daily limit on paid requests to 100"),
+    ("module action", "router", "Set the daily paid limit from $0.00 to $5.00.",
+     "Set the daily spending limit to $5.00"),
+    ("module action", "router", f"Make {FLASH} the primary model.",
+     "Made Gemini 2.5 Flash your primary model"),
+    ("module action", "resources", "Create pool role-coding.", "Added the Coding subagent"),
+    ("module action", "resources", f"Add {DEEPSEEK} to pool role-coding.",
+     "Added DeepSeek V3 (free) to the Coding subagent"),
+    ("module action", "resources", "Bind subagent:coding to pool role-coding.", "Set up the Coding subagent"),
+    ("module action", "resources", f"Take {OLD} off the list.", "Removed Old Model from your list"),
+    ("module action", "resources", "Set openrouter/x:free from auto to disabled.",
+     "A change to your models."),
+    ("module action", "workers", "workers: role_set.", "A change to your models."),
+]  # fmt: skip
+
+
+def test_history_never_shows_core_summary_text() -> None:
+    records = [{"id": f"c{i}", "at": NOW.timestamp() - 60 * i, "op": op, "module": mod, "summary": text,
+                "can_undo": True, "undone": False}
+               for i, (op, mod, text, _) in enumerate(REAL_SUMMARIES)]  # fmt: skip
+    out = models_history(history={"switches": []}, changes={"changes": records}, period="today", now=NOW,
+                         tz=TZ, listed=_listed())  # fmt: skip
+    assert [r["what"] for r in out["rows"]] == [want for *_, want in REAL_SUMMARIES]
+    _assert_plain(json.dumps(out, ensure_ascii=False))
+
+
+def test_missing_paid_settings_are_not_read_as_off() -> None:
+    base = _spend(cents_per_day=0)
+    unreadable = "Your earlier paid-use settings can't be read, so this rule can't be shown."
+    for router, granted in ((None, True), (SignalboxError(API_OFF), True), (_router(), None),
+                            (_router(), SignalboxError(API_OFF))):  # fmt: skip
+        area = _area(spend=base, router=router, paid_granted=granted)
+        rule = area["rules"]["spending"]
+        assert rule["blocked_by"] == unreadable
+        assert rule["on"] is not False and rule["parts"]["amount"] != "$0"
+        assert (
+            "Your earlier paid-use settings can't be read, so this page can't show the spending rule."
+            in area["notes"]
+        )
+        assert API_OFF not in json.dumps(area)

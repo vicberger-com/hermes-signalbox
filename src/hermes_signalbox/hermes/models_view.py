@@ -86,6 +86,27 @@ T: dict[str, str] = {
     "hist_subagent": "chosen for the {role} subagent",
     "hist_you": "made by you",
     "hist_change_other": "A change to your models.",
+    "c_allow_paid": "Allowed paid models",
+    "c_stop_paid": "Stopped allowing paid models",
+    "c_paid_some": "Allowed paid models for some requests",
+    "c_paid_none": "Stopped allowing paid models for some requests",
+    "c_requests": "Set the daily limit on paid requests to {n}",
+    "c_spend": "Set the daily spending limit to {amount}",
+    "c_rules": "Changed the quota and failure rules",
+    "c_primary": "Made {model} your primary model",
+    "c_keep": "Kept {model} until you change it",
+    "c_back": "Went back to your primary model",
+    "c_sub_new": "Added the {role} subagent",
+    "c_sub_gone": "Removed the {role} subagent's models",
+    "c_sub_add": "Added {model} to the {role} subagent",
+    "c_sub_drop": "Removed {model} from the {role} subagent",
+    "c_sub_bind": "Set up the {role} subagent",
+    "c_sub_unbind": "Detached the {role} subagent from its models",
+    "c_list_add": "Added {model} to your list",
+    "c_list_edit": "Changed {model}'s entry on your list",
+    "c_list_remove": "Removed {model} from your list",
+    "note_paid": "Your earlier paid-use settings can't be read, so this page can't show the spending rule.",
+    "r_paid_unknown": "Your earlier paid-use settings can't be read, so this rule can't be shown.",
     "lasted_now": "still in use",
     "lasted_short": "under a minute",
     "bad_period": "Choose today, 7 days or 30 days.",
@@ -99,7 +120,6 @@ _SELF_HOSTED = {"ollama", "lmstudio", "llama.cpp", "llamacpp", "vllm", "local", 
 _COSTS = {"free": "free", "paid": "paid", "subscribed": "subscription", "self-hosted": "self-hosted"}
 _AREA_MODULES = {"router", "resources", "workers"}  # the modules whose changes this area makes
 _PERIODS = {"today": "today", "7d": "7d", "7 days": "7d", "30d": "30d", "30 days": "30d"}
-_BARE = re.compile(r"\w+: \w+\.\Z")  # the core's fallback summary, "module: action."
 
 
 def _failed(x: Any) -> bool:
@@ -182,7 +202,7 @@ class _Names:
         self.rows: dict[str, Mapping[str, Any]] = {}
         if not _failed(listed) and isinstance(listed, Mapping):
             for row in listed.get("models", []):
-                self.rows[str(row["id"])] = row
+                self.rows[str(row.get("id", ""))] = row
 
     def name(self, rid: str) -> str:
         row = self.rows.get(rid)
@@ -426,6 +446,7 @@ def _rules(
         help_.append(T["h_spend_reached"])
     if spend_ok and int(spend.get("unpriced", 0)) > 0:
         help_.append(T["h_spend_unpriced"].format(n=int(spend["unpriced"])))
+    on: bool | None
     on, amount, blocked = (
         (True, _dollars(limit), "") if limit > 0 else (paid_possible, "" if paid_possible else "$0", "")
     )
@@ -433,6 +454,9 @@ def _rules(
         blocked = T["r_amount"]
     if not spend_ok:
         blocked = T["r_meter_spend"]
+    if limit <= 0 and not (router_ok and isinstance(paid_granted, bool)):
+        # What the old controls allow is unknown: say so, never "off, $0" (spec section 9)
+        on, amount, blocked = None, "", T["r_paid_unknown"]
     spending: dict[str, Any] = {
         "on": on,
         "parts": {"amount": amount, "after": T["after_ask"] if after == "ask" else T["after_free"],
@@ -481,6 +505,8 @@ def models_area(
                 notes.append(T[note])
         if _failed(spend) or _failed(quotas):
             notes.append(T["note_meter"])
+        if _failed(router) or router is None or not isinstance(paid_granted, bool):
+            notes.append(T["note_paid"])
     return {
         "strip": _strip_view(strip, names, _second_lines(running, names, now), now, tz),
         "models": models,
@@ -488,6 +514,53 @@ def models_area(
         "rules": _rules(inputs, names, models, subagents, now, tz),
         "notes": notes,
     }
+
+
+_ID = r"([^\s]+?)"
+_ROLE = r"role-([a-z][a-z0-9_-]{0,31})"
+# What a change record's summary says, as (pattern, template key, groups): the core's summary text is only
+# ever matched here, never shown; the page shows the template, filled with the listed names.
+_CHANGES: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
+    (re.compile(p + r"\Z"), key, groups)
+    for p, key, groups in (
+        (r"Grant router .*\(llm\.paid\)\.", "c_allow_paid", ()),
+        (r"Revoke llm\.paid from router\.", "c_stop_paid", ()),
+        (r"Allow paid models for .+ from size class \w+\.", "c_paid_some", ()),
+        (r"Remove .+'s paid rule; none of its requests go out paid\.", "c_paid_none", ()),
+        (r"Set the paid \w+ from \d+ to (\d+) requests a day\.", "c_requests", ("n",)),
+        (r"Set the daily paid limit from \S+ to (\$[\d.,]+)\.", "c_spend", ("amount",)),
+        (r"Change the quota and failure rules\.", "c_rules", ()),
+        (r"Make " + _ID + r" the primary model\.", "c_primary", ("model",)),
+        (r"Stay on " + _ID + r" instead of going back to the primary\.", "c_keep", ("model",)),
+        (r"Go back to the primary model, .+\.", "c_back", ()),
+        (r"Create pool " + _ROLE + r"\.", "c_sub_new", ("role",)),
+        (r"Delete pool " + _ROLE + r"\.", "c_sub_gone", ("role",)),
+        (r"Add " + _ID + r" to pool " + _ROLE + r"\.", "c_sub_add", ("model", "role")),
+        (r"Remove " + _ID + r" from pool " + _ROLE + r"\.", "c_sub_drop", ("model", "role")),
+        (r"Bind subagent:([a-z][a-z0-9_-]{0,31}) to pool " + _ROLE + r"\.", "c_sub_bind", ("role", "pool")),
+        (r"Unbind subagent:([a-z][a-z0-9_-]{0,31})\.", "c_sub_unbind", ("role",)),
+        (r"Put " + _ID + r" on the list\.", "c_list_add", ("model",)),
+        (r"Change " + _ID + r"'s entry on the list\.", "c_list_edit", ("model",)),
+        (r"Take " + _ID + r" off the list\.", "c_list_remove", ("model",)),
+    )
+]  # fmt: skip
+
+
+def _change_what(summary: str, names: _Names) -> str:
+    """The History sentence for a change record. Unrecognised summaries read as the general sentence."""
+    text = summary.strip()
+    for pattern, key, groups in _CHANGES:
+        found = pattern.match(text)
+        if not found:
+            continue
+        values = dict(zip(groups, found.groups(), strict=False))
+        values.pop("pool", None)
+        if "model" in values:
+            values["model"] = names.name(values["model"])
+        if "role" in values:
+            values["role"] = _cap(values["role"])
+        return T[key].format(**values)
+    return T["hist_change_other"]
 
 
 def _why(code: str, consumer: str, from_: str) -> str:
@@ -551,13 +624,11 @@ def models_history(
             at = _when_utc(rec.get("at"))
             if at is None or at.timestamp() < start or rec.get("module") not in _AREA_MODULES:
                 continue
-            summary = str(rec.get("summary", "")).strip()
-            plain = not summary or _BARE.match(summary) is not None
             rows.append((at.timestamp(), {
                 "kind": "change", "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "when": _clock(at, now, tz),
-                "what": T["hist_change_other"] if plain else summary[:200],
+                "what": _change_what(str(rec.get("summary", "")), names),
                 "why": T["hist_you"], "lasted": "",
-                "undo_id": str(rec["id"]) if rec.get("can_undo") and not rec.get("undone") else "",
+                "undo_id": str(rec.get("id", "")) if rec.get("can_undo") and not rec.get("undone") else "",
             }))  # fmt: skip
     rows.sort(key=lambda r: r[0], reverse=True)
     return {"rows": [r for _, r in rows], "notes": notes}
