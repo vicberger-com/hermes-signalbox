@@ -138,7 +138,8 @@ warm-up that activation starts under a limit) it counts the configured model as 
 candidates off the turn path; setting a limit also starts that read. When the gate needs the total and it is
 missing or stale, it reads it once (not inside the 5 s failure back-off, and with no background refresh beside
 it), waiting at most 1 s under a store deadline of the same length (N-2), well inside the bridge's 2 s gate
-timeout; a failed or late read is unknown.
+timeout; a failed or late read is unknown. That read is single-flight (N-3): while one runs, a later turn starts
+none and counts the total as unknown, so a read that hangs cannot pile up threads.
 Otherwise, a limit whose total cannot be read does not block turns. A request whose route timed out and that no free model could replace goes out
 as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
 reached or unknown, and always under `after = "ask"`.

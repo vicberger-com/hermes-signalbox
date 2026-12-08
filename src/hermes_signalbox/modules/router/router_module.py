@@ -137,6 +137,7 @@ class RouterModule(StateTables):
         self._warmer: threading.Thread | None = None  # the running candidate warm-up for the gate, if any
         self._warming = False  # a warm-up is in progress (set under _fast before its thread starts)
         self._gate_reader: threading.Thread | None = None  # the turn gate's bounded spend read, if any
+        self._gate_reading = False  # that read is running (set under _fast before its thread starts)
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
         self._configured = ""  # the main session's configured model, as its last turn or request named it
@@ -248,6 +249,7 @@ class RouterModule(StateTables):
             self._limit_mem = (0, "free")
             self._operator_priced = None
             self._spend_ok = True
+            self._configured = ""
         self._decisions = None
         self._switch_rows = None
         self._last.clear()
@@ -1103,20 +1105,31 @@ class RouterModule(StateTables):
     def _read_spend_bounded(self) -> tuple[int, int] | None:
         """Security re-check N-2: today's total read for the turn gate, within ``GATE_READ_SECONDS``. The read
         runs on its own thread under a store deadline of the same length; the gate waits for it no longer. A
-        read that is still running counts as unknown (it finishes later and fills the cache)."""
+        read that is still running counts as unknown (it finishes later and fills the cache). Single-flight
+        (final review F8): while one read runs, a later turn starts none and counts the total as unknown, so a
+        read that hangs cannot pile up threads."""
         box: list[tuple[int, int] | None] = []
 
         def read() -> None:
-            # a failed read is kept as "unknown" by _refresh_spend
-            with contextlib.suppress(Exception), self.ctx.state.deadline(GATE_READ_SECONDS):
-                box.append(self._refresh_spend())
+            try:
+                # a failed read is kept as "unknown" by _refresh_spend
+                with contextlib.suppress(Exception), self.ctx.state.deadline(GATE_READ_SECONDS):
+                    box.append(self._refresh_spend())
+            finally:
+                with self._fast:
+                    self._gate_reading = False
 
-        thread = threading.Thread(target=read, name="router-gate-spend", daemon=True)
         with self._fast:
+            if self._gate_reading:
+                return None
+            self._gate_reading = True
+            thread = threading.Thread(target=read, name="router-gate-spend", daemon=True)
             self._gate_reader = thread
         try:
             thread.start()
         except RuntimeError:
+            with self._fast:
+                self._gate_reading = False
             return None
         thread.join(GATE_READ_SECONDS)
         return box[0] if box else None

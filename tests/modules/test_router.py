@@ -2460,3 +2460,45 @@ def test_f2_each_stop_is_audited_with_its_own_wording(core: Core, clock: Clock) 
     assert inst.gate({"model": _UNREG}) == MODEL_PRICE_CODE
     record = _audits(core, "module.router.hard_stop")[-1]["detail"]
     assert record["reason"] == "model price unknown" and "no known price" in record["message"]
+
+
+# Final review F8 (security N-3): the gate's spend read is single-flight, so a hanging read cannot pile up
+# threads; later turns see the total as unknown until it ends.
+
+
+def test_f8_a_hanging_gate_read_is_not_started_again(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    route(core, request(), turn="warm")
+    _cool_free(core)
+    _cool(core, "paid/big")
+    clock.now += 31  # stale: the gate must read
+    _cool_free(core)
+    _cool(core, "paid/big")
+    release = threading.Event()
+    calls: list[int] = []
+
+    def hang() -> Any:
+        calls.append(1)
+        release.wait(10)
+        return (0, 0)
+
+    monkeypatch.setattr(inst, "_compute_spend", hang)
+    try:
+        started = time.monotonic()
+        for n in range(6):
+            assert inst.gate({"model": "paid/big", "turn_id": f"h{n}"}) == SPEND_UNKNOWN_CODE
+        assert time.monotonic() - started < 3.0  # only the first turn waited for the read
+        readers = [t for t in threading.enumerate() if t.name == "router-gate-spend"]
+        assert len(readers) == 1 and len(calls) == 1
+    finally:
+        release.set()
+        reader = inst._gate_reader
+        assert reader is not None
+        reader.join(5)
+    assert inst.gate({"model": "paid/big", "turn_id": "after"}) is None  # the read ended: $0 of $5
+    assert len(calls) == 1
