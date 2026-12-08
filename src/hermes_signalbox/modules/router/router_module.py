@@ -64,12 +64,11 @@ SPEND_SOFT_SECONDS = 10.0  # a total this old is refreshed off the request path,
 SPEND_FAILURE_SECONDS = 5.0  # how long a failed read stays "unknown" before the next try
 GATE_READ_SECONDS = 1.0  # the turn gate's own spend read: well inside the bridge's 2 s gate timeout (N-2)
 # Final review F1: why a pinned model was passed over for one request, as the decision's reason carries it
-# ("...; pinned <id> <why>"). These reasons belong to that request, not to the model: a detour, not a switch.
+# ("...; pinned <id> <why>"). ``_NOT_SUITED`` reasons belong to that request, not to the model: a detour, not
+# a switch. The model's own lasting causes ("no known price", "unknown cost class", "not reachable") are not
+# in it: they hold for every request, so moving off the model is a switch, coded ``other`` (corrective round).
 _PIN_NOTE = re.compile(r"; pinned (\S+) ([^;]+)")
-_NOT_SUITED = frozenset(
-    {"no tool calling", "no image input", "context too small", "no known price", "not reachable",
-     "unknown cost class"}
-)  # fmt: skip
+_NOT_SUITED = frozenset({"no tool calling", "no image input", "context too small"})
 
 
 def _day(ts: float) -> str:

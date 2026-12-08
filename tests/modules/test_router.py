@@ -2281,8 +2281,15 @@ def test_f1_a_primary_with_too_small_a_context_is_not_suited(core: Core) -> None
     _detour(core, SMALL, request(chars=40_000), "free/long:free")
 
 
-def test_f1_a_primary_on_a_provider_the_router_does_not_route_is_not_suited(core: Core) -> None:
-    _detour(core, "ollama/qwen3", request(), "free/small:free")
+def test_f1_a_primary_on_a_provider_the_router_does_not_route_is_other_not_not_suited(core: Core) -> None:
+    # Corrective round: a permanent cause (the primary can never be reached here) is no one-request detour
+    rt(core, "primary_set", id="ollama/qwen3")
+    route(core, request(), turn="a")
+    route(core, request(tools=True), turn="b")  # small:free again: no switch
+    out = rt(core, "strip")
+    assert (out["primary"], out["current"], out["code"]) == ("ollama/qwen3", SMALL, "other")
+    route(core, request(chars=40_000), turn="c")  # long:free: a real switch, recorded
+    assert [(r["from"], r["to"], r["code"]) for r in _switch_rows(core)] == [(SMALL, LONG, "other")]
 
 
 def test_f1_many_detours_leave_history_empty(core: Core) -> None:

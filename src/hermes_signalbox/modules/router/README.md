@@ -179,12 +179,12 @@ of the consumer's newest decision. `since` is when `current` was switched to (em
 | `limit_reached` | The primary is a subscription in its `limit reached` wait |
 | `failing` | The primary is cooling down after failures, or the turn used up its attempts |
 | `paid_not_allowed` | The primary is paid and paid use is not allowed now |
-| `not_suited` | The primary could not take that one request: no tool calling or image input, too small a context, no known price under a daily limit, or a provider the router does not route |
-| `other` | Nothing known explains the difference (for example the primary is no longer pinned) |
+| `not_suited` | The primary could not take that one request: no tool calling, no image input, or too small a context |
+| `other` | Nothing above explains the difference: the primary is no longer pinned, or it can't be used for any request (no known price under a daily limit, an unknown cost class, a provider the router does not route) |
 | `hermes_model` | The newest request went out on Hermes's own model (the router chose none, `current` is empty) and none of the causes above explains it; with a cause (a quota, a limit, a failure, paid not allowed) that cause's code is given, still with `current` empty |
 
 A request the pinned model could not take records why in its decision's `reason` (`...; pinned <id> <why>`).
-Such a one-request detour is not a switch: neither it nor the way back is written to the switch history, and
+When the why is about that request only (`not_suited`), the one-request detour is not a switch: neither it nor the way back is written to the switch history, and
 `since` stays empty for it.
 
 Sentences for the codes belong to the page, not the router.
