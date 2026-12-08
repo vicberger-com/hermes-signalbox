@@ -1035,9 +1035,11 @@ class RouterModule(StateTables):
            unpriced paid / unregistered  price (*)  ``paid_limit_reached``  ``model_price_unknown``
            ============================  =========  ======================  ======================
 
-           (*) ``model_price_unknown`` (security re-check N-1: its spend is never counted), unless a priced,
-           usable paid model of the main consumer can take the turn instead while today's total is known and
-           below the limit and paid use is allowed (routing then moves the turn to it, and it is counted).
+           (*) ``model_price_unknown`` (security re-check N-1: its spend is never counted). Only a free,
+           self-hosted or subscribed model counts as somewhere to go: a priced paid model the turn might move
+           to does not, because routing's fallback for a configured model that may not go out considers
+           non-paid models only; whenever the priced model is not chosen (it failed, the request does not fit
+           it, the turn ran out of attempts) the configured model would go out uncounted.
            ``after`` matters only in the first row: ``ask`` also blocks a reached limit when routing keeps the
            turn free. An unknown total under ``ask`` with the turn kept free does not block.
         """
@@ -1065,15 +1067,13 @@ class RouterModule(StateTables):
         model = str(meta.get("model") or "")
         self._remember_configured(model)
         today, failed, _ = self._cached_spend()
-        risk = self._may_go_paid(model, self._paid_room(today, limit))
+        risk = self._may_go_paid(model)
         if after != "ask" and risk is None:
             return None  # routing keeps this turn off paid: the total does not matter
         if today is None and not failed:
             # one read at the turn start (a request may not wait), never repeated inside the failure back-off,
             # bounded by its own deadline (N-2); a failed or late read leaves it unknown
             today = self._read_spend_bounded()
-            if risk == "unpriced":  # a total read just now may show room on a priced model
-                risk = self._may_go_paid(model, self._paid_room(today, limit))
         reached = today is not None and today[0] >= limit
         if reached and (after == "ask" or risk is not None):
             return self._stop(PAID_LIMIT_CODE, "paid limit reached",
@@ -1092,14 +1092,6 @@ class RouterModule(StateTables):
         who = self.settings["consumer"]
         self.ctx.audit("hard_stop", consumer=who, reason=reason, message=message, **extra)
         return code
-
-    def _paid_room(self, today: tuple[int, int] | None, limit: int) -> bool:
-        """Paid use is allowed for the main consumer now: the grant, today's total known and below the limit,
-        and the request budget (when set) not used up. What routing's ``_paid_ok`` needs under a limit."""
-        if today is None or today[0] >= limit or not self.ctx.has("llm.paid"):
-            return False
-        budget = self._budget()
-        return budget == 0 or self._spent_today() < budget
 
     def _remember_configured(self, model: str) -> None:
         """The main session's configured model, as the last main turn or request named it (memory only), so
@@ -1140,7 +1132,7 @@ class RouterModule(StateTables):
         thread.join(GATE_READ_SECONDS)
         return box[0] if box else None
 
-    def _may_go_paid(self, model: str, paid_room: bool = False) -> str | None:
+    def _may_go_paid(self, model: str) -> str | None:
         """Memory only (the turn path reads no registry): whether a main turn configured for ``model`` could
         go out on a paid model: ``None`` when it stays off paid; else ``"priced"`` (a paid model with a known
         price, counted toward the limit) or ``"unpriced"`` (not in the registry, or paid with no operator
@@ -1149,10 +1141,8 @@ class RouterModule(StateTables):
         cool-down (the fallback ``_guard_eval`` uses). A configured model that is not paid goes out free.
         Reads the remembered candidates, else the resolve cache; with neither (after a start) what the model
         is cannot be known, so it counts as unpriced (fail closed) and the candidates are read off the turn
-        path. ``paid_room`` (paid use is allowed now, today's total known and below the limit): a priced,
-        usable paid model of the main consumer also counts as somewhere to go, so an unpriced or unregistered
-        configured model then answers ``"priced"``: routing moves the turn to that model and it is counted
-        (final review F2)."""
+        path. A priced paid model is no place to go (see ``gate``): routing's fallback considers non-paid
+        models only."""
         consumer = self.settings["consumer"]
         now = self.clock()
         with self._fast:
@@ -1177,25 +1167,16 @@ class RouterModule(StateTables):
             return any(c.cost_class != "paid" and c.state == "auto" and c.id not in cooling
                        for c in lists[provider])  # fmt: skip
 
-        def priced_room(provider: str) -> bool:
-            if not paid_room or "all" in cooling or f"provider:{provider}" in cooling:
-                return False
-            return any(c.cost_class == "paid" and c.priced and c.state == "auto" and c.id not in cooling
-                       for c in lists[provider])  # fmt: skip
-
         for provider, candidates in lists.items():
             current = next((c for c in candidates if c.model == model), None)
             if current is not None:
                 if current.cost_class != "paid" or spare(provider):
                     return None
-                return "priced" if current.priced or priced_room(provider) else "unpriced"
+                return "priced" if current.priced else "unpriced"
         if len(lists) < len(known):
             return "unpriced"  # not remembered everywhere: it may be an unpriced paid model there
-        # unregistered: counts as paid and unpriced; it needs a free fallback (or, with room, a priced paid
-        # model) on every provider
-        if all(spare(p) for p in lists):
-            return None
-        return "priced" if all(spare(p) or priced_room(p) for p in lists) else "unpriced"
+        # unregistered: counts as paid and unpriced; it needs a free fallback on every provider
+        return None if all(spare(p) for p in lists) else "unpriced"
 
     def _kick_warm(self) -> None:
         """Read the main consumer's candidates and cool-downs off the turn path (one at a time, never waited

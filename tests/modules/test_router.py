@@ -2380,9 +2380,9 @@ _GATE_TABLE = [
     (0, "free", True, "below", _UNREG, False, False, True, None),
     (5, "free", False, "below", _FREE, False, False, True, None),
     (5, "free", False, "below", _PRICED, False, False, True, None),
-    (5, "free", False, "below", _UNPRICED, False, False, True, None),  # routing moves it to the priced model
+    (5, "free", False, "below", _UNPRICED, False, False, True, MODEL_PRICE_CODE),  # a priced spare is no exit
     (5, "free", False, "below", _UNPRICED, False, False, False, MODEL_PRICE_CODE),
-    (5, "free", False, "below", _UNREG, False, False, True, None),
+    (5, "free", False, "below", _UNREG, False, False, True, MODEL_PRICE_CODE),
     (5, "free", False, "below", _UNREG, False, False, False, MODEL_PRICE_CODE),
     (5, "free", False, "below", _UNPRICED, False, True, False, None),  # a free model takes it
     (1, "free", False, "reached", _FREE, False, False, True, None),
@@ -2503,3 +2503,41 @@ def test_f8_a_hanging_gate_read_is_not_started_again(
         reader.join(5)
     assert inst.gate({"model": "paid/big", "turn_id": "after"}) is None  # the read ended: $0 of $5
     assert len(calls) == 1
+
+
+# Corrective round: a priced paid model the turn could move to is no reason to let an unpriced or unregistered
+# main model through. Routing's fallback for a configured model that may not go out considers non-paid models
+# only, so whenever the priced model is not chosen (it failed, the request does not fit it, the turn ran out of
+# attempts) the configured model would go out uncounted (security N-1). The gate blocks the turn instead.
+
+
+def _priced_spare_only(core: Core, clock: Clock) -> Any:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")  # $0 of $5
+    inst._refresh_spend()
+    route(core, request(), turn="warm")
+    _cool_free(core)  # only paid/big (priced) is usable
+    return inst
+
+
+def test_corrective_a_priced_spare_that_fails_does_not_open_the_gate(core: Core, clock: Clock) -> None:
+    inst = _priced_spare_only(core, clock)
+    assert inst.gate({"model": _UNPRICED, "turn_id": "g"}) == MODEL_PRICE_CODE
+    assert route(core, request(model=_UNPRICED), turn="g") == "paid/big"
+    fail(core, "paid/big", status=500, turn="g")
+    assert route(core, request(model=_UNPRICED), turn="g") == _UNPRICED  # what the block prevents
+
+
+def test_corrective_a_request_too_big_for_the_priced_spare_is_blocked(core: Core, clock: Clock) -> None:
+    inst = _priced_spare_only(core, clock)
+    assert inst.gate({"model": _UNPRICED, "turn_id": "g"}) == MODEL_PRICE_CODE
+    assert route(core, request(chars=1_000_000, model=_UNPRICED), turn="g") == _UNPRICED  # would leak
+
+
+def test_corrective_an_unregistered_model_with_attempts_used_up_is_blocked(core: Core, clock: Clock) -> None:
+    inst = _priced_spare_only(core, clock)
+    assert inst.gate({"model": _UNREG, "turn_id": "g"}) == MODEL_PRICE_CODE
+    inst._failures["g"] = 99
+    assert route(core, request(model=_UNREG), turn="g") == _UNREG  # would leak

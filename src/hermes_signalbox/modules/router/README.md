@@ -127,9 +127,10 @@ cool-down, and the configured model is paid or not in the registry. A configured
 blocked. An unregistered configured model, or a paid one with no known price (no operator price and no non-zero
 catalogue price), is blocked on those terms whenever a limit is set, even below it (security re-check N-1), with
 `model_price_unknown` (`paid_limit_reached` once the limit is reached): its spend is never counted, so nothing
-else would bound it, unless a priced `auto` paid model of the main consumer is free of a cool-down while paid use
-is allowed and today's total is known and below the limit (routing then moves the turn to that model, and it is
-counted). A priced paid model below the limit is allowed. The gate's docstring holds the whole decision table.
+else would bound it. A priced paid model the turn might move to does not count as somewhere to go: routing's
+fallback for a configured model that may not go out considers non-paid models only, so when the priced model is
+not chosen (it failed, the request does not fit it, the turn ran out of attempts) the configured model would go
+out uncounted. A priced paid main model below the limit is allowed. The gate's docstring holds the whole decision table.
 Each stop is audited (`module.router.hard_stop`) with its reason and its own wording. `spend` also answers
 `model_unpriced`: under a limit, whether the main session's configured model (as its last turn or request named
 it) has no known price. Middleware cannot refuse a request, so this is the only place such a turn can be stopped. Under a dollar
