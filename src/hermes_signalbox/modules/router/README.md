@@ -21,7 +21,9 @@ Bridge: [ADR-0004](../../../../docs/adr/0004-hermes-bridge.md).
 5. **Paid gating.** A `paid` resource (pinned or not) is used only if all three hold: the module has the
    `llm.paid` grant, a rule for the consumer allows the request's tier (`rule_add {consumer, min_tier}`), and
    fewer paid requests than the daily budget (`budget {paid_requests_per_day}`, default 0) were made today.
-   Every paid choice is audited as `module.router.paid_decision`.
+   Every paid choice is audited as `module.router.paid_decision`. What a budget of 0 means depends on the
+   daily dollar limit: without a limit, `paid_requests_per_day = 0` means **no paid requests at all**; with a
+   limit set (above 0), it means **no request ceiling**, and only the dollar limit bounds paid use.
 6. Free and self-hosted first, then paid; pool order within each class. A pin wins if it is usable.
 7. Only the request's `model` changes (the bridge drops any other change). The decision is stored (time,
    consumer, tier, token estimate, chosen id, cost class, reason; never prompt text; last 1 000 kept, pruned
