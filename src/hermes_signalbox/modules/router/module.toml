@@ -18,7 +18,7 @@ optional = ["llm.free", "llm.paid"]
 request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 
 [contributes]
-hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
+hooks = ["middleware:llm_request", "api_request_error", "post_api_request", "gate:pre_llm_call"]
 commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
             "readiness", "check", "spend_limit", "spend", "rules_set"]
 panels = ["router.status"]

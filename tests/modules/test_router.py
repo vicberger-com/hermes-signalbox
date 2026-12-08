@@ -1324,3 +1324,284 @@ def test_new_actions_are_for_operators_not_the_model(core: Core) -> None:
     ):
         with pytest.raises(SignalboxError):
             rt(core, action, actor="hermes", **args)
+
+
+# Fix round 2: timeout pass-through under a limit, refresh hardening, response hook.
+
+
+def _warm_and_cool_free(core: Core) -> dict[str, Any]:
+    route(core, request(model="paid/big"))  # warm: the candidates are remembered
+    _cool_free(core)
+    return {"provider": OR, "turn_id": "z", "api_request_id": "tmo-x"}
+
+
+def test_timeout_passthrough_blocks_next_turn_when_limit_is_reached_after_free(
+    core: Core, clock: Clock
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    seed(core, "paid/big", inp=1_000_000)  # $3.00: over the limit
+    inst._refresh_spend()
+    ctx = _warm_and_cool_free(core)
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"
+
+
+def test_timeout_passthrough_blocks_next_turn_when_spend_is_unknown_after_free(
+    core: Core, clock: Clock
+) -> None:
+    grant_paid(core)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")  # no meter: the total is unknown
+    ctx = _warm_and_cool_free(core)
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"
+
+
+def test_timeout_with_nothing_known_blocks_next_turn_when_spend_is_unknown(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    with inst._fast:
+        inst._known.clear()
+    ctx = {"provider": OR, "turn_id": "z", "api_request_id": "tmo-n"}
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None  # known is None branch
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"
+
+
+def test_timeout_passthrough_within_the_limit_does_not_block(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")  # total 0, known and below the limit
+    ctx = _warm_and_cool_free(core)
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None
+    assert inst.gate({"model": "x/unknown"}) is None
+
+
+def test_no_limit_timeout_passthrough_does_not_block(core: Core) -> None:
+    inst = _router(core)
+    ctx = _warm_and_cool_free(core)
+    assert inst.route_timeout(request(model="paid/big"), ctx) is None
+    assert inst.gate({"model": "x/unknown"}) is None
+
+
+def test_route_timeout_block_survives_a_subagent_turn(core: Core, clock: Clock) -> None:
+    inst = _router(core)
+    with inst._fast:
+        inst._halt = True
+    assert inst.gate({"model": "x/unknown", "parent_session_id": "s0"}) is None  # a subagent turn: not it
+    assert inst.gate({"model": "x/unknown"}) == "route_timeout"  # the next main turn is blocked
+    assert inst.gate({"model": "x/unknown"}) is None
+
+
+def test_resolve_miss_does_not_read_the_price_list(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    calls: list[str] = []
+    real = type(inst.ctx).call
+
+    def counting(self: Any, module: str, action: str, args: Any) -> Any:
+        calls.append(f"{module}.{action}")
+        return real(self, module, action, args)
+
+    monkeypatch.setattr(type(inst.ctx), "call", counting)
+    route(core, request())
+    clock.now += inst.RESOLVE_TTL_SECONDS + 1  # a resolve-cache miss
+    route(core, request())
+    assert "resources.resolve" in calls and "resources.listed" not in calls
+
+
+def test_operator_price_is_missing_until_read_so_no_paid_under_a_limit(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    _cool_free(core)
+    res(core, "list_add", id="openrouter/paid/mystery", cost_kind="paid", price_input="2", price_output="9")
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    mystery = "openrouter/paid/mystery"
+    with inst._fast:
+        inst._operator_priced = None  # not read yet
+        inst._resolved.clear()
+    skipped = rt(core, "explain", tokens=100)["providers"][0]["skipped"]
+    assert skipped[mystery] == "no known price"
+    inst._refresh_spend()  # off the request path the price list is read
+    with inst._fast:
+        inst._resolved.clear()
+    skipped = rt(core, "explain", tokens=100)["providers"][0]["skipped"]
+    assert mystery not in skipped
+
+
+def test_a_failed_price_read_goes_back_to_missing(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    assert inst._operator_priced is not None
+    monkeypatch.setattr(inst, "_price_map", lambda: (_ for _ in ()).throw(SignalboxError("down")))
+    inst._refresh_spend()
+    assert inst._operator_priced is None
+
+
+def test_refresh_starts_one_thread_at_a_time(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    inst = _router(core)
+    inst.refresh_inline = False
+    started = threading.Event()
+    release = threading.Event()
+    runs: list[int] = []
+
+    def slow() -> None:
+        runs.append(1)
+        started.set()
+        release.wait(5)
+
+    monkeypatch.setattr(inst, "_refresh_spend", slow)
+    inst._kick_refresh()
+    assert started.wait(5)
+    for _ in range(20):
+        inst._kick_refresh()  # a refresh is in progress: none of these starts another
+    release.set()
+    inst._refresher.join(5)
+    assert runs == [1]
+    inst._kick_refresh()  # finished: a new one may start
+    inst._refresher.join(5)
+    assert runs == [1, 1]
+
+
+def test_refresh_start_failure_is_caught_and_not_stuck(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    inst = _router(core)
+    inst.refresh_inline = False
+
+    def boom(self: Any) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", boom)
+    inst._kick_refresh()  # does not raise
+    monkeypatch.undo()
+    inst.refresh_inline = False
+    inst._kick_refresh()  # the in-progress flag was cleared: this one runs
+    inst._refresher.join(5)
+
+
+def test_a_crashing_refresh_stores_a_failed_entry_and_logs(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    lines: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        type(inst.ctx), "log", lambda self, stream, event, **f: lines.append((stream, event, f))
+    )
+
+    def crash() -> None:
+        raise RuntimeError("secret-ish detail")
+
+    monkeypatch.setattr(inst, "_compute_spend", crash)
+    assert inst._refresh_spend() is None  # does not raise
+    cached = inst._spend_cache
+    assert cached is not None and cached[1] is None and cached[0] == clock.now
+    assert lines and lines[-1][0] == "router" and "secret-ish" not in repr(lines)
+    inst.refresh_inline = False
+    kicks: list[int] = []
+    monkeypatch.setattr(inst, "_kick_refresh", lambda *a, **k: kicks.append(1))
+    assert inst._cents_today() is None and not kicks  # inside the 5 s back-off: no new try
+    clock.now += 6
+    assert inst._cents_today() is None and kicks
+
+
+def test_gate_reads_inline_only_without_a_usable_value_or_fresh_failure(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="ask")
+    inst.refresh_inline = False
+    reads: list[int] = []
+    real = inst._refresh_spend
+    monkeypatch.setattr(inst, "_refresh_spend", lambda: (reads.append(1), real())[1])
+    clock.now += 12  # a usable total, in its renewal window: the gate neither reads nor starts a thread
+    inst._refresher = None
+    assert inst.gate({"model": "x/unknown"}) is None
+    assert not reads and inst._refresher is None
+    with inst._fast:
+        inst._spend_cache = (clock.now, None, 0)  # a fresh failure: back-off applies
+    assert inst.gate({"model": "x/unknown"}) is None
+    assert not reads and inst._refresher is None
+    with inst._fast:
+        inst._spend_cache = None  # nothing usable, no failure: one inline read, no extra thread
+    assert inst.gate({"model": "x/unknown"}) is None
+    assert len(reads) == 1 and inst._refresher is None
+
+
+def test_limit_is_read_at_activation_and_reset_at_deactivation(core: Core, clock: Clock) -> None:
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=700, after="ask")
+    inst._limit_mem = (0, "free")
+    core.run("module", "deactivate", {"id": "router"}, actor="t")
+    assert inst._limit_mem == (0, "free") and inst._operator_priced is None
+    inst._limit_mem = (9, "ask")
+    core.run("module", "activate", {"id": "router"}, actor="t")
+    inst = _router(core)
+    assert inst._limit_mem == (700, "ask")  # read from the store, before any routing call
+
+
+def _response(model: str, provider: str = OR) -> dict[str, Any]:
+    return {"turn_id": "s", "api_request_id": "resp-1", "provider": provider, "model": "x/default",
+            "sent_model": model, "usage": {"input_tokens": 1}}  # fmt: skip
+
+
+def test_a_paid_response_starts_a_refresh_when_a_limit_is_set(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    route(core, request(model="paid/big"))  # remembers the candidates
+    assert route(core, request(image=True)) == "paid/big"
+    seed(core, "paid/big", inp=1_000_000)  # the meter has recorded the response: $3.00
+    clock.now += 1
+    inst.on_response(_response("paid/big"))
+    assert inst._spend_cache is not None and inst._spend_cache[1] == 300  # read again at once
+
+
+def test_a_free_response_or_no_limit_starts_no_refresh(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    kicks: list[Any] = []
+    monkeypatch.setattr(inst, "_kick_refresh", lambda *a, **k: kicks.append(a))
+    route(core, request())
+    inst.on_response(_response("paid/big"))  # no limit
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    kicks.clear()
+    route(core, request())
+    inst.on_response(_response("free/small:free"))  # a free model
+    inst.on_response({})  # odd shapes never raise
+    inst.on_response({"provider": None, "sent_model": 5, "request": "x"})
+    assert not kicks
+
+
+def test_response_hook_through_the_bridge_waits_for_the_meter(core: Core, clock: Clock) -> None:
+    grant_paid(core)
+    with_meter(core, clock)
+    inst = _router(core)
+    rt(core, "spend_limit", cents_per_day=100, after="free")
+    route(core, request(model="paid/big"))
+    inst.refresh_inline = False
+    inst.RESPONSE_SETTLE_SECONDS = 0.05
+    clock.now += 1
+    seed(core, "paid/big", inp=1_000_000)  # router and meter observe the same response in parallel
+    inst._refresher.join(5)
+    assert inst._spend_cache is not None and inst._spend_cache[1] == 300

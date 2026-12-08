@@ -84,6 +84,9 @@ def _unregistered(provider: str, model: str) -> Candidate:
 
 class RouterModule(StateTables):
     RESOLVE_TTL_SECONDS = 5.0  # H1 C-14: how long one resources.resolve answer is reused
+    RESPONSE_SETTLE_SECONDS = (
+        0.5  # a refresh after a response waits this long: the meter records it in parallel
+    )
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.ctx: Any = None
@@ -106,11 +109,13 @@ class RouterModule(StateTables):
         # (time, cents today or None when the read failed, unpriced responses); written by _refresh_spend only
         self._spend_cache: tuple[float, int | None, int] | None = None
         self._refresher: threading.Thread | None = None  # the running spend refresh, if any
+        self._refreshing = False  # a refresh is in progress (set under _fast before its thread starts)
+        self._rerun = False  # a response arrived while one ran: read once more after it
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
-        self._operator_priced: frozenset[str] = (
-            frozenset()
-        )  # models the operator priced, from the last resolve
+        # models with a listing price, read off the request path by the spend refresh; None = not read (or the
+        # last read failed), so no paid model counts as priced under a limit
+        self._operator_priced: frozenset[str] | None = None
         self._halt = False  # hard_stop: block the next turn after a slow route let a paid model through
         self._notes: list[tuple[str, dict[str, str]]] = []  # audit records queued by route_timeout
         # H6-D1: api request id -> model the route committed to (None: configured model unchanged), set once
@@ -179,9 +184,15 @@ class RouterModule(StateTables):
         ctx.register_panel("router.status", self.status)
         ctx.hermes_middleware("llm_request", self.route, fallback=self.route_timeout)
         ctx.hermes_hook("api_request_error", self.on_error)
+        ctx.hermes_hook("post_api_request", self.on_response)
         ctx.subscribe("meter.exhausted", self.on_exhausted)
         ctx.hermes_gate(self.gate)  # always: it blocks only for hard_stop or an "ask" limit that is reached
         self.ctx = ctx
+        limit, _ = (
+            self._limit()
+        )  # the stored limit applies from the first request, not after a spend_limit call
+        if limit > 0:
+            self._kick_refresh()  # the total and the price list are read off the request path
 
     def deactivate(self) -> None:
         self.ctx = None
@@ -191,6 +202,10 @@ class RouterModule(StateTables):
             self._halt = False
             self._spend_cache = None
             self._refresher = None
+            self._refreshing = False
+            self._rerun = False
+            self._limit_mem = (0, "free")
+            self._operator_priced = None
         self._decisions = None
 
     def health(self) -> tuple[bool, str]:
@@ -284,7 +299,14 @@ class RouterModule(StateTables):
             if len(rows) >= 1000:  # the meter shows 1000 rows at most: a longer day is not fully seen
                 return None
             costly = [r for r in rows if float(r["cost_usd"]) > 0 or int(r["unpriced"]) > 0]
-            prices = self._price_map() if costly else {}  # also proves the registry answers
+            try:
+                prices = self._price_map()  # also proves the registry answers
+            except (SignalboxError, KeyError, TypeError, ValueError):
+                with self._fast:
+                    self._operator_priced = None  # unknown: no paid model counts as priced
+                raise
+            with self._fast:
+                self._operator_priced = frozenset(prices)
             micro, unpriced = 0, 0
             for row in costly:
                 rid = f"{row['provider']}/{row['model']}"
@@ -310,52 +332,88 @@ class RouterModule(StateTables):
         if self.ctx is None:
             return None
         now = self.clock()
-        found = self._compute_spend()
+        try:
+            found = self._compute_spend()
+            failure = "unreadable" if found is None else ""
+        except Exception as exc:  # a failed read must back off like any other, never kill the refresh thread
+            found, failure = None, type(exc).__name__
+        if found is None:
+            with contextlib.suppress(Exception):  # no secrets: the error's type only
+                self.ctx.log("router", "spend_read_failed", error=failure)
         entry = (now, None, 0) if found is None else (now, found[0], found[1])
         with self._fast:
             self._spend_cache = entry
         return found
 
-    def _kick_refresh(self) -> None:
-        """Start a spend refresh off the request path (one at a time). Never waits for it."""
+    def _kick_refresh(self, settle: float = 0.0, again: bool = False) -> None:
+        """Start a spend refresh off the request path (one at a time, tracked by a flag set under the lock
+        before the thread starts). Never waits for it. ``settle``: wait this long first. ``again``: if one is
+        already running, read once more after it (a response arrived that it may have missed)."""
         with self._fast:
-            running = self._refresher
-            if running is not None and running.is_alive():
+            if self._refreshing:
+                self._rerun = self._rerun or again
                 return
-            if self.refresh_inline:
-                thread = None
-            else:
-                thread = threading.Thread(target=self._refresh_quietly, name="router-spend", daemon=True)
+            self._refreshing = True
+            self._rerun = False
+            inline = self.refresh_inline
+            thread = None
+            if not inline:
+                thread = threading.Thread(
+                    target=self._refresh_quietly, args=(settle,), name="router-spend", daemon=True
+                )
                 self._refresher = thread
         if thread is None:
-            self._refresh_spend()
-        else:
+            try:
+                self._refresh_spend()
+            finally:
+                with self._fast:
+                    self._refreshing = False
+            return
+        try:
             thread.start()
+        except RuntimeError:  # no thread could be started: stay "unknown", the next request tries again
+            with self._fast:
+                self._refreshing = False
 
-    def _refresh_quietly(self) -> None:
-        with contextlib.suppress(Exception):  # a failed refresh stays "unknown"; the next request tries again
-            self._refresh_spend()
+    def _refresh_quietly(self, settle: float = 0.0) -> None:
+        try:
+            while True:
+                if settle > 0:
+                    time.sleep(settle)
+                with contextlib.suppress(Exception):  # stays "unknown"; the next request tries again
+                    self._refresh_spend()
+                with self._fast:
+                    if not self._rerun:
+                        self._refreshing = False
+                        return
+                    self._rerun = False
+        finally:
+            with self._fast:
+                self._refreshing = False
 
-    def _cents_today(self) -> tuple[int, int] | None:
-        """Today's total from the cache only; ``None`` (unknown) when it is missing, stale or failed. Safe on
-        the request path: a missing or old total starts a refresh in the background and answers "unknown"."""
+    def _cached_spend(self) -> tuple[tuple[int, int] | None, bool, bool]:
+        """(usable total or None, a failure is still inside its back-off, the total is due for renewal). Reads
+        the cache only: no I/O, no thread."""
         now = self.clock()
         with self._fast:
             cached = self._spend_cache
         if cached is None:
-            self._kick_refresh()
-            return None
+            return None, False, True
         age = now - cached[0]
-        if cached[1] is None:  # the last read failed: unknown until it is time to try again
-            if not 0 <= age < SPEND_FAILURE_SECONDS:
-                self._kick_refresh()
-            return None
+        if cached[1] is None:
+            fresh = 0 <= age < SPEND_FAILURE_SECONDS
+            return None, fresh, not fresh
         if not 0 <= age < SPEND_CACHE_SECONDS:
-            self._kick_refresh()
-            return None
-        if age >= SPEND_SOFT_SECONDS:
-            self._kick_refresh()  # still good: renewed before it expires, so paid use is not interrupted
-        return cached[1], cached[2]
+            return None, False, True
+        return (cached[1], cached[2]), False, age >= SPEND_SOFT_SECONDS
+
+    def _cents_today(self) -> tuple[int, int] | None:
+        """Today's total from the cache only; ``None`` (unknown) when it is missing, stale or failed. Safe on
+        the request path: a missing or old total starts a refresh in the background and answers "unknown"."""
+        usable, _, due = self._cached_spend()
+        if due:
+            self._kick_refresh()  # also renewed before it expires, so paid use is not interrupted
+        return usable
 
     def _paid_ok(self, consumer: str, tier: str) -> bool:
         if not self.ctx.has("llm.paid"):
@@ -401,14 +459,12 @@ class RouterModule(StateTables):
             if not probe:
                 with self._fast:
                     self._resolved[key] = (now, resources)
-                try:  # operator prices change with the registry, so they are read when the pool is
-                    priced = frozenset(self._price_map())
-                except (SignalboxError, KeyError, TypeError, ValueError):
-                    priced = frozenset()
-                with self._fast:
-                    self._operator_priced = priced
+        with self._fast:
+            priced = (
+                self._operator_priced
+            )  # read off the request path; None = not read yet: nothing is priced
         found = candidates_from(
-            resources, provider, self._operator_priced
+            resources, provider, priced or frozenset()
         )  # grants are applied on every call, never cached
         if not self.ctx.has("llm.free"):  # free and self-hosted resources need the llm.free grant
             found = [c for c in found if c.cost_class == "paid"]
@@ -651,6 +707,9 @@ class RouterModule(StateTables):
                 if known is None:
                     self._unsettled = [*self._unsettled, (provider, consumer, model)][-_MAX_OWED:]
             unknown = known is None
+            if unknown and self._spend_not_below_limit():
+                with self._fast:
+                    self._halt = True  # the model may be paid and the limit is reached or unknown
             self._note("timeout_passthrough", consumer=consumer, resource=f"{provider}/{model}"[:200],
                        known="no" if unknown else "yes", charged="later" if unknown else "no")  # fmt: skip
             return None
@@ -667,14 +726,24 @@ class RouterModule(StateTables):
             self._note("timeout_fallback", consumer=consumer, configured=current.id[:200],
                        resource=fallback.id[:200])  # fmt: skip
             return {**request, "model": fallback.model}
-        limit, after = self._limit_mem
-        halt = bool(self.settings["hard_stop"]) or (limit > 0 and after == "ask")
+        halt = bool(self.settings["hard_stop"]) or self._spend_not_below_limit(or_ask=True)
         with self._fast:
             self._owed = [*self._owed, (_day(now), current.id)][-_MAX_OWED:]
             self._halt = self._halt or halt
         self._note("timeout_passthrough", consumer=consumer, resource=current.id[:200], known="yes",
                    charged="yes", hard_stop="next turn" if halt else "off")  # fmt: skip
         return None
+
+    def _spend_not_below_limit(self, or_ask: bool = False) -> bool:
+        """Memory only (route_timeout reads no state): a dollar limit is set and today's total is reached or
+        unknown. ``or_ask``: also true for an "ask" limit, whatever the total."""
+        limit, after = self._limit_mem
+        if limit <= 0:
+            return False
+        if or_ask and after == "ask":
+            return True
+        usable, _, _ = self._cached_spend()
+        return usable is None or usable[0] >= limit
 
     def _note(self, event: str, **detail: str) -> None:
         """Queue an audit record for ``_settle`` (route_timeout must not wait on the audit log)."""
@@ -771,8 +840,11 @@ class RouterModule(StateTables):
         a code; the bridge writes the sentence. The limit's own wording goes into the audit record."""
         if self.ctx is None:
             return None
+        main_turn = not meta.get("parent_session_id")
         with self._fast:
-            halt, self._halt = self._halt, False
+            halt = self._halt and main_turn  # a subagent's turn leaves it set: the next main turn is blocked
+            if halt:
+                self._halt = False
         if halt:  # ADR-0013: a slow route let a paid model through without a free fallback
             self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="route timeout")
             return "route_timeout"
@@ -784,10 +856,9 @@ class RouterModule(StateTables):
         if (
             limit > 0 and after == "ask" and not meta.get("parent_session_id")
         ):  # a subagent's turn is not blocked
-            today = self._cents_today()
-            if today is None:  # a turn start may wait for the total (the request path may not)
-                found = self._refresh_spend()
-                today = found
+            today, failed, _ = self._cached_spend()
+            if today is None and not failed:  # a turn start may wait for the total (the request path may not)
+                today = self._refresh_spend()
             if today is not None and today[0] >= limit:
                 self.ctx.audit("hard_stop", consumer=self.settings["consumer"], reason="paid limit reached",
                                message=PAID_LIMIT_MESSAGE)  # fmt: skip
@@ -866,6 +937,32 @@ class RouterModule(StateTables):
         self._q(sql, (rid, self.clock() + seconds, reason))
         self._cool_note(rid, self.clock() + seconds, reason)
         self.ctx.log("router", "cooldown", resource=rid, reason=reason, seconds=seconds)
+
+    def on_response(self, kwargs: dict[str, Any]) -> None:
+        """A response arrived (``post_api_request``). From a paid model under a limit, read today's total
+        again, off this path. Cheap and never raises: it reads memory and starts at most one thread. The meter
+        records the same response in parallel, so the read waits ``RESPONSE_SETTLE_SECONDS`` first, and one
+        that is already running is repeated after it."""
+        try:
+            if self.ctx is None or self._limit_mem[0] <= 0:
+                return
+            provider = kwargs.get("provider")
+            if provider not in self.settings["providers"]:
+                return
+            raw = kwargs.get("request")
+            body = raw.get("body") if isinstance(raw, dict) else None
+            model = kwargs.get("sent_model") or (body.get("model") if isinstance(body, dict) else None)
+            model = model or kwargs.get("model")
+            if not isinstance(model, str) or not model:
+                return
+            rid = f"{provider}/{model}"
+            with self._fast:
+                known = [c.cost_class for _, cands in self._known.values() for c in cands if c.id == rid]
+            if known and all(k in _NOT_PAID for k in known):
+                return  # a free, self-hosted or subscribed model costs nothing; unknown counts as paid
+            self._kick_refresh(settle=self.RESPONSE_SETTLE_SECONDS, again=True)
+        except Exception:  # a hook must never raise into the bridge
+            return
 
     def _subscribed(self, rid: str) -> bool:
         try:

@@ -51,9 +51,13 @@ consumer (up to 10 minutes old, cool-downs applied):
 - configured model is paid and a free or self-hosted `auto` candidate is known: that candidate is sent
   (`module.router.timeout_fallback`);
 - otherwise the configured model goes out; if it is paid it is charged as a paid pass-through at once
-  (`module.router.timeout_passthrough`), and with `hard_stop = true` the next turn is blocked (`route timeout`);
+  (`module.router.timeout_passthrough`), and with `hard_stop = true` the next turn is blocked (`route timeout`).
+  Under a dollar limit (above 0) the next main turn is blocked too, whatever `after` is, when today's total
+  (from the cache, memory only) is reached or unknown, and for an `ask` limit always; a subagent turn
+  leaves the block in place for the next main turn;
 - if nothing was known yet, the next route settles it: charged then if the registry says paid
-  (`module.router.timeout_charged`).
+  (`module.router.timeout_charged`). Under a dollar limit whose total is reached or unknown the next main turn is
+  blocked as well, since that model may be paid.
 
 A route result that arrives after the deadline never charges and never changes the failover map.
 
@@ -102,14 +106,21 @@ nothing and is shown as `unpriced`. While a limit is set, a paid model with no k
 no non-zero catalogue price; a delegated child's unregistered model is one) is never chosen or let through by the
 guard, because its cost could not be counted. Requests only read the cached total (valid 30 seconds); a missing,
 old or failed total counts as unknown, so no paid model is used, and a refresh runs off the request path (also
-after each paid request and when the limit changes). A failed read is not repeated for 5 seconds. `spend` reads
+after each paid request, when the limit changes, and when Hermes reports a response from a paid model
+(`post_api_request`: the read waits half a second, because the meter records the same response in parallel, and
+a read already running is repeated once after it). One refresh runs at a time. The refresh also reads the
+operator price list (never on the request path): until it has been read, or when its read fails, no paid model
+counts as priced. The stored limit is read when the module starts. A failed read, or one that raises, is
+written to the router log and not repeated for 5 seconds. The turn gate reads inline only when there is no usable
+total and no recent failure. `spend` reads
 fresh and fails when the meter or the registry cannot answer.
 `after = "free"` goes on with free and subscribed models once the limit is reached; `after = "ask"` also blocks
 new main turns (not subagent turns, which carry `parent_session_id`) through the turn gate (code `paid_limit_reached`; the gate is always registered, and the bridge writes
 the sentence). The limit's own wording, "Today's paid limit is reached. Raise it in Signalbox to continue on
 paid models.", is in the `module.router.hard_stop` audit record. A limit that is reached but whose total cannot
 be read does not block turns. A request whose route timed out and that no free model could replace goes out
-as configured (middleware cannot refuse); under `after = "ask"` the next turn is then blocked (`route timeout`).
+as configured (middleware cannot refuse); the next main turn is then blocked (`route timeout`) when the total is
+reached or unknown, and always under `after = "ask"`.
 
 **Subscribed models** rank with free and self-hosted ones, need `llm.free`, are never charged and never count
 toward the limit. A subscribed model that answers 429 is set aside for `subscription_wait_seconds` (reason
@@ -129,6 +140,7 @@ Stream `router`. No prompt or message text is logged.
 | `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
 | `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
 | `cooldown` (limit reached) | A subscribed model answered 429 and was set aside for `subscription_wait_seconds` | `resource`, `reason`, `seconds` |
+| `spend_read_failed` | Today's paid total could not be read (the meter or registry did not answer, or the read raised) | `error` (`unreadable` or the error type) |
 
 ## Results (`module results router`)
 
