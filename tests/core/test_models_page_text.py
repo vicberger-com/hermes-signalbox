@@ -1,10 +1,11 @@
 """Task 7: the Models area page in ``dashboard/dist/index.js``.
 
-Static checks read the marked section of the file (``// --- models area ---`` to ``// --- end models area ---``):
-no command text in anything the page can show, the five tab labels, the ``#models`` address, and the four
-change sets written in the JS as JSON literals (``/* case: <name> */``) against ``models_changes``. Where Node
-is available the same file is also run (``tests/fixtures/dashboard_harness.js``): the JS change functions must
-build those lists, and the rendered area must show names as text and carry a word on every light.
+Static checks read the marked section of the file (``// --- models area ---`` to
+``// --- end models area ---``): no command text in anything the page can show, the five tab labels, the
+``#models`` address, and the four change sets written in the JS as JSON literals (``/* case: <name> */``)
+against ``models_changes``. Where Node is available the same file is also run
+(``tests/fixtures/dashboard_harness.js``): the JS change functions must build those lists, the rendered area
+must show names as text and carry a word on every light, and each control must send the right change set.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ CASES: dict[str, tuple[Any, tuple[Any, ...], str, list[Any]]] = {
     "replace_and_remove": (
         models_changes.replace_and_remove,
         ("a/old", ["primary", "subagent:coding"], {"primary": "b/n", "subagent:coding": "c/n"}),
-        "replaceAndRemove", ["a/old", ["primary", "subagent:coding"], {"primary": "b/n", "subagent:coding": "c/n"}],
+        "replaceAndRemove",
+        ["a/old", ["primary", "subagent:coding"], {"primary": "b/n", "subagent:coding": "c/n"}],
     ),
 }  # fmt: skip
 
@@ -91,7 +93,9 @@ def _literals(code: str) -> list[str]:
             out.append(json.loads(code[i : j + 1]))
             i = j + 1
         else:
-            assert code[i] not in "'`", f"only double-quoted strings in the models area: {code[i - 40 : i + 40]!r}"
+            assert code[i] not in "'`", (
+                f"only double-quoted strings in the models area: {code[i - 40 : i + 40]!r}"
+            )
             i += 1
     return out
 
@@ -107,7 +111,7 @@ def _visible(section: str) -> str:
     kept = []
     for line in cut.splitlines():
         if line.rstrip().endswith("// payload"):
-            assert "h(" not in line, f"a payload line builds an element: {line.strip()}"
+            assert not re.search(r"\bh\(", line), f"a payload line builds an element: {line.strip()}"
             continue
         kept.append(line)
     return "\n".join(_literals("\n".join(kept)))
@@ -122,12 +126,20 @@ def _assert_plain(text: str) -> None:
         assert part not in text, part
 
 
-# --- static: the marked section ------------------------------------------------------------------------------
+# --- static: the marked section ------------------------------------------------------------
 
 
 def test_the_marked_section_exists_and_holds_the_components() -> None:
     section = _section()
-    for name in ("ModelsArea", "StatusStrip", "ModelsTab", "SubagentsTab", "RulesTab", "HistoryTab", "SettingsTab"):
+    for name in (
+        "ModelsArea",
+        "StatusStrip",
+        "ModelsTab",
+        "SubagentsTab",
+        "RulesTab",
+        "HistoryTab",
+        "SettingsTab",
+    ):
         assert re.search(rf"function {name}\(", section), name
 
 
@@ -168,7 +180,7 @@ def test_the_js_change_lists_equal_models_changes(name: str) -> None:
     assert found[name][0] == fn(*args)
 
 
-# --- run under Node -------------------------------------------------------------------------------------------
+# --- run under Node ------------------------------------------------------------
 
 
 def test_the_js_change_functions_build_the_same_lists() -> None:
@@ -203,12 +215,14 @@ def _area(**over: Any) -> dict[str, Any]:
               "count": 3, "max": 20}  # fmt: skip
     args: dict[str, Any] = {
         "listed": listed,
-        "strip": {"primary": FLASH, "current": FREE, "code": "quota", "since": "", "until": "2026-12-07T13:00:00Z"},
+        "strip": {"primary": FLASH, "current": FREE, "code": "quota", "since": "",
+                  "until": "2026-12-07T13:00:00Z"},
         "spend": {"cents_today": 120, "cents_per_day": 500, "after": "free", "reached": False, "unpriced": 0},
         "quotas": {"quotas": [{"scope": FLASH, "percent": 100}]},
         "roles": {"roles": [{"name": "coding", "description": "Writes code"}]},
         "running": {"runs": [{"role": "coding", "target": FREE, "started_at": "2026-12-07T11:26:00Z"}]},
-        "pools": {"pools": [{"name": "role-coding", "consumers": ["subagent:coding"], "models": [{"id": FLASH}]}]},
+        "pools": {"pools": [{"name": "role-coding", "consumers": ["subagent:coding"],
+                             "models": [{"id": FLASH}]}]},
         "now": NOW,
         "router": {"switches": {"quota": True, "failure": True}, "cooldown_seconds": 60, "rules": [],
                    "paid_requests_per_day": 0},
@@ -227,13 +241,18 @@ def test_the_area_renders_the_strip_then_five_tabs_models_first() -> None:
     area = _area()
     out = render(view="ModelsArea", state=["models", loaded(area)])
     tree = out["tree"]
-    tabs = [n for n in _all(tree, lambda n: n["props"].get("role") == "tab")]
+    tabs = _all(tree, lambda n: n["props"].get("role") == "tab")
     assert [_text(t) for t in tabs] == list(TABS)
     assert tabs[0]["props"]["aria-selected"] == "true"
     strip = _by(tree, "models-strip")
     assert "quota used up" in _text(strip)
-    assert [_text(b) for b in _all(strip, lambda n: n["type"] == "button" and "strip-" in str(n["props"].get("data-sy")))] == [
-        "Back now", "Keep"]  # fmt: skip
+    buttons = _all(strip, lambda n: n["type"] == "button")
+    assert [_text(b) for b in buttons] == [
+        "Back now",
+        "Keep",
+        "Seen",
+    ]  # Seen: the change is marked until looked at
+    assert _by(strip, "strip-new") and "sy-strip-new" in strip["props"]["className"]
     line = _by(tree, "strip-subagent-0")
     assert "Coding subagent working on" in _text(line) and not _all(line, lambda n: n["type"] == "button")
     _plain_rendered(tree)
@@ -246,7 +265,7 @@ def test_a_hostile_name_is_a_text_node_and_every_light_has_its_word() -> None:
     lights = _all(tree, lambda n: "sy-light" in str(n["props"].get("className", "")).split())
     assert lights and all(_text(x).strip() for x in lights)
     words = {_text(x).strip() for x in lights}
-    assert {"quota used up", "off"} <= words
+    assert {"working", "off", "switched"} <= words and any(w.startswith("retry in ") for w in words)
 
 
 def test_make_primary_checks_the_change() -> None:
@@ -255,13 +274,22 @@ def test_make_primary_checks_the_change() -> None:
     url, options = click["fetches"][0]
     assert url.endswith("/change/check")
     body = json.loads(options["body"])
-    assert body == {"op": "module action", "args": {"id": "router", "action": "primary_set", "args": {"id": FREE}}}
+    assert body == {
+        "op": "module action",
+        "args": {"id": "router", "action": "primary_set", "args": {"id": FREE}},
+    }
 
 
 def test_each_tab_renders_without_command_text() -> None:
     area = _area()
     hist = models_history(history={"switches": []}, changes={"changes": []}, period="24h", now=NOW)
-    for tab, extra in (("subagents", []), ("rules", []), ("history", [None, loaded(hist)]), ("settings", [])):
+    # ModelsArea's hooks: tab, the /models load, the change set, the strip state seen; then the tab's own
+    for tab, extra in (
+        ("subagents", []),
+        ("rules", []),
+        ("history", [None, "", "24h", loaded(hist)]),
+        ("settings", []),
+    ):
         tree = render(view="ModelsArea", state=[tab, loaded(area), *extra])["tree"]
         _plain_rendered(tree)
         if tab == "settings":
@@ -278,3 +306,132 @@ def test_each_tab_renders_without_command_text() -> None:
 def test_the_page_opens_the_models_area_from_its_address() -> None:
     out = render(view="Page", state=[], location={"hash": "#models"})
     assert out["address"] == {"view": "models", "module": None}
+
+
+# --- what the controls send ------------------------------------------------------------
+# State order for the stand-in React: ModelsArea (tab, the /models load, the change set, the strip state
+# seen), then the open tab's own hooks: ModelsTab (open menu, drafts, removal question, adding), QuotaForm in
+# an open menu, AddModel (query, results, chosen row, form, error); RulesTab (editor, typed values, Add a rule
+# menu, note, quota form); HistoryTab (period, the history load, undo question, message).
+
+
+def _sent(click: dict[str, Any]) -> list[tuple[str, Any]]:
+    return [
+        (url.removeprefix("/api/plugins/signalbox"), json.loads(o["body"]) if o and o.get("body") else None)
+        for url, o in click["fetches"]
+    ]
+
+
+def _act(module: str, action: str, **args: Any) -> dict[str, Any]:
+    return {"op": "module action", "args": {"id": module, "action": action, "args": args}}
+
+
+ROW = {"id": "x/y", "name": "Y", "provider": "x", "cost_class": "free", "priced": True, "context": 1000}
+
+
+def test_adding_a_model_as_paid_asks_for_its_price_first() -> None:
+    head = ["models", loaded(_area()), None, "", None, {}, None, True, "", None, ROW]
+    asked = render(
+        view="ModelsArea", state=[*head, {"cost_kind": "paid"}, ""], clicks=[{"target": "add-submit"}]
+    )
+    assert "doesn't know this model's price" in _text(_by(asked["tree"], "add-price-note"))
+    [click] = asked["clicks"]
+    assert click["fetches"] == [] and "Enter its price" in json.dumps(click["sets"])
+    priced = {"cost_kind": "paid", "price_input": "1.5", "price_output": "2"}
+    out = render(view="ModelsArea", state=[*head, priced, ""], clicks=[{"target": "add-submit"}])
+    want = _act("resources", "list_add", id="x/y", cost_kind="paid", price_input="1.5", price_output="2")
+    assert _sent(out["clicks"][0]) == [("/change/check", want)]
+    free = render(view="ModelsArea", state=[*head, {}, ""], clicks=[{"target": "add-submit"}])
+    assert _sent(free["clicks"][0]) == [("/change/check", _act("resources", "list_add", id="x/y"))]
+
+
+def test_a_full_list_refuses_the_21st_in_its_words() -> None:
+    area = _area()
+    area["models"] = [dict(area["models"][1], id=f"g/m{i}", name=f"M{i}") for i in range(20)]
+    tree = render(view="ModelsArea", state=["models", loaded(area), None, "", None, {}, None, True])["tree"]
+    assert _text(_by(tree, "models-full")) == "The list holds 20 models; remove one first."
+    assert _text(_by(tree, "models-count")) == "20 of 20"
+
+
+def test_removing_a_model_in_use_replaces_each_use_in_the_same_set() -> None:
+    state = ["models", loaded(_area()), None, "", FLASH]
+    tree = render(view="ModelsArea", state=state)["tree"]
+    assert _text(_by(tree, "uses-" + FLASH)).startswith(
+        HOSTILE + " is your primary and the Coding subagent's model."
+    )
+    none = render(view="ModelsArea", state=[*state, {}], clicks=[{"target": "remove-" + FLASH}])["clicks"][0]
+    assert none["fetches"] == [] and "Choose a replacement for your primary model." in json.dumps(
+        none["sets"]
+    )
+    drafts = {FLASH: {"replace": {"primary": FREE, "subagent:coding": FREE}}}
+    out = render(view="ModelsArea", state=[*state, drafts], clicks=[{"target": "remove-" + FLASH}])
+    steps = models_changes.replace_and_remove(FLASH, ["primary", "subagent:coding"], drafts[FLASH]["replace"])
+    assert _sent(out["clicks"][0]) == [("/change/check", s) for s in steps]
+
+
+def test_back_now_and_keep_act_on_the_main_line() -> None:
+    out = render(view="ModelsArea", state=["models", loaded(_area())],
+                 clicks=[{"target": "strip-back_now"}, {"target": "strip-keep"}])  # fmt: skip
+    back, keep = out["clicks"]
+    assert _sent(back) == [("/change/check", _act("router", "back"))]
+    assert _sent(keep) == [("/change/check", _act("router", "keep", id=FREE))]
+
+
+def test_a_set_is_applied_in_order_and_later_steps_are_checked_again() -> None:
+    built = models_changes.add_subagent("coding", "Writes code", FREE, set())
+    steps = [{"key": str(i), "op": s["op"], "args": s["args"], "label": "x"} for i, s in enumerate(built)]
+    items = [
+        dict(s, check={"check_id": f"{i:016x}", "next": "apply", "findings": []}) for i, s in enumerate(steps)
+    ]
+    flow = {
+        "title": "Add",
+        "steps": steps,
+        "items": items,
+        "error": "",
+        "done": None,
+        "why": "",
+        "busy": False,
+    }
+    out = render(
+        view="ModelsArea", state=["models", loaded(_area()), flow], clicks=[{"target": "models-apply"}]
+    )
+    sent = _sent(out["clicks"][0])
+    assert sent[0] == ("/change/apply", {"check_id": "0" * 16})
+    assert [u for u, _ in sent] == ["/change/apply"] + ["/change/check", "/change/apply"] * 3
+    assert [b for u, b in sent if u == "/change/check"] == [
+        {"op": s["op"], "args": s["args"]} for s in steps[1:]
+    ]
+
+
+def test_the_spending_rule_grants_paid_use_inside_the_same_change() -> None:
+    state = ["rules", loaded(_area()), None, "", "amount", {"amount": "1", "after": "free"}]
+    out = render(view="ModelsArea", state=state, clicks=[{"target": "edit-amount-save"}])
+    assert _sent(out["clicks"][0]) == [
+        ("/change/check", s) for s in models_changes.set_spending(100, "free", False)
+    ]
+    granted = _area(paid_granted=True)
+    state = ["rules", loaded(granted), None, "", "amount", {"amount": "2.50", "after": "ask"}]
+    out = render(view="ModelsArea", state=state, clicks=[{"target": "edit-amount-save"}])
+    assert _sent(out["clicks"][0]) == [
+        ("/change/check", s) for s in models_changes.set_spending(250, "ask", True)
+    ]
+
+
+def test_history_undo_asks_then_undoes() -> None:
+    hist = models_history(history={"switches": []}, changes={"changes": [{
+        "id": "c" * 16, "at": NOW.timestamp() - 60, "op": "module action", "module": "router",
+        "summary": f"Make {FLASH} the primary model.", "can_undo": True, "undone": False}]},
+        period="24h", now=NOW, listed=None)  # fmt: skip
+    state = ["history", loaded(_area()), None, "", "24h", loaded(hist)]
+    tree = render(view="ModelsArea", state=state)["tree"]
+    assert _text(_by(tree, "history-undo-0")) == "Undo"
+    ask = {"id": "c" * 16, "title": "Undo", "label": "Undo", "text": "x"}
+    out = render(view="ModelsArea", state=[*state, ask], clicks=[{"target": "confirm-yes"}])
+    assert _sent(out["clicks"][0]) == [("/change/undo/" + "c" * 16, {})]
+
+
+def test_the_models_tab_of_the_page_writes_its_address() -> None:
+    out = render(
+        view="Page", state=["modules", 0, {"loading": False, "at": None}], clicks=[{"target": "tab-models"}]
+    )
+    assert out["clicks"][0]["addresses"][-1][1] == "/signalbox?profile=default#models"

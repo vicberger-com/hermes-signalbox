@@ -156,6 +156,8 @@ Each names the test or surface that ticks it. None is ticked yet.
 - [ ] The area was opened in a browser at 1280, 1366, 1920 and one very wide width, by keyboard only, with every
       light also carrying its word (plan Task 7 pins keyboard and words; the widths follow the 1.1.0 usability rule and are not yet in the plan).
 
+VM walkthrough: pending (controller)
+
 ## 5. Retro (fill in after merge)
 
 | Assumption that was wrong | Correction | Affects |

@@ -216,6 +216,24 @@ def test_spending_rule_starts_from_what_is_in_effect() -> None:
     assert ask["parts"]["after"] == "stop and ask me"
 
 
+def test_rules_carry_the_stored_values_the_page_edits() -> None:
+    # Task 7: the page's editors and change sets need the values as stored, beside the words it shows
+    area = _area()
+    spending = area["rules"]["spending"]
+    assert (spending["cents_per_day"], spending["after_key"], spending["paid_granted"]) == (500, "free", True)
+    assert area["rules"]["failure"]["seconds"] == 60
+    assert "wait_seconds" not in area["rules"]["quota"]  # only a subscribed primary waits
+    sub = _area(strip=_strip(primary=SONNET, current=SONNET), router=_router(subscription_wait_seconds=7200))
+    quota = sub["rules"]["quota"]
+    assert quota["wait_seconds"] == 7200 and quota["parts"]["wait"] == "2 hours"
+    assert _area(paid_granted=None)["rules"]["spending"]["paid_granted"] is None
+    ask = _area(spend=_spend(after="ask"))["rules"]["spending"]
+    assert ask["after_key"] == "ask"
+    assert area["rules"]["deep_work"]["help"] == [
+        "Hermes decides when to hand research off; Signalbox will decide from a later release."
+    ]
+
+
 def test_api_off_shows_words() -> None:
     area = models_area(**_errors(), now=NOW, tz=TZ)
     assert area["notes"] == ["Signalbox isn't reachable right now, so this page can't show your models."]

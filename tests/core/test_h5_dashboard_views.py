@@ -170,6 +170,7 @@ def test_h5_wp4_refresh_is_a_toolbar_button_outside_the_tabs_with_an_updated_tim
     idle = render(view="Page", state=["modules", 0, {"loading": False, "at": 1_800_000_000_000}])["tree"]
     tabs = by_marker(idle, "tabs")
     assert [n["props"]["role"] for n in find_all(tabs, lambda n: n["type"] == "button")] == [
+        "tab",  # Task 7: Models, the first area
         "tab",
         "tab",
         "tab",
