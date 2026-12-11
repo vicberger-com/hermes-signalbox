@@ -3,7 +3,7 @@
 The checks of [21-h6-prework.md](21-h6-prework.md) section 5 that need a real install: the validation gate
 (question 13), the presentation gate (question 12), the operator usability gate, the live checks that tests
 cannot make, and the counted acceptance run. 1.2.0 also ships the Models area (plan 1,
-[25-models-area-prework.md](25-models-area-prework.md)); its live checks are section 7. They run in the Hyper-V
+`docs/qa/25-models-area-prework.md` on the Models area branch); its live checks are section 7. They run in the Hyper-V
 test VM `signalbox-test` (Q-SAFE-1 decision 2c; operator decision 2026-12-06), never on the workstation's own
 Hermes.
 
@@ -103,7 +103,7 @@ disposition.
 
 ## 7. Models area (plan 1)
 
-The live checks of [25-models-area-prework.md](25-models-area-prework.md) section 4 that tests cannot make. Run
+The live checks of `25-models-area-prework.md` section 4 that tests cannot make. Run
 them after step 0 on a fresh install of the RC (`hermes plugins install ... --ref <RC>`, then enable), with these
 grants: inbox `core.read` and `ui.panel`; meter `hermes.hooks` and `ui.panel`; resources `fs.read` and `ui.panel`;
 router `hermes.hooks`, `ui.panel` and `llm.free` (not `llm.paid`: the page grants it in M6); workers
