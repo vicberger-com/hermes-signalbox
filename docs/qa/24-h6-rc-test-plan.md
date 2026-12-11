@@ -2,12 +2,14 @@
 
 The checks of [21-h6-prework.md](21-h6-prework.md) section 5 that need a real install: the validation gate
 (question 13), the presentation gate (question 12), the operator usability gate, the live checks that tests
-cannot make, and the counted acceptance run. They run in the Hyper-V test VM `signalbox-test`
-(Q-SAFE-1 decision 2c; operator decision 2026-12-06), never on the workstation's own Hermes.
+cannot make, and the counted acceptance run. 1.2.0 also ships the Models area (plan 1,
+[25-models-area-prework.md](25-models-area-prework.md)); its live checks are section 7. They run in the Hyper-V
+test VM `signalbox-test` (Q-SAFE-1 decision 2c; operator decision 2026-12-06), never on the workstation's own
+Hermes.
 
-The release candidate is a commit on `main`, as for 1.1.0: the main commit after the last H6 pull request
-(#272). The release workflow publishes only `vX.Y.Z` tags, so a candidate has no tag. Write its SHA here
-before starting: `RC = ________________________________________`.
+The release candidate is a commit on `main`, as for 1.1.0: the main commit after both the last H6 pull request
+(#272) and the Models area pull request. The release workflow publishes only `vX.Y.Z` tags, so a candidate has no
+tag. Write its SHA here before starting: `RC = ________________________________________`.
 
 Every finding gets a row in "Findings" at the end, with a disposition (fixed in #..., or recorded).
 
@@ -46,6 +48,10 @@ tables (`tally` for results, the breaker's `kv`) are created when a module first
 3. Install the release candidate over it (`hermes plugins install ... --ref <RC>`; restart Hermes).
 4. Expected: the same data directory; the same grants, modes and router budget; the audit chain verifies and has
    grown; `breaker` appears `verified`, not granted; `module results router --period 1d` answers.
+5. Models area on the upgraded state (its schema changes are additive: new columns get defaults, the router's
+   `switches` table is created, nothing is rewritten): the Models tab lists no model as listed; the router
+   budget from step 1 is unchanged; the Spending rule starts from what is in effect (off at $0 when paid use is
+   impossible, otherwise on with an empty amount to fill in); History is empty, without an error.
 
 ## 3. Validation gate (question 13)
 
@@ -89,7 +95,39 @@ Each row is ticked by the observation in its last column, made in the VM.
 
 The operator uses every new surface above on the VM's Hermes Desktop: the module screens (all 13), the core
 screen, the change form and the registry, Finish and review, a results view, the log, an approved change and a
-breaker stop. Each finding is fixed or recorded with a disposition.
+breaker stop, and the Models area (strip and all five tabs). Each finding is fixed or recorded with a
+disposition.
+
+## 7. Models area (plan 1)
+
+The live checks of [25-models-area-prework.md](25-models-area-prework.md) section 4 that tests cannot make. Run
+them after step 0 on a fresh install of the RC (`hermes plugins install ... --ref <RC>`, then enable), with these
+grants: inbox `core.read` and `ui.panel`; meter `hermes.hooks` and `ui.panel`; resources `fs.read` and `ui.panel`;
+router `hermes.hooks`, `ui.panel` and `llm.free` (not `llm.paid`: the page grants it in M6); workers
+`hermes.delegation`, `hermes.hooks`, `schedule` and `ui.panel`. Turn the API on (`[api] enabled = true` in the data
+directory's `config.toml`) and restart the gateway. Hermes Desktop needs a provider with a main model that
+answers; M6 and M7 also need one paid model of that provider, otherwise mark them "not run".
+
+| # | Do (Hermes dashboard, Signalbox tab, Models) | Expected |
+|---|---|---|
+| M1 | Open the tab | Models is the first view: strip, then Models, Subagents, When to switch, History, Settings. No command, action name or permission id anywhere on the page |
+| M2 | Add two free models and one paid model of the provider | Each is Check then Apply. A paid model with no known price asks for a price per million tokens (input and output) and cannot be added without one |
+| M3 | Make primary on one free model; send one chat message | Strip: that model, "your primary, in use". History (24 hours) shows the change |
+| M4 | Fill the list to 20, then add a 21st | Refused with exactly: `The list holds 20 models; remove one first.` |
+| M5 | Remove the primary from the list | One sentence names each use and the page asks for a replacement in the same set of changes. Cancel leaves everything as it was |
+| M6 | When to switch, Spending rule: $1 a day, "stay on free models" | One set with two steps, the limit first, then "Let Signalbox use paid models" with its money warning before Apply. One Apply sets both; Undo per step |
+| M7 | Look at the Spending rule and today's spend | The amount, the choice and today's spend ($0.00); no error text |
+| M8 | Primary's row menu: quota of 1 request; send two chat messages | The second goes out on another free model. Strip: "quota used up, on another model until ..." with Keep and Back now; History shows the switch |
+| M9 | Keep; send a message | Strip says "kept by you"; the model does not move back |
+| M10 | Back now; send a message | Back on the primary at the next request, or the strip says why not |
+| M11 | Subagents, Add a subagent: name, one sentence, one model | It appears with its model and cost kind; Change opens a picker; Use this model and Cancel work |
+| M12 | History: 24 hours, 7 days, 30 days | Newest first; M3, M6, M8, M9, M10 and M11 each have a row; Undo beside changes that can be put back; no cost column (deferred to plan 2) |
+| M13 | Settings | Only: "Instances and projects arrive in the next release." |
+| M14 | Whole area by keyboard only, at widths about 1280, 1366, 1920 and one very wide | Every control reachable; every light also carries its word; nothing cut off or overlapping |
+| M15 | Stop the router (`module deactivate router`), reload; start it again | With the router stopped each tab says in words what is missing: no error code, no command |
+
+Evidence for the record: `hermes --version`, `signalbox version`, `module list`, `audit verify`,
+`audit tail --n 120`, `report show --kind health`, and a screenshot of the Models tab and of History.
 
 ## Findings
 
