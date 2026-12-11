@@ -15,10 +15,13 @@ Every finding gets a row in "Findings" at the end, with a disposition (fixed in 
 
 ## 0. Before each run
 
-1. On the workstation, elevated: `.normal/scripts/signalbox-vm/setup-vm.ps1 -Step Restore -Name clean-hermes`,
-   then start the VM. Every run starts from the same clean Windows with Hermes Desktop and Python, and no
-   Signalbox.
-2. In the VM: `hermes --version` (note it; CI pins v0.23.2, the workstation has v0.23.6).
+1. On the workstation: `Stop-VM -Name signalbox-test -Force`, then
+   `Restore-VMSnapshot -VMName signalbox-test -Name clean-hermes-2 -Confirm:$false` and `Start-VM -Name signalbox-test`
+   (operator decision Q-SY-H6-VM-2 (a), 2026-12-09: the first checkpoint `clean-hermes` had a command-line Hermes
+   with no provider and is not a baseline). Every run starts from the same clean Windows with the current Hermes
+   Desktop, one connected provider whose main model answers a chat, Python, and no Signalbox.
+2. In the VM: `hostname` prints `SIGNALBOX-TEST` (otherwise stop: this is the workstation), and
+   `hermes --version` (note it; CI pins v0.23.2, the workstation's Desktop reports Hermes Agent v1.0.0).
 
 ## 1. Counted acceptance run (as for 1.1.0)
 
