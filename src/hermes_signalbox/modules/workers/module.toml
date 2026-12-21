@@ -8,6 +8,7 @@ version = "0.8.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Worker roles and teams for Hermes delegation: each role routes to its own model pool or Hermes profile; a ledger of spawned work, stuck and loop detection."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/workers/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "workers_module:WorkersModule"
@@ -18,12 +19,99 @@ request = ["hermes.hooks", "hermes.delegation", "schedule", "ui.panel", "llm.pai
 
 [contributes]
 hooks = ["subagent_start", "subagent_stop"]
-commands = ["report", "roles", "teams", "ledger", "role_set", "role_remove", "team_set", "team_remove"]
+commands = ["report", "roles", "teams", "ledger", "role_set", "role_remove", "team_set", "team_remove", "results"]
 panels = ["workers.status"]
 log_streams = ["workers"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Hermes delegation can use the worker roles, and stuck or looping workers are reported."
+stop_effect = "With delegation.backend set to signalbox, Hermes refuses delegate_task, because no worker role is available. Stuck workers are not reported."
 
 [update]
 source = "bundled"
+
+[actions.report]
+meaning = "Number of roles, delegated runs by state, routing outcomes of the last 24 hours, and whether paid use is allowed."
+changes_state = false
+model = true
+
+[actions.roles]
+meaning = "List the roles."
+changes_state = false
+model = true
+
+[actions.teams]
+meaning = "List the teams and their roles."
+changes_state = false
+model = true
+
+[actions.ledger]
+meaning = "List delegated runs with their state."
+changes_state = false
+model = true
+args.state = { type = "string", meaning = "running, stuck, done, failed or all (default all)." }
+args.limit = { type = "integer", meaning = "Most runs returned, 1 to 500 (default 50)." }
+
+[actions.role_set]
+meaning = "Add or change a role that delegated tasks can name."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the role.", required = true }
+args.description = { type = "string", meaning = "What the role does." }
+args.profile = { type = "string", meaning = "Hermes profile the role runs as (default: none)." }
+args.tier = { type = "string", meaning = "Size class T1 to T5 (default T2)." }
+args.max_minutes = { type = "integer", meaning = "Minutes after which a run counts as stuck, 1 to 1440 (default 30)." }
+args.paid = { type = "boolean", meaning = "The role's profile model is paid (default false)." }
+
+[actions.role_remove]
+meaning = "Delete a role."
+changes_state = true
+args.name = { type = "string", meaning = "The role.", required = true }
+
+[actions.team_set]
+meaning = "Add or change a team: a named group of roles."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the team.", required = true }
+args.roles = { type = "string", meaning = "Comma-separated role names; at least one, each must exist.", required = true }
+args.description = { type = "string", meaning = "What the team is for." }
+
+[actions.team_remove]
+meaning = "Delete a team; its roles stay."
+changes_state = true
+args.name = { type = "string", meaning = "The team.", required = true }
+
+[settings.default_role]
+type = "string"
+default = ""
+meaning = "Role given to a delegated task that names none; empty means no role."
+
+[settings.loop_window_minutes]
+type = "integer"
+default = 10
+minimum = 1
+maximum = 1440
+meaning = "Minutes within which the same goal routed loop_limit times is refused as a loop."
+
+[settings.loop_limit]
+type = "integer"
+default = 3
+minimum = 2
+maximum = 20
+meaning = "How often the same goal may be routed within loop_window_minutes before it is refused."
+
+[settings.check_seconds]
+type = "integer"
+default = 60
+minimum = 10
+maximum = 3600
+meaning = "Seconds between checks for delegated tasks that seem stuck."
+
+[actions.results]
+meaning = "Delegations routed and refused over the period, and the workers started, finished, failed and stuck."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every delegated task goes to a declared role's worker, and no worker is left stuck."

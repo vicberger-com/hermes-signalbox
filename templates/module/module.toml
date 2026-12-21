@@ -9,6 +9,10 @@ version = "0.1.0"
 license = "Apache-2.0"
 license_class = "open"            # open | proprietary-connector
 summary = "Template module that shows the full contract and does nothing else."
+# Optional links shown to the operator (1.1). Plain https URLs only: no credentials, spaces or quotes.
+# homepage = "https://example.com/my-module"
+# docs = "https://example.com/my-module/docs"
+# based_on = [{name = "upstream-project", url = "https://example.org/upstream", license = "MIT"}]
 requires_core = ">=1.0,<2"        # core versions it runs on; enforced: a mismatch refuses the module
 isolation = "in-process"          # in-process (this repository only) | subprocess
 entry = "example:ExampleModule"
@@ -32,6 +36,32 @@ log_streams = ["example"]
 [lifecycle]
 activation = "manual"             # manual | auto | disabled
 idle_stop_seconds = 0             # > 0 only with activation = "auto"
+# Optional (ADR-0017): what starting and stopping changes, one plain sentence each (at most 300 characters).
+# The dashboard shows it before the operator confirms Start or Stop.
+# start_effect = "Reports are written every hour."
+# stop_effect = "No reports are written; the ones already stored stay."
 
 [update]
 source = "bundled"                # bundled | git (git needs url and a 40-character commit SHA in ref)
+
+# Settings this module reads from [modules.example] in config.toml (ADR-0017). Declare every key the code
+# accepts, and no other; `config show --module example` shows each one with its value, default and meaning.
+# type: integer | boolean | string | list (of strings). Give `default`, or `default_text` when the default is
+# computed at run time. Optional: minimum/maximum (integers), choices (strings and lists), sensitive = true
+# (shown only as set or not set). The template reads no settings, so this stays commented out.
+# [settings.interval_minutes]
+# type = "integer"
+# default = 15
+# minimum = 1
+# maximum = 1440
+# meaning = "Minutes between checks."
+
+# Actions this module registers (ADR-0017): one table per name in contributes.commands. When [actions] is
+# present, register_action refuses a registration that differs (arguments, their types, `model`, `required`).
+# model = true: the Hermes model and other modules may run it; never together with changes_state = true.
+# The template registers no actions, so this stays commented out.
+# [actions.report]
+# meaning = "What the module did today."
+# changes_state = false
+# model = true
+# args.days = { type = "integer", meaning = "Days back (default 1).", required = false }

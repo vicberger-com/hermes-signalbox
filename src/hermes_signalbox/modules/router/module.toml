@@ -8,6 +8,7 @@ version = "0.4.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Picks the model for each Hermes request from the registry: free first, paid only by rule and budget, failover with cool-down."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/router/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "router_module:RouterModule"
@@ -18,12 +19,113 @@ request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 
 [contributes]
 hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
-commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear"]
+commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
+            "readiness", "check"]
 panels = ["router.status"]
 log_streams = ["router"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Each Hermes LLM request gets a model picked from the resource registry, with failover and the paid-use rules."
+depends_on = ["resources"]
+stop_effect = "Requests go out with the model Hermes chose, unrouted: no failover, and the paid budget and its turn block (hard_stop) do not apply."
 
 [update]
 source = "bundled"
+
+[actions.status]
+meaning = "Pins, paid rules, the paid budget and today's paid use, models cooling down, and recent decisions."
+changes_state = false
+model = true
+
+[actions.explain]
+meaning = "What the router would choose now for a request of the given size and needs; nothing is sent."
+changes_state = false
+model = true
+args.tokens = { type = "integer", meaning = "Estimated request size in tokens (default 1000)." }
+args.tools = { type = "boolean", meaning = "The request uses tools (default false)." }
+args.vision = { type = "boolean", meaning = "The request contains images (default false)." }
+args.consumer = { type = "string", meaning = "Whose pool to use (default: the configured consumer)." }
+
+[actions.pin]
+meaning = "Always use one model for a consumer while it is usable."
+changes_state = true
+args.consumer = { type = "string", meaning = "main, or subagent:, function: or agent: followed by a name.", required = true }
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.auto]
+meaning = "Remove a consumer's pin, so the router chooses again."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+
+[actions.rule_add]
+meaning = "Allow paid models for a consumer's requests of this size class and above."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+args.min_tier = { type = "string", meaning = "T1 to T5, the smallest size class that may go out paid.", required = true }
+
+[actions.rule_remove]
+meaning = "Remove a consumer's paid rule, so none of its requests go out paid."
+changes_state = true
+args.consumer = { type = "string", meaning = "The consumer.", required = true }
+
+[actions.budget]
+meaning = "Set how many paid requests are allowed per day."
+changes_state = true
+args.paid_requests_per_day = { type = "integer", meaning = "From 0 to 1000000; 0 allows none.", required = true }
+
+[actions.cooldown_clear]
+meaning = "End a cool-down early, so the model or scope is tried again."
+changes_state = true
+args.id = { type = "string", meaning = "The model or scope that is cooling down, as status shows it.", required = true }
+
+[actions.check]
+meaning = "Review a change to pins, paid rules or the paid budget before it is applied: what it does, whether it can spend money, how to undo it."
+changes_state = false
+model = true
+args.action = { type = "string", meaning = "The router action to review, such as budget.", required = true }
+args.args = { type = "string", meaning = "Its arguments, as one JSON object.", required = true }
+
+[settings.consumer]
+type = "string"
+default = "main"
+meaning = "Which consumer's model list the router routes for: main, or subagent:, function: or agent: followed by a name."
+
+[settings.providers]
+type = "list"
+default = ["openrouter"]
+meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged."
+
+[settings.max_attempts]
+type = "integer"
+default = 3
+minimum = 1
+maximum = 10
+meaning = "Failed attempts in one turn after which the router stops rerouting and lets requests pass through."
+
+[settings.cooldown_seconds]
+type = "integer"
+default = 60
+minimum = 5
+maximum = 86400
+meaning = "Seconds a model that just failed is skipped before the router tries it again."
+
+[settings.hard_stop]
+type = "boolean"
+default = false
+meaning = "When true, a turn that would go out on a paid model after the free ones are used up is blocked instead."
+
+[actions.results]
+meaning = "Requests routed and not routed over a period, with the reason for each one not routed."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[actions.readiness]
+meaning = "Whether the router can do its work now, and if not, why: with no model to choose, every request goes out unrouted."
+changes_state = false
+model = true
+
+[results]
+standard = "Every request Hermes sends is routed to a model from the registry; each one that is not says why."

@@ -23,6 +23,21 @@ it for a moment; removal is retried for up to 1.5 s, and if it still fails the r
 `offload` log stream records `workdir_cleanup_failed` (connector, error class, path). Empty leftovers older than
 10 minutes are removed on the next run.
 
+## Results (`module results offload`)
+
+Standard: Each task handed to an outside agent or service is sent with only the fields its connector allows, and a process run leaves no working directory behind.
+
+`results` counts, per connector, the runs over the period, those that failed (the other side's answer or exit code) and the working directories a process run could not remove. The standard is met when none was left behind.
+
+## Log (`module log offload`)
+
+Stream `offload`. Field names only: the data sent and the answer are never logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `run` | A `run` was sent to a connector (refused payloads are not sent and not logged) | `connector`, `fields`, `outcome` (`ok` or `failed`), `error` (class, on failure), `duration_ms` |
+| `workdir_cleanup_failed` | A process run's empty working folder could not be removed | `connector`, `error` (class), `path` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

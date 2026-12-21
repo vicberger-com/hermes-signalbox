@@ -30,7 +30,8 @@ Refusals reach the model as a core-written sentence with a code: `worker_role_re
 - Each routed task and the subagent it became (linked by a goal digest; the module never sees goal text) is
   recorded, with status, duration and the chosen model or profile. It survives restarts.
 - A worker running past its role's `max_minutes` (60 for unrouted children) is marked `stuck`, audited and
-  announced once as `workers.stuck`. Hermes gives plugins no handle to stop a `delegate_task` child, so the
+  announced once as `workers.stuck`. Hermes offers plugins no public way to stop a `delegate_task` child
+  the model started (its `subagent_lifecycle.cancel` covers only children a plugin launches itself), so the
   operator stops it.
 - The same goal routed `loop_limit` (3) times within `loop_window_minutes` (10) is refused
   (`workers.loop`, audited).
@@ -39,6 +40,23 @@ Refusals reach the model as a core-written sentence with a code: `worker_role_re
 - Every role you define is offered to the model. Do not define a persona with more power than you want the
   model to be able to use.
 - Loop detection ignores case, spacing and punctuation; a reworded goal is a new task.
+
+## Results (`module results workers`)
+
+Standard: Every delegated task goes to a declared role's worker, and no worker is left stuck.
+
+`results` counts the delegations over the period, routed and refused (by reason: unknown role, no role given, a loop, no model, paid not granted), and the workers started, finished, failed and marked stuck. The standard is met when no worker was stuck.
+
+## Log (`module log workers`)
+
+Stream `workers`. The task text and the worker's answer are never logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `route` | A `delegate_task` was routed or refused | `role`, `outcome` (`routed`, or why it was refused), `target` |
+| `started` | A worker started | `child`, `role` (empty when the start matched no route) |
+| `stopped` | A worker ended | `child`, `status` (`done` or `failed`), `duration_ms` |
+| `stuck` | A worker ran past its role's limit | `child`, `role`, `minutes` |
 
 ## Control surface
 

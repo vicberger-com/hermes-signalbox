@@ -32,12 +32,18 @@ modules, grants and data carry over. Names do not: update anything you typed or 
 3. Restart the gateway (`hermes gateway restart`). On its first start Signalbox copies the old data directory
    (next section). Check with `hermes signalbox audit tail`: the newest records include `core.migrated`, with the
    old path under `from`.
-4. Rename `SWITCHYARD_DATA_DIR` and `SWITCHYARD_SECRET_*` in your environment or `.env` to the `SIGNALBOX_` names.
-5. Update anything that calls the old commands or tool names (scripts, saved prompts, scheduled tasks, the
+4. If you route Hermes delegation through the `workers` module, your Hermes `config.yaml` has
+   `delegation.backend: switchyard`. Change it: `hermes config set delegation.backend signalbox`.
+5. Rename `SWITCHYARD_DATA_DIR` and `SWITCHYARD_SECRET_*` in your environment or `.env` to the `SIGNALBOX_` names.
+6. Update anything that calls the old commands or tool names (scripts, saved prompts, scheduled tasks, the
    standalone service from USER-GUIDE section 10).
-6. When everything works, delete the old data directory if you no longer need it for a rollback.
+7. When everything works, delete the old data directory if you no longer need it for a rollback.
 
 ## How the data directory is copied
+
+A data directory that contains a symbolic link or a Windows junction is not copied: Signalbox stops with a
+message naming the link. Replace the link with the files it points to and start again, or copy the directory
+by hand.
 
 On the first start of 1.1, when the new data directory has no state yet, Signalbox looks for exactly one old
 one next to it: `agent-plugin-switchyard-*` in Hermes, `switchyard` for the standalone default. If it finds one:
@@ -62,7 +68,7 @@ deprecated variable) is used as is: nothing is copied into it.
 
 ## Rolling back to 1.0.3
 
-The old directory is untouched by the copy, so reinstalling Switchyard 1.0.3 resumes where it stopped. It does not
+The copy changes nothing in the old directory except for adding one file, `migrated-to-signalbox.txt`, so reinstalling Switchyard 1.0.3 resumes where it stopped. That file is what stops a second copy: if the new directory is ever lost or reset, Signalbox starts empty instead of bringing the 1.0.x state (and grants you have revoked since) back. Delete the file only if you want the directory copied again. It does not
 see what happened under Signalbox, which wrote only to the new directory.
 
 Record: [ADR-0015](adr/0015-rename-to-signalbox.md).

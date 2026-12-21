@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import sys
 import threading
 import time
@@ -42,7 +43,7 @@ from hermes_signalbox.discovery import (
     ModuleInfo as ModuleInfo,  # re-exported: callers import it from lifecycle
 )
 from hermes_signalbox.discovery import ModuleStatus as ModuleStatus  # re-exported likewise
-from hermes_signalbox.errors import CapabilityDenied, SignalboxError, UsageError
+from hermes_signalbox.errors import CapabilityDenied, DeclarationMismatch, SignalboxError, UsageError
 from hermes_signalbox.events import EventBus
 from hermes_signalbox.host_t2 import T2Module
 from hermes_signalbox.manifest import Manifest, core_compatibility, load_manifest, loaded_inside
@@ -55,10 +56,22 @@ REQUIRED_METHODS = ("activate", "deactivate", "health")
 _MAX_HEALTH_DETAIL = 200
 
 
+# ADR-0017: the one activation error whose text is shown, and only in the exact form the core writes it
+# (validated action, module and argument names; type names; no module-supplied free text).
+_DECLARATION_MISMATCH = re.compile(
+    r"action '[a-z][a-z0-9_-]{0,63}' of '[a-z][a-z0-9_-]{0,63}' [a-z0-9_ '\[\],=:]{1,300}\Z"
+)
+
+
 def _error_name(exc: BaseException) -> str:
-    """Exception class name; for errors raised inside a T2 child, the child's original class."""
+    """Exception class name; for errors raised inside a T2 child, the child's original class. A declaration
+    mismatch (ADR-0017) also says which action and what differs, so the operator can fix it."""
     remote = getattr(exc, "remote_type", None)
-    return remote if isinstance(remote, str) else type(exc).__name__
+    if isinstance(remote, str):
+        return remote
+    if type(exc) is DeclarationMismatch and _DECLARATION_MISMATCH.match(str(exc)):
+        return f"DeclarationMismatch: {exc}"
+    return type(exc).__name__
 
 
 class ModuleManager(ModuleDirectory):
@@ -284,8 +297,10 @@ class ModuleManager(ModuleDirectory):
         detail = {"reason": reason} if reason else {}
         self._record("module.deactivated", module_id, actor, **detail)
 
-    def health(self, module_id: str) -> tuple[bool, str]:
-        """Poll the module's ``health()``. An exception fails the module closed."""
+    def health(self, module_id: str, *, fail_closed: bool = True) -> tuple[bool, str]:
+        """Poll the module's ``health()``. An exception fails the module closed, unless ``fail_closed`` is
+        false: then it is only reported, so a read (the dashboard's list and screens) changes nothing
+        (#242 A-7)."""
         with self._lock:
             e = self._entry(module_id)
             if e.status is not ModuleStatus.ACTIVE:
@@ -294,7 +309,8 @@ class ModuleManager(ModuleDirectory):
         try:
             result = instance.health()
         except Exception as exc:
-            self._fail(e, exc)
+            if fail_closed:
+                self._fail(e, exc)
             return False, f"health check raised {_error_name(exc)}"
         return self._normalise_health(result)
 
@@ -323,19 +339,24 @@ class ModuleManager(ModuleDirectory):
             self._persist_mode(e)  # H4 R1-F9: the mode column only; the hosting process owns ``state``
         self._record("module.mode_changed", module_id, actor, mode=mode)
 
-    def start_auto(self, *, actor: str) -> None:
+    def start_auto(self, *, actor: str) -> dict[str, list[str]]:
         """Activate every ``auto`` module that is stopped or verified and holds every capability it requests
         except those listed as ``optional``.
 
-        A module still waiting for grants is left alone (``module.auto_skipped``) rather than failed."""
+        A module still waiting for grants is left alone (``module.auto_skipped``) rather than failed. Returns
+        those modules with the capabilities each still needs, so the hosting process can tell the operator
+        (#221)."""
+        skipped: dict[str, list[str]] = {}
         for module_id in self.ids():
             e = self._entries[module_id]
             if self._current_mode(e) == "auto" and e.status in (ModuleStatus.VERIFIED, ModuleStatus.STOPPED):
                 missing = sorted(e.manifest.requested - e.manifest.optional - self._policy.granted(module_id))
                 if missing:
                     self._record("module.auto_skipped", module_id, actor, missing=",".join(missing))
+                    skipped[module_id] = missing
                     continue
                 self.activate(module_id, actor=actor)
+        return skipped
 
     def touch(self, module_id: str) -> None:
         """Mark a module as used now (resets its idle timer)."""

@@ -238,7 +238,8 @@ def test_h4_r1_f11_list_rows_carry_health(api: Any, routed: Core) -> None:
 
 def test_h4_r1_f11_a_failing_check_says_so(api: Any, routed: Core, monkeypatch: pytest.MonkeyPatch) -> None:
     routed.run("module", "activate", {"id": "aaa"}, actor="cli")
-    monkeypatch.setattr(routed.manager, "health", lambda module_id: (False, "disk full " + "x" * 300))
+    # #242 A-7: the list reads health as a probe (fail_closed=False), so the stand-in takes the keyword
+    monkeypatch.setattr(routed.manager, "health", lambda module_id, **_kw: (False, "disk full " + "x" * 300))
     [row] = [r for r in asyncio.run(api.modules()) if r["id"] == "aaa"]
     assert row["health"].startswith("failing: disk full") and len(row["health"]) <= 120
 
@@ -250,7 +251,7 @@ def test_h4_r1_f11_a_health_call_that_errors_leaves_the_list_intact(
 
     routed.run("module", "activate", {"id": "aaa"}, actor="cli")
 
-    def boom(module_id: str) -> tuple[bool, str]:
+    def boom(module_id: str, **_kw: object) -> tuple[bool, str]:
         raise SignalboxError("gone")
 
     monkeypatch.setattr(routed.manager, "health", boom)

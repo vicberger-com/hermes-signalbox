@@ -24,7 +24,12 @@ SEEDED = FIX / "seeded"
 
 
 def sc(core: Core, action: str, actor: str = "t", **args: Any) -> Any:
-    return core.run("module", "action", {"id": "scanner", "action": action, "args": args}, actor=actor)
+    out = core.run("module", "action", {"id": "scanner", "action": action, "args": args}, actor=actor)
+    if isinstance(
+        out, dict
+    ):  # H6 WP9a: a change result also says what its check found; tested in test_h6_wp9
+        out.pop("change", None)
+    return out
 
 
 def fake_tool(bin_dir: Path, name: str, stdout_file: Path | None, code: int = 1, text: str = "") -> None:
@@ -278,3 +283,46 @@ def test_process_broker_bounds(core: Core, tmp_path: Path, fakes: Path) -> None:
     assert time.monotonic() - started < 15  # a grandchild holding output no longer blocks the timeout
     done = spawn.run(["bandit", "0"], timeout=20, max_output=100)
     assert done.stdout.startswith("caf\ufffd") and len(done.stdout) == 100 and done.truncated
+
+
+def test_h6_wp4b_each_scan_and_each_full_run_is_logged(core: Core) -> None:
+    from sy_testing import log_events
+
+    out = sc(core, "run_now")
+    events = log_events(core, "scanner")
+    scans = [f for e, f in events if e == "scan"]
+    assert len(scans) == out["runs"] == 6
+    assert {"scanner", "outcome", "findings", "new"} <= set(scans[0])
+    assert events[-1] == ("scan_finished", {"runs": 6, "failures": out["failures"], "new": out["new"]})
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_scanner_results_count_runs_failures_and_new_findings(core: Core, fakes: Path) -> None:
+    assert _results(core, "scanner")["met"] is None
+    sc(core, "run_now")
+    fake_tool(fakes, "semgrep", None, code=2, text="fatal: rules could not be fetched")
+    sc(core, "run_now")
+    answer = _results(core, "scanner")
+    m = _measures(answer)
+    assert m["Scanner runs"] == 12 and m["Failed runs"] == 1
+    assert m["New findings"] >= 5 and m["Open findings now"] >= 1
+    assert answer["met"] is False and "semgrep" in answer["summary"]
+    rows = {r[0]: r[1:] for r in answer["tables"][0]["rows"]}
+    assert rows["semgrep"][:2] == [2, 1]

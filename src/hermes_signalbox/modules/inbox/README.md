@@ -16,6 +16,22 @@ Collects operator notifications for the Signalbox dashboard tab. Q&A:
 Notifications below `min_severity` (default `low`) are dropped. Nothing leaves the machine. Grant `core.read`
 (needed to receive `core.notify`, which carries every module's notifications) and `ui.panel`, then activate.
 
+## Results (`module results inbox`)
+
+Standard: Every notice a module raises is kept in the Inbox until someone acknowledges it; none is dropped unseen.
+
+`results` counts the notices that arrived over the period, by severity, how many of them are still open (and how many of those are high or critical), how many were acknowledged, and how many were dropped to stay within the 1000 notices the Inbox keeps. The standard is met when none was dropped.
+
+## Log (`module log inbox`)
+
+Stream `inbox`. A notice's title and detail are never logged; they are in the Inbox.
+
+| Event | When | Fields |
+|---|---|---|
+| `notice` | A notice was kept (one below `min_severity` is dropped and not logged) | `type`, `severity`, `module` |
+| `acked` | One notice was acknowledged | `id` |
+| `acked_all` | Every open notice was acknowledged | `count` |
+
 ## Control surface
 
 | Kind | Name | Model may run |
@@ -26,9 +42,14 @@ Notifications below `min_severity` (default `low`) are dropped. Nothing leaves t
 
 ## Dashboard
 
+The Inbox view of the Signalbox tab shows each notice with its time, severity (a word and a symbol), sender and
+labelled details, merges identical notices with a count, and filters by Open, Acknowledged or All. The tab
+shows how many are open. User guide, section 5.
+
 The control API that Hermes starts for the dashboard serves only a dashboard profile: module list, show, panels,
 activate/deactivate, reports, audit reads and the inbox actions. Other module actions run with the model's
-rights (read-only only). Grants, modes, installs, updates, removal and config are refused there; use the
+rights (read-only only). The start mode can be set there (1.1). Grants, installs, updates, removal and config
+are refused there; use the
 command line or `/signalbox` in a Hermes chat (`hermes-signalbox api serve` keeps the full API for them).
 
 Set `[api] enabled = true` in Signalbox's `config.toml` and restart Hermes; the **Signalbox** tab then shows

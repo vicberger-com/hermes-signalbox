@@ -6,23 +6,39 @@ A security-first, open-source control plane for [Hermes Agent](https://github.co
 one small core framework plus snap-on modules that manage skills, plugins, model/resource pools, sub-agents,
 token use, security testing, reporting and updates. Hermes can operate 100% of it; so can a human.
 
-**Status:** v1.0.3. The core (module lifecycle with in-process and subprocess hosts, default-deny capabilities,
+**Status:** v1.1.0, **Beta**: in active development, one operator so far and no external review
+(see [SECURITY.md](SECURITY.md)). The 1.x number marks the stable module contract, not maturity; GitHub
+releases are published as pre-releases while this holds. The core (module lifecycle with in-process and subprocess hosts, default-deny capabilities,
 hash-chained audit log, secrets by reference, CLI, loopback API, Hermes plugin) and twelve bundled modules:
 secrets, resource registry and pools, router and failover, metering and quotas, skill activation, supervisor,
 workers, output trimming, dashboard and inbox, security scanners, offload connectors, and module updates. Built
 by a Hermes instance following [AGENTS.md](AGENTS.md); every phase had a fresh security review (results in each
 module README and `docs/qa/`).
 
-Start with the [user guide](docs/USER-GUIDE.md). Install by owner/repository and commit
+**Start here:** [QUICKSTART.md](docs/QUICKSTART.md) — 5 minutes to a working dashboard.
+
+Install by owner/repository and commit
 (`hermes plugins install vicberger-com/hermes-signalbox --ref <SHA>`).
+
+**Capability grants required** — each module needs grants before it runs. See the [capabilities table](docs/USER-GUIDE.md#3-grant-capabilities-and-activate-a-module) for the exact commands per module.
 
 **Priorities (in order, used to break every tie):** 1 security, 2 utility, 3 open source, 4 speed and capacity,
 5 size and code clarity.
+
+## Principle: trust but validate
+
+Signalbox does work for you; it does not ask you to take that on faith. For every function you should be
+able to see whether it is safe, whether it was done, whether it was done right and what could improve, and
+to correct it ([ADR-0016](docs/adr/0016-trust-but-validate.md)). Where the product does not yet meet this
+is listed in [docs/qa/20-validation-gap.md](docs/qa/20-validation-gap.md): today each module has a status
+panel and settings, and the dashboard does not yet show them.
 
 ## Read in this order
 
 | File | What it is |
 |---|---|
+| [docs/QUICKSTART.md](docs/QUICKSTART.md) | **Start here** — 5-minute zero-to-dashboard path |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues: Symptom → Cause → Fix |
 | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | Install, first run, grants, activation, dashboard, updates, uninstall |
 | [docs/REFERENCE.md](docs/REFERENCE.md) | Every operation, tool, core setting, audit action and event |
 | [docs/wiki/README.md](docs/wiki/README.md) | Wiki framework: structure, page types, templates, publishing |

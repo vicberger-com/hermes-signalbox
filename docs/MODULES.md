@@ -131,3 +131,16 @@ the API and a Hermes tool.
   notes; scheduled update checks.
 - **Capabilities:** `net.outbound` (declared sources), `fs.write`, `schedule`.
 - **Acceptance:** tampered update rejected; failed health check rolls back; SBOM delta produced for each update.
+
+## M13 loop and runaway-spend circuit breakers (added in H6, ADR-0020)
+
+- **Does:** stops a turn that keeps repeating a failing tool call (the same tool, the same error, N times in a
+  row in one session) or spends tokens faster than a set rate per minute: blocks every further tool call and
+  the next turns, raises one Inbox notice, and waits for the operator to acknowledge it.
+- **Hermes:** `post_tool_call` and `post_api_request` (counting), `pre_tool_call` (block) and `pre_llm_call`
+  (turn gate). Hermes fails `pre_tool_call` closed on its timeout.
+- **Capabilities:** `hermes.hooks`, `hermes.tool_gate` (new in 1.2), `notify`, `ui.panel`. Starts `manual`.
+- **Sources:** #223 idea 8 and #249 (the operator's install: 4.3 % of tool calls were exact repeats within five
+  minutes). No upstream code.
+- **Acceptance:** each rule blocks with a stated reason and raises one notice; nothing is blocked while the
+  module is off; the model cannot acknowledge; a hung gate blocks the call (real-Hermes test).

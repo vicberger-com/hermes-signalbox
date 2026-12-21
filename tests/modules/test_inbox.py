@@ -208,7 +208,8 @@ def test_dashboard_backend_proxy(core: Core, monkeypatch: pytest.MonkeyPatch, tm
     monkeypatch.setattr("hermes_signalbox.api.ApiClient.from_data_dir", lambda d: Client())
     assert any(m["id"] == "inbox" for m in asyncio.run(mod.modules()))
     assert asyncio.run(mod.report("health"))["kind"] == "health"
-    assert asyncio.run(mod.inbox("open")) == {"items": []}
+    # H5 WP4 (#208): the route adds the grouped view and the open count to the stored items
+    assert asyncio.run(mod.inbox("open")) == {"items": [], "groups": [], "open": 0}
     asyncio.run(mod.module_lifecycle("inbox", "deactivate"))
     for call in (
         mod.module_lifecycle("inbox", "remove"),
@@ -235,10 +236,13 @@ def test_dashboard_api_profile_refuses_privileged_ops(core: Core) -> None:
         for noun, verb, params in [
             ("module", "grant", {"id": "inbox", "capability": "ui.panel"}),
             ("module", "revoke", {"id": "inbox", "capability": "ui.panel"}),
-            ("module", "mode", {"id": "inbox", "mode": "manual"}),
+            ("module", "remove", {"id": "inbox"}),
         ]:
             with pytest.raises(SignalboxError, match="not served by the Signalbox API inside Hermes"):
                 client.request(noun, verb, params)
+        # H5 WP3 (#206): the start mode is served by the dashboard profile, audited as the dashboard
+        assert client.request("module", "mode", {"id": "inbox", "mode": "manual"})["mode"] == "manual"
+        assert core.audit_log.tail(1)[0]["actor"] == "dashboard"  # its own actor since H6 WP4 (#242 A-4)
         core.bus.publish("meter", "meter.exhausted", {"quota": "day"})
         items = client.request("module", "action", {"id": "inbox", "action": "list", "args": {}})["items"]
         client.request("module", "action", {"id": "inbox", "action": "ack", "args": {"id": items[0]["id"]}})
@@ -279,3 +283,82 @@ def test_review_fixes(core: Core) -> None:
     kept = ib(core, "list", state="all", limit=500)["items"]
     assert len(kept) == 5 and any(i["severity"] == "critical" for i in kept)
     inst.on_event.__globals__["KEEP"] = 1000
+
+
+def test_h5_r10_a_notice_is_from_whoever_published_it(core: Core) -> None:
+    """Independent review R-10: only the core may say which module an event is about."""
+    core.bus.publish("evil", "evil.alert", {"module": "supervisor", "severity": "critical"})
+    core.bus.publish("core", "module.failed", {"module": "router", "error": "x"})
+    by_type = {i["type"]: i for i in ib(core, "list", state="all")["items"]}
+    assert by_type["module.failed"]["module"] == "router"
+    if "evil.alert" in by_type:  # shown only if the inbox takes that event type at all
+        assert by_type["evil.alert"]["module"] == "evil"
+    inst = core.manager._entry("inbox").instance
+    inst.on_event(types.SimpleNamespace(type="module.failed", source="evil", data={"module": "supervisor"}))
+    newest = ib(core, "list", state="all")["items"]
+    assert "supervisor" not in {i["module"] for i in newest}
+    assert "evil" in {i["module"] for i in newest}
+
+
+def test_h6_wp4b_notices_and_acknowledgements_are_logged_without_their_text(core: Core) -> None:
+    from sy_testing import log_events
+
+    from hermes_signalbox.notify import NotifyBroker
+
+    notify = NotifyBroker(core.bus.publish, core.audit, core.redactor.redact).for_module("tester")
+    notify.send("high", "Disk full on the build box", "detail text")
+    item = ib(core, "list")["items"][0]
+    ib(core, "ack", id=item["id"])
+    ib(core, "ack_all")
+    events = log_events(core, "inbox")
+    assert events == [
+        ("notice", {"type": "core.notify", "severity": "high", "module": "tester"}),
+        ("acked", {"id": item["id"]}),
+        ("acked_all", {"count": 0}),
+    ]
+    assert "Disk" not in json.dumps(events) and "detail text" not in json.dumps(events)
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_inbox_results_count_what_arrived_what_is_open_and_what_was_dropped(core: Core) -> None:
+    assert _results(core, "inbox")["met"] is None  # nothing arrived: nothing to judge
+    core.bus.publish("supervisor", "supervisor.alert", {"key": "audit:chain", "severity": "critical"})
+    core.bus.publish("meter", "meter.threshold", {"quota": "day"})
+    core.bus.publish("meter", "meter.threshold", {"quota": "week"})
+    quota = next(i for i in ib(core, "list")["items"] if i["type"] == "meter.threshold")
+    ib(core, "ack", id=quota["id"])
+    answer = _results(core, "inbox")
+    m = _measures(answer)
+    assert m["Notices arrived"] == 3 and m["Still open"] == 2 and m["Acknowledged"] == 1
+    assert m["Open and high or critical"] == 1 and m["Dropped to stay within the limit"] == 0
+    assert answer["met"] is True
+    assert answer["summary"].startswith("3 notices arrived")
+    assert answer["standard"]
+    rows = {r[0]: r[1:] for r in answer["tables"][0]["rows"]}
+    assert rows["critical"] == [1, 1] and rows["medium"] == [2, 1]
+
+
+def test_h6_wp5b_inbox_results_say_when_notices_were_dropped(core: Core) -> None:
+    core.manager._entry("inbox").instance.on_event.__globals__["KEEP"] = 2
+    for i in range(4):
+        core.bus.publish("meter", "meter.threshold", {"quota": f"q{i}"})
+    answer = _results(core, "inbox")
+    assert _measures(answer)["Dropped to stay within the limit"] == 2
+    assert answer["met"] is False and "dropped" in answer["summary"]

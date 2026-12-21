@@ -6,6 +6,8 @@ A thin layer over ``Core.run``; the core never imports Hermes. What it registers
   ``signalbox_audit`` (verify, tail), ``signalbox_host``. The model can **not** grant or revoke
   capabilities, change modes, stop or remove modules, or start a module the operator keeps ``manual`` (H1
   C-6): a prompt-injected model could otherwise widen its own access. Those stay on human-initiated paths.
+  ``signalbox_request_change`` (H6 WP8) asks for one module change action, which runs only after the person
+  approves that exact call in Hermes's approval prompt (``hermes_signalbox.hermes.approved``).
 * **Slash command** ``/signalbox <noun> <verb> [id] [key=value ...]``: every operation, for the user.
 * **CLI command** ``hermes signalbox ...``: the full ``signalbox`` CLI against the plugin's data directory.
 * **Idle task** ``signalbox-audit-verify`` (daily): re-verifies the audit chain.
@@ -39,11 +41,15 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from hermes_signalbox import present
 from hermes_signalbox.api import ControlServer
 from hermes_signalbox.bridge import OBSERVER_HOOKS
 from hermes_signalbox.capabilities import CORE_ACTOR
 from hermes_signalbox.core import Core
 from hermes_signalbox.errors import SignalboxError
+from hermes_signalbox.hermes.approved import SCHEMA as APPROVAL_SCHEMA
+from hermes_signalbox.hermes.approved import TOOL as APPROVAL_TOOL
+from hermes_signalbox.hermes.approved import ApprovedChanges, hermes_bypassed
 from hermes_signalbox.hermes.config_port import HermesConfigAdapter
 from hermes_signalbox.hermes.delegation import make_provider
 from hermes_signalbox.ops import MODEL_ACTOR, OPERATIONS, UsageError
@@ -163,6 +169,7 @@ class HermesAdapter:
         self._host_mutex = threading.Lock()  # one hosting attempt at a time; also guards _server and _closing
         self._closing = False
         self._turn_attempted = False
+        self.approvals = ApprovedChanges(self.core, bypassed=hermes_bypassed)  # H6 WP8
 
     # registration -------------------------------------------------------------------------------------
 
@@ -174,6 +181,11 @@ class HermesAdapter:
                           description=AUDIT_SCHEMA["description"])  # fmt: skip
         ctx.register_tool("signalbox_host", "signalbox", HOST_SCHEMA, self.tool_host,
                           description=HOST_SCHEMA["description"])  # fmt: skip
+        # H6 WP8: a change the model asks for runs only after the person approves that call in Hermes's prompt
+        ctx.register_tool(APPROVAL_TOOL, "signalbox", APPROVAL_SCHEMA, self.tool_request_change,
+                          description=APPROVAL_SCHEMA["description"])  # fmt: skip
+        ctx.register_hook("pre_tool_call", self._approval_pre_tool_call)
+        ctx.register_hook("post_approval_response", self._approval_answer)
         ctx.register_command(
             "signalbox",
             self.command,
@@ -228,7 +240,10 @@ class HermesAdapter:
 
     def _start_hosting(self) -> None:
         with self.core._lock:  # hooks and tools of running turns use the core meanwhile
-            self.core.manager.start_auto(actor=CORE_ACTOR)
+            skipped = self.core.manager.start_auto(actor=CORE_ACTOR)
+        # #221: a module that is waiting for permissions used to be skipped silently. Say so once per start.
+        for line in present.start_notice(skipped, "hermes signalbox"):
+            _log.warning("%s", line)
         if self.core.config.api.enabled:  # M9: the dashboard tab talks to this loopback API
             try:
                 server = ControlServer(self.core, port=self.core.config.api.port, profile="dashboard")
@@ -429,10 +444,40 @@ class HermesAdapter:
     def tool_host(self, args: dict[str, Any], **_kw: Any) -> str:
         return self._call("host", "profile", {})
 
+    # H6 WP8 -----------------------------------------------------------------------------------------------
+
+    def _approval_pre_tool_call(self, **kw: Any) -> dict[str, Any] | None:
+        """``pre_tool_call`` for every tool: first the modules' tool gates (H6 WP7, ADR-0020), whose block
+        wins; then, for the change-request tool only, the approval step (H6 WP8)."""
+        try:
+            reason = self.core.bridge.dispatch_tool_gate(kw)
+        except Exception as exc:  # a bug in the gate path must not stop every tool call (Hermes times it out)
+            self._adapter_error("pre_tool_call", exc)
+            reason = None
+        if reason:
+            return {"action": "block", "message": reason}
+        if kw.get("tool_name") != APPROVAL_TOOL:
+            return None
+        self._turn_here()
+        return self.approvals.pre_tool_call(**kw)
+
+    def _approval_answer(self, **kw: Any) -> None:
+        try:
+            self.approvals.post_approval_response(**kw)
+        except Exception as exc:  # never break Hermes's approval flow; an unrecorded yes approves nothing
+            self._adapter_error("post_approval_response", exc)
+
+    def tool_request_change(self, args: dict[str, Any], **kw: Any) -> str:
+        self._turn_here()
+        try:
+            return self.approvals.tool(args, **kw)
+        except Exception as exc:
+            return self.core.redactor.redact(_error(exc))
+
     # human paths --------------------------------------------------------------------------------------
 
     def _help(self) -> str:
-        lines = ["Usage: /signalbox <noun> <verb> [id] [key=value ...]"]
+        lines = ["Usage: /signalbox <noun> <verb> [id] [key=value ...]   (add json=true for the raw data)"]
         lines += [f"  {n} {v}: {op.description}" for (n, v), op in sorted(OPERATIONS.items())]
         return "\n".join(lines)
 
@@ -447,6 +492,38 @@ class HermesAdapter:
         operation = OPERATIONS.get((noun, verb))
         if operation is None:
             return f"error: unknown operation '{noun} {verb}'"
+        # People type what the command line taught them: ``--kind health`` is read as ``kind=health``.
+        normal: list[str] = []
+        pairs: list[str] = []  # ``--arg KEY=VALUE`` words: action arguments
+        index = 0
+        while index < len(rest):
+            word = rest[index]
+            index += 1
+            if not word.startswith("--") or len(word) < 3:
+                normal.append(word)
+                continue
+            flag, equals, value = word[2:].partition("=")
+            key = flag.replace("-", "_")
+            known = operation.params.get(key)
+            if key == "arg" and "args" in operation.params:  # H6 WP2: the printed ``--arg KEY=VALUE`` form
+                pair = value if equals else (rest[index] if index < len(rest) else "")
+                index += 0 if equals else 1
+                if "=" not in pair:
+                    return "error: --arg needs KEY=VALUE"
+                pairs.append(pair)  # always an action argument, even when named like an operation parameter
+            elif equals:
+                normal.append(f"{key}={value}")
+            elif key == "json" or (known is not None and known.kind is bool):
+                normal.append(f"{key}=true")  # a yes/no flag never takes the word after it
+            elif index < len(rest) and not rest[index].startswith("--"):
+                normal.append(f"{key}={rest[index]}")
+                index += 1
+            else:
+                return f"error: --{flag} needs a value (--{flag} VALUE or {key}=VALUE)"
+        rest = normal
+        # H5 WP2 (#205): a chat reply is for a person. ``json=true`` asks for the payload as it was before.
+        as_json = any(w.lower() in ("json=true", "json=1", "json=yes") for w in rest)
+        rest = [w for w in rest if not w.lower().startswith("json=")]
         params: dict[str, Any] = {}
         extra: dict[str, Any] = {}  # key=value pairs that are not operation parameters go to an ``args`` dict
         for word in rest:
@@ -459,9 +536,11 @@ class HermesAdapter:
                     continue
                 return f"error: expected key=value, got {word!r}"
             key, _, value = word.partition("=")
+            if key in params or key in extra:  # the last value used to win silently
+                return f"error: {key} was given more than once; send one command for each value"
             spec = operation.params.get(key)
             if spec is None and "args" in operation.params:
-                extra[key] = int(value) if _INT.fullmatch(value) else _bool_or_str(value)
+                extra[key] = value  # typed below
                 continue
             if spec is not None and spec.kind is bool:
                 params[key] = value.lower() in ("1", "true", "yes")
@@ -469,12 +548,40 @@ class HermesAdapter:
                 params[key] = int(value)
             else:
                 params[key] = value
+        for pair in pairs:
+            key, _, value = pair.partition("=")
+            if key in extra:
+                return f"error: {key} was given more than once; send one command for each value"
+            extra[key] = value
         if extra:
+            # H6 WP2: a module that declares its actions gets text values, converted by the declared
+            # types in the core (so a text argument "5" stays text); any other module keeps the old guess.
+            if not self._declares_actions(params.get("id")):
+                extra = {k: int(v) if _INT.fullmatch(v) else _bool_or_str(v) for k, v in extra.items()}
             params["args"] = extra
         reply = json.loads(self._call(noun, verb, params, actor=USER_ACTOR))
         if not reply["ok"]:
             return f"error: {reply['message'] or reply['error']}"
-        return json.dumps(reply["result"], indent=2, default=str)
+        if as_json:
+            return json.dumps(reply["result"], indent=2, default=str)
+        subject = params.get("id") if isinstance(params.get("id"), str) else None
+        return present.render(noun, verb, reply["result"], summaries=self._summaries(), subject=subject)
+
+    def _declares_actions(self, module_id: Any) -> bool:
+        try:
+            return isinstance(module_id, str) and bool(self.core.manager.manifest(module_id).actions)
+        except SignalboxError:  # unknown module: the operation reports it
+            return False
+
+    def _summaries(self) -> dict[str, str]:
+        """Module id to its one-line description, from the manifests (never from the reply payload)."""
+        out: dict[str, str] = {}
+        for module_id in self.core.manager.ids():
+            try:
+                out[module_id] = self.core.manager.manifest(module_id).summary
+            except SignalboxError:  # removed meanwhile: the table shows the row without a description
+                continue
+        return out
 
     def _cli_setup(self, parser: argparse.ArgumentParser) -> None:
         # REMAINDER does not capture a leading option, so the CLI's global --json flag is declared here.
@@ -485,7 +592,8 @@ class HermesAdapter:
         from hermes_signalbox.cli import main
 
         flags = ["--json"] if getattr(args, "signalbox_json", False) else []
-        return main(["--data-dir", str(self.core.data_dir), *flags, *args.signalbox_args])
+        argv = ["--data-dir", str(self.core.data_dir), *flags, *args.signalbox_args]
+        return main(argv, prog="hermes signalbox")
 
     def _idle_verify(self, run: Any) -> str:
         result = self.core.verify_audit()

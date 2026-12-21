@@ -33,6 +33,22 @@ The module starts automatically (`activation = "auto"`) once all three are grant
 A locked backend (bw locked or signed out, keyring error) fails closed: the lookup stops with an error instead
 of falling through to the next backend. A backend that does not hold the name passes to the next one.
 
+## Results (`module results secrets`)
+
+Standard: Every secret whose dates Signalbox tracks is within its expiry date; rotations are recorded by name, never by value.
+
+`results` counts the rotations and expiry dates set over the period, and lists the tracked secrets that are past their expiry date or expiring soon (`expiry_warning_days`), by name only. The standard is met when no tracked secret is past its date.
+
+## Log (`module log secrets`)
+
+Stream `secrets`. Names only: a secret's value is never logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `env_backend_enabled` | The `env` backend was turned on (development only) | `note` |
+| `rotated` | A secret was rotated | `secret`, `backend` |
+| `expiry_set` | An expiry date was set for a secret | `secret`, `expires` |
+
 ## Control surface
 
 | Kind | Name | Purpose |
@@ -48,7 +64,7 @@ or `/signalbox module action secrets rotate name=db.password`. The Hermes model 
 
 ## Events, logs and reports
 
-Log stream `secrets`: backend enabled, rotation, expiry set (names only). Audit: `module.secrets.rotated`,
+Log stream `secrets`: see "Log" above. Audit: `module.secrets.rotated`,
 `module.secrets.expiry_set`, plus the core's `secret.used`, `secret.backend_added`, `process.spawned`. Health
 reports available backends and names expiring within `expiry_warning_days`.
 

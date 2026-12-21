@@ -43,6 +43,28 @@ kept; API URLs and environment variable names are dropped.
 
 Own catalog format: `{"resources": [{"id", "kind", "provider", "name", "cost_class", "tags", "limits"}]}`.
 
+## Results (`module results resources`)
+
+Standard: Every lookup the router makes finds a model in a bound pool, and every catalog import is reviewed before it is applied.
+
+`results` counts the lookups over the period (the router's requests and its readiness checks) and how many found no model, the imports applied and discarded, the other registry changes, and the models switched on and the pools in use now. The standard is met when every lookup found a model.
+
+## Log (`module log resources`)
+
+Stream `resources`. Every catalog change is logged and audited with the same fields.
+
+| Event | When | Fields |
+|---|---|---|
+| `state_set` | A resource's state was set | `resource`, `state` |
+| `priority_set` | A resource's priority was set | `resource`, `priority` |
+| `pool_created` | A pool was created | `pool` |
+| `pool_deleted` | A pool was deleted | `pool` |
+| `pool_member_added` | A resource was added to a pool | `pool`, `resource` |
+| `pool_member_removed` | A resource was removed from a pool | `pool`, `resource` |
+| `bound` | A consumer was bound to a pool | `consumer`, `pool` |
+| `unbound` | A consumer's binding was removed | `consumer` |
+| `import_applied` | A previewed catalog import was applied | `import_id`, `source`, `added`, `changed`, `removed` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

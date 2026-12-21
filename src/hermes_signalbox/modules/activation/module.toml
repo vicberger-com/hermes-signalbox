@@ -8,6 +8,7 @@ version = "0.6.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Skill inventory with prompt cost, presets, index-size benchmark, timed presets; every config change backed up and reversible."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/activation/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "activation_module:ActivationModule"
@@ -17,12 +18,75 @@ request = ["hermes.config.write", "hermes.hooks", "ui.panel"]
 
 [contributes]
 hooks = ["pre_llm_call"]
-commands = ["inventory", "presets", "benchmark", "history", "preset_add", "preset_remove", "apply", "restore", "undo"]
+commands = ["inventory", "presets", "benchmark", "history", "preset_add", "preset_remove", "apply", "restore", "undo", "results"]
 panels = ["activation.status"]
 log_streams = ["activation"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Skill presets can be applied and restored, and an expired preset ends at the next turn."
+stop_effect = "Skills stay as they are set now: presets cannot be applied or restored from Signalbox, and an expired preset does not end until it starts again."
 
 [update]
 source = "bundled"
+
+[actions.inventory]
+meaning = "List the Hermes skills with whether each is on and how many system-prompt tokens it costs."
+changes_state = false
+model = true
+args.category = { type = "string", meaning = "Only skills in this category (default: all)." }
+
+[actions.presets]
+meaning = "List the saved presets and which ones are active."
+changes_state = false
+model = true
+
+[actions.benchmark]
+meaning = "Show the skill index size now and with a preset applied; nothing is changed."
+changes_state = false
+model = true
+args.name = { type = "string", meaning = "The preset to measure.", required = true }
+
+[actions.history]
+meaning = "List recent skill changes with the backup each one can be undone from."
+changes_state = false
+model = true
+args.n = { type = "integer", meaning = "How many changes, 1 to 200 (default 20)." }
+
+[actions.preset_add]
+meaning = "Save a preset: skills to switch on and off together."
+changes_state = true
+args.name = { type = "string", meaning = "Name of the preset.", required = true }
+args.enable = { type = "string", meaning = "Comma-separated skill names, category:<name> entries or * to switch on." }
+args.disable = { type = "string", meaning = "Comma-separated skill names, category:<name> entries or * to switch off." }
+args.description = { type = "string", meaning = "What the preset is for." }
+
+[actions.preset_remove]
+meaning = "Delete a saved preset; skills it switched stay as they are."
+changes_state = true
+args.name = { type = "string", meaning = "The preset to delete.", required = true }
+
+[actions.apply]
+meaning = "Apply a preset: switch its skills on and off in Hermes's configuration, backed up and audited."
+changes_state = true
+args.name = { type = "string", meaning = "The preset to apply.", required = true }
+args.ttl_minutes = { type = "integer", meaning = "End the preset after this many minutes; 0 keeps it until restored (default 0)." }
+
+[actions.restore]
+meaning = "End the active presets: undo exactly what they changed and keep skills switched by hand since."
+changes_state = true
+
+[actions.undo]
+meaning = "Restore the value from before one recorded change; the undo itself is backed up."
+changes_state = true
+args.backup = { type = "string", meaning = "The backup to restore, as listed by history.", required = true }
+
+[actions.results]
+meaning = "Presets applied over the period, how each ended, and whether one is past its end time now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "A preset changes only the skills it names, and a preset with an end time ends at that time."

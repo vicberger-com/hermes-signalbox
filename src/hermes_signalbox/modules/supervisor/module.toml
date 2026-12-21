@@ -8,6 +8,7 @@ version = "0.7.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Scheduled deterministic checks (failed modules, audit chain, quotas, ruled-out models); de-duplicated findings and alerts; no LLM calls."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/supervisor/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "supervisor_module:SupervisorModule"
@@ -16,12 +17,66 @@ entry = "supervisor_module:SupervisorModule"
 request = ["schedule", "core.read", "ui.panel"]
 
 [contributes]
-commands = ["report", "findings", "ack", "run_now"]
+commands = ["report", "findings", "ack", "run_now", "results"]
 panels = ["supervisor.status"]
 log_streams = ["supervisor"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Checks run on their schedule (failed modules, the audit chain, quotas, the router) and findings reach the Inbox."
+stop_effect = "No checks run: a failed module, a broken audit chain or an exhausted quota is not reported to the Inbox."
 
 [update]
 source = "bundled"
+
+[actions.report]
+meaning = "Open findings, the last check and its duration, and errors."
+changes_state = false
+model = true
+
+[actions.findings]
+meaning = "List findings from the health checks."
+changes_state = false
+model = true
+args.state = { type = "string", meaning = "open, acked, resolved or all (default open)." }
+args.limit = { type = "integer", meaning = "Most findings returned, 1 to 500 (default 50)." }
+
+[actions.ack]
+meaning = "Acknowledge an open finding: it stays listed but no longer counts as new until it gets worse."
+changes_state = true
+args.key = { type = "string", meaning = "The finding, as listed.", required = true }
+
+[actions.run_now]
+meaning = "Run all health checks now."
+changes_state = true
+
+[settings.interval_seconds]
+type = "integer"
+default = 300
+minimum = 60
+maximum = 3600
+meaning = "Seconds between health checks."
+
+[settings.audit_check_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between full checks of the audit chain."
+
+[settings.quota_warn_percent]
+type = "integer"
+default = 80
+minimum = 1
+maximum = 100
+meaning = "Percent of a meter quota at which a warning finding is raised."
+
+[actions.results]
+meaning = "Passes over the period, those where a check failed, the findings raised, and the findings open now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every check runs on each pass, and each problem it finds is raised until it is resolved."
