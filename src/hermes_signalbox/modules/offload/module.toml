@@ -8,6 +8,7 @@ version = "0.12.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Sends suitable work to cheaper local resources: JevK5 typed decisions, n8n flows, and (when allowed by name) agent CLIs. Each connector declares license class, hosts and data sent."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/offload/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "offload_module:OffloadModule"
@@ -19,12 +20,64 @@ programs = ["claude", "codex"]
 net_hosts = ["127.0.0.1", "localhost"]
 
 [contributes]
-commands = ["connectors", "run", "report"]
+commands = ["connectors", "run", "report", "results"]
 panels = ["offload.status"]
 log_streams = ["offload"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Work you choose can be sent to the enabled connectors (local services and agent programs)."
+stop_effect = "No work can be sent to a connector."
 
 [update]
 source = "bundled"
+
+[actions.connectors]
+meaning = "List the connectors: where each sends to (never a webhook path), what it may send, and whether it is allowed."
+changes_state = false
+model = true
+
+[actions.report]
+meaning = "Runs and failures per connector since the module started, and which connectors are allowed."
+changes_state = false
+model = true
+
+[actions.run]
+meaning = "Send a job to a connector; only the operator may, and fields the connector does not declare are refused."
+changes_state = true
+args.connector = { type = "string", meaning = "claude-code, codex, jevk5 or n8n; it must be allowed.", required = true }
+args.payload = { type = "string", meaning = "The job as a JSON object.", required = true }
+
+[settings.allow]
+type = "list"
+default = []
+choices = ["claude-code", "codex", "jevk5", "n8n"]
+meaning = "Connectors that need to be allowed by name before the offload module may use them."
+
+[settings.jevk5_url]
+type = "string"
+default = "http://127.0.0.1:8090/v1/systemone"
+meaning = "Address of the local jevk5 service; only http://127.0.0.1 or http://localhost addresses are accepted."
+
+[settings.n8n_webhook]
+type = "string"
+default = ""
+sensitive = true
+meaning = "Address of the local n8n workflow webhook; shown only as set or not set, because a webhook path works like a password."
+
+[settings.timeout_seconds]
+type = "integer"
+default = 60
+minimum = 5
+maximum = 600
+meaning = "Seconds one offloaded job may run before it is stopped."
+
+[actions.results]
+meaning = "Runs over the period per connector, those that failed, and working directories left behind."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Each task handed to an outside agent or service is sent with only the fields its connector allows, and a process run leaves no working directory behind."

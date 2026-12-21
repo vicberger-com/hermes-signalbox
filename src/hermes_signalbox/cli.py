@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import signal
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from hermes_signalbox import __version__
+from hermes_signalbox import __version__, present
 from hermes_signalbox.api import ApiClient, ApiRestricted, ApiUnavailable, ControlServer, clear_stale_files
+from hermes_signalbox.changes import CHANGE_OPS
 from hermes_signalbox.core import Core
 from hermes_signalbox.errors import PolicyRefused, SignalboxError
 from hermes_signalbox.ops import OPERATIONS, Operation, UsageError
@@ -33,17 +35,37 @@ from hermes_signalbox.ops import OPERATIONS, Operation, UsageError
 TICK_SECONDS = 1.0
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hermes-signalbox", description="Hermes Signalbox control plane.")
+class _Once(argparse.Action):
+    """Stores one value. A second use of the option is an error: argparse would keep the last value and
+    drop the first without a word, so ``--capability a --capability b`` granted only ``b``."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} was given more than once; run one command for each value")
+        setattr(namespace, self.dest, values)
+
+
+def _parser(prog: str = "hermes-signalbox") -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description="Hermes Signalbox control plane.")
     parser.add_argument(
-        "--data-dir", type=Path, default=None, help="data directory (default: platform location)"
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="data directory (default: platform location)",
+        action=_Once,
     )
     parser.add_argument("--json", action="store_true", help="print results as JSON")
     nouns = parser.add_subparsers(dest="noun")
     nouns.add_parser("version", help="print the version")
     api = nouns.add_parser("api", help="loopback control API").add_subparsers(dest="verb", required=True)
     serve = api.add_parser("serve", help="run the daemon and the loopback API until interrupted")
-    serve.add_argument("--port", type=int, default=None)
+    serve.add_argument("--port", type=int, default=None, action=_Once)
 
     groups: dict[str, Any] = {}
     for (noun, verb), operation in sorted(OPERATIONS.items()):
@@ -53,6 +75,11 @@ def _parser() -> argparse.ArgumentParser:
             )
         text = operation.description + ("" if operation.offline else " [daemon]")  # H1 D-7
         sub = groups[noun].add_parser(verb, help=text, description=text)
+        # The text output ends with "add --json": accept it after the operation too. SUPPRESS keeps a
+        # flag given before the operation from being reset to False here.
+        sub.add_argument(
+            "--json", action="store_true", default=argparse.SUPPRESS, help="print the result as JSON"
+        )
         for name, spec in operation.params.items():
             flag = "--" + name.replace("_", "-")
             if name == "id":
@@ -60,9 +87,25 @@ def _parser() -> argparse.ArgumentParser:
             elif spec.kind is bool:
                 sub.add_argument(flag, dest=name, action="store_true", help=spec.help)
             elif spec.kind is dict:
-                sub.add_argument(flag, dest=name, type=_json_object, required=spec.required, help=spec.help)
+                sub.add_argument(
+                    flag, dest=name, type=_json_object, required=spec.required, help=spec.help, action=_Once
+                )
+                if (
+                    name == "args"
+                ):  # H6 WP2: shell-safe alternative to JSON, typed by the action's declaration
+                    sub.add_argument(
+                        "--arg", dest="arg_pairs", action="append", metavar="KEY=VALUE",
+                        help="one action argument; repeat for more (instead of --args JSON)",
+                    )  # fmt: skip
             else:
-                sub.add_argument(flag, dest=name, type=spec.kind, required=spec.required, help=spec.help)
+                sub.add_argument(
+                    flag, dest=name, type=spec.kind, required=spec.required, help=spec.help, action=_Once
+                )
+        if (noun, verb) in CHANGE_OPS:  # H6 WP9a (ADR-0019): consent to what the check finds
+            sub.add_argument("--apply-anyway", dest="apply_anyway", action="store_true",
+                             help="apply despite a high finding (needs --reason)")  # fmt: skip
+            sub.add_argument("--reason", dest="reason", action=_Once,
+                             help="why it is applied anyway; kept in the audit log")  # fmt: skip
     return parser
 
 
@@ -83,28 +126,75 @@ def _params(operation: Operation, args: argparse.Namespace) -> dict[str, Any]:
         if value is None or (spec.kind is bool and value is False and not spec.required):
             continue
         out[name] = value
+    pairs = getattr(args, "arg_pairs", None)
+    if pairs:
+        if "args" in out:
+            raise UsageError("give --args or --arg, not both")
+        out["args"] = _arg_pairs(pairs)
+    if (operation.noun, operation.verb) in CHANGE_OPS:
+        if getattr(args, "apply_anyway", False):
+            out["apply_anyway"] = True
+        if getattr(args, "reason", None):
+            out["reason"] = args.reason
     return out
 
 
-def _print(result: Any, as_json: bool) -> None:
+def _arg_pairs(pairs: list[str]) -> dict[str, str]:
+    """``--arg KEY=VALUE`` words as an arguments object of text values; the operation converts them by the
+    action's declared types (H6 WP2)."""
+    out: dict[str, str] = {}
+    for pair in pairs:
+        key, equals, value = pair.partition("=")
+        if not equals or not key:
+            raise UsageError(f"--arg needs KEY=VALUE, got {pair[:40]!r}")
+        if key in out:
+            raise UsageError(f"{key} was given more than once; give each argument once")
+        out[key] = value
+    return out
+
+
+def _summaries(data_dir: Path | None) -> dict[str, str]:
+    """Module descriptions for the text output, read from the manifests on disk (no daemon needed)."""
+    try:
+        with Core(data_dir=data_dir, hosting=False) as core:
+            return {i: core.manager.manifest(i).summary for i in core.manager.ids()}
+    except (SignalboxError, OSError):  # the list still prints, without the description column filled
+        return {}
+
+
+def _print(
+    result: Any, as_json: bool, operation: Operation, data_dir: Path | None, prog: str, subject: str | None
+) -> None:
     if as_json:
         print(json.dumps(result, indent=2, default=str))
-    elif isinstance(result, list):
-        for row in result:
-            print("  ".join(f"{k}={v}" for k, v in row.items()) if isinstance(row, dict) else row)
-    elif isinstance(result, dict):
-        for key, value in result.items():
-            if isinstance(value, dict) and value and all(not isinstance(v, dict) for v in value.values()):
-                for sub, inner in value.items():  # one level of nesting as dotted keys (H1 D-26)
-                    print(f"{key}.{sub}: {inner}")
-            else:
-                print(f"{key}: {value}")
-    elif result is not None:
-        print(result)
+        return
+    # H5 WP2 (#205): the same formatter as the chat reply, in plain text
+    wants_names = (operation.noun, operation.verb) in (("module", "list"), ("report", "show"))
+    summaries = _summaries(data_dir) if wants_names else {}
+    text = present.render(
+        operation.noun,
+        operation.verb,
+        result,
+        style=present.TEXT,
+        summaries=summaries,
+        prog=prog,
+        subject=subject,
+        width=shutil.get_terminal_size((100, 24)).columns,
+    )
+    if result is not None:
+        print(text)
 
 
 def _failure(result: Any) -> str | None:
-    """The message for a result that reports failure without raising (H1 D-8), else ``None``."""
+    """The message for a result that reports failure without raising (H1 D-8), else ``None``.
+
+    The message holds text a module wrote (its health detail, its error), and it goes to the terminal on
+    stderr, so it loses control characters like every other text output (independent review R-6)."""
+    text = _failure_text(result)
+    return None if text is None else present.plain(text)
+
+
+def _failure_text(result: Any) -> str | None:
     if not isinstance(result, dict):
         return None
     if result.get("status") == "failed":
@@ -120,6 +210,13 @@ def _stop(signum: int, frame: Any) -> None:
     raise KeyboardInterrupt  # run the same clean shutdown as Ctrl+C
 
 
+def _announce_waiting(skipped: dict[str, list[str]], prog: str) -> None:
+    """#221: say which ``auto`` modules were not started and why. On stderr: stdout carries the readiness line
+    that service managers parse."""
+    for line in present.start_notice(skipped, prog):
+        print(line, file=sys.stderr, flush=True)
+
+
 def _serve(data_dir: Path | None, port: int | None) -> int:
     # H1 D-9: SIGTERM and Ctrl+Break (Windows) stop the daemon cleanly, so api.port and api.token are removed
     for name in ("SIGTERM", "SIGBREAK"):
@@ -133,7 +230,7 @@ def _serve(data_dir: Path | None, port: int | None) -> int:
             flush=True,  # H1 D-26: service managers read this line through a pipe
         )
         try:
-            core.manager.start_auto(actor="core")
+            _announce_waiting(core.manager.start_auto(actor="core"), "hermes-signalbox")
             while True:
                 core.tick()
                 time.sleep(TICK_SECONDS)
@@ -184,8 +281,8 @@ def _needs_host(operation: Operation, params: dict[str, Any], hosted: bool) -> s
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = _parser()
+def main(argv: list[str] | None = None, *, prog: str = "hermes-signalbox") -> int:
+    parser = _parser(prog)
     args = parser.parse_args(argv)
     if args.noun is None:
         parser.print_help()
@@ -201,7 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     operation = OPERATIONS[(args.noun, args.verb)]
     try:
-        result = _run(operation, _params(operation, args), args.data_dir)
+        params = _params(operation, args)
+        result = _run(operation, params, args.data_dir)
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -211,7 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     except SignalboxError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    _print(result, args.json)
+    subject = params.get("id") if isinstance(params.get("id"), str) else None
+    _print(result, args.json, operation, args.data_dir, prog, subject)
     failure = _failure(result)
     if failure is not None:
         print(f"error: {failure}", file=sys.stderr)

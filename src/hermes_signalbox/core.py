@@ -22,9 +22,10 @@ import hermes_signalbox
 from hermes_signalbox.audit import AuditLog, AuditRecord, VerifyResult
 from hermes_signalbox.bridge import HermesBridge
 from hermes_signalbox.capabilities import CORE_ACTOR, PolicyEngine
+from hermes_signalbox.changes import ChangeDesk, split_consent
 from hermes_signalbox.config import CoreConfig, load_config
 from hermes_signalbox.context import MemoryActionRegistry, MemoryPanelRegistry
-from hermes_signalbox.errors import CapabilityDenied, SignalboxError
+from hermes_signalbox.errors import CapabilityDenied, SignalboxError, UsageError
 from hermes_signalbox.events import EventBus
 from hermes_signalbox.fsread import FsBroker
 from hermes_signalbox.hermesconfig import ConfigWriter, HermesConfigPort
@@ -98,6 +99,8 @@ class CoreView:
                 "mode": i.mode,
                 "error": i.error,
                 "stop_reason": i.stop_reason,
+                # H6 WP5 (V-11; ADR-0018): it declares a ``readiness`` action the supervisor may ask
+                "readiness": "readiness" in self._core.manager.manifest(i.id).actions,
             }
             for i in self._core.manager.modules()
         ]
@@ -141,7 +144,8 @@ class Core:
     ) -> None:
         initial = resolve_data_dir(configured=data_dir, hermes_dir=hermes_dir)
         self.migration = self._migrate_legacy(initial, configured=data_dir, hermes_dir=hermes_dir)
-        self.config: CoreConfig = load_config(initial / "config.toml")
+        self.config_file = initial / "config.toml"  # H6 WP1: named by config show --module
+        self.config: CoreConfig = load_config(self.config_file)
         self.data_dir = ensure_data_dir(self.config.data_dir or initial)
         self.data_dir_source = (
             f"data_dir in {initial / 'config.toml'}"
@@ -252,7 +256,8 @@ class Core:
         brokers["schedule"] = self.schedules
         brokers["core.read"] = CoreView(self)
         brokers["net.outbound"] = NetBroker(self.policy, self.audit)
-        brokers["notify"] = NotifyBroker(self.bus.publish, self.audit, self.redactor.redact)
+        self.notify = NotifyBroker(self.bus.publish, self.audit, self.redactor.redact)
+        brokers["notify"] = self.notify
         self.manager = ModuleManager(
             policy=self.policy,
             audit=self.audit,
@@ -270,6 +275,7 @@ class Core:
             call=self._module_call,
         )
         self.manager.discover(roots)
+        self.changes = ChangeDesk(self)  # H6 WP9a (ADR-0019): every change runs through it
         if self.hosting:
             self.manager.persist_states()  # H4 R1-F9: discovery no longer writes the state column
         self._lock = threading.RLock()
@@ -387,6 +393,11 @@ class Core:
         if actor == MODEL_ACTOR and (noun, verb) not in MODEL_OPS:
             self.audit.append(actor=actor, action="policy.denied", module="", detail={"op": f"{noun} {verb}"})
             raise CapabilityDenied(f"'{noun} {verb}' is for the operator only")
+        # H6 WP9a (ADR-0019): how a person consents is not part of the change; the model never gives it. The
+        # ``change`` operations take consent as their own parameters.
+        consent: dict[str, Any] = {}
+        if noun != "change":
+            params, consent = split_consent(params, actor)
         clean = operation.validate(params)
         if not operation.locked:  # H1 B-2: git work runs without the core lock (see UpdateController)
             with self._lock:
@@ -396,6 +407,10 @@ class Core:
         with self._lock:
             if self._closed:
                 raise SignalboxError("core is closed")
+            if self.changes.is_change(noun, verb, clean):
+                return self.redactor.redact_obj(self.changes.run(operation, clean, consent, actor))
+            if consent:
+                raise UsageError(f"'{noun} {verb}' changes nothing, so it takes no consent")
             # H1 A-7: a result (health detail, panel, action, ...) never carries a secret value out
             return self.redactor.redact_obj(operation.fn(self, clean, actor))
 
@@ -419,6 +434,7 @@ class Core:
             if self._closed:
                 return
             self.manager.tick()
+            self.changes.sessions.tick()  # H6 WP9b-2: an idle configuration session ends by itself
             for metric, value in capacity_metrics(self.data_dir).items():
                 self.scheduler.observe(metric, value)
 

@@ -335,9 +335,11 @@ def test_h1_middleware_fallback_and_claim(tmp_path: Path) -> None:
 
     def commits_then_slow(request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         assert context["claim"]() is True
-        time.sleep(0.3)  # committed: the bridge waits for the result
+        time.sleep(0.5)  # committed: the bridge waits for the result
         return {**request, "model": "committed"}
 
+    # past the first deadline, well inside the second (a 0.1 s margin failed on a busy macOS runner, H6-D1)
+    bridge.timeout = 0.4
     bridge.add_middleware("b", "llm_request", commits_then_slow, fallback=fallback)
     assert bridge.dispatch_llm_request(req, {})["model"] == "committed"
     bridge.remove_all("b")

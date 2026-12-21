@@ -51,3 +51,15 @@ effects. The state store waits up to 5 s for a SQLite lock, longer than the brid
 - Not changed here: audit writes on the Hermes thread still anchor in `state.db` with the store-wide wait (H1
   WP8, finding C-2 area). Hermes also has `llm_execution` middleware, which wraps the provider call and could
   refuse it; using it would be a new feature and is out of H1 scope.
+
+## Amendment (H6-D1, 2026-11-29)
+
+A route that claimed its result before the bridge's first deadline makes the bridge wait one more timeout. If
+it is still not finished then, the bridge runs `route_timeout` anyway. The fallback used to charge a known
+paid configured model as a pass-through even though the late route was charging the same request, so one
+request counted twice. Now the route records what it will send before it charges anything. `route_timeout`
+sends that choice and charges nothing itself (`module.router.timeout_committed`). If the route's own charge
+fails after the claim, the charge is queued and written by the next settle. Only a failed spend write queues
+the charge: when the spend row is written and the audit write after it fails (the router's state-store budget
+ran out), the audit record is queued instead, so the request is not charged a second time. Each request is
+counted once, in both directions. Tests: `test_h6_d1_a_*` to `test_h6_d1_d_*` in `tests/modules/test_router.py`.

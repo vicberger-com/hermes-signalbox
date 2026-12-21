@@ -19,6 +19,9 @@
         "license": {"type": "string", "description": "SPDX identifier, or 'Proprietary' for a closed-source connector target."},
         "license_class": {"type": "string", "enum": ["open", "proprietary-connector"]},
         "summary": {"type": "string"},
+        "homepage": {"type": "string", "pattern": "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?$"},
+        "docs": {"type": "string", "pattern": "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?$"},
+        "based_on": {"type": "array", "items": {"type": "object", "required": ["name", "url"], "additionalProperties": false, "properties": {"name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$"}, "url": {"type": "string", "pattern": "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?$"}, "license": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 .()+-]{0,63}$"}}}},
         "requires_core": {"type": "string"},
         "isolation": {"type": "string", "enum": ["in-process", "subprocess"]},
         "entry": {"type": "string", "pattern": "^[a-z_][a-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$"}
@@ -37,6 +40,7 @@
             "enum": [
               "fs.read", "fs.write", "net.outbound", "secrets.read", "process.spawn",
               "hermes.hooks", "hermes.tools", "hermes.config.write", "hermes.delegation", "hermes.output",
+              "hermes.tool_gate",
               "llm.free", "llm.paid", "ui.panel", "schedule", "notify", "core.read"
             ]
           }
@@ -86,7 +90,13 @@
       "additionalProperties": false,
       "properties": {
         "activation": {"type": "string", "enum": ["manual", "auto", "disabled"]},
-        "idle_stop_seconds": {"type": "integer", "minimum": 0}
+        "idle_stop_seconds": {"type": "integer", "minimum": 0},
+        "start_effect": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"},
+        "stop_effect": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"},
+        "depends_on": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,30}[a-z0-9]$"}
+        }
       }
     },
     "update": {
@@ -98,6 +108,22 @@
         "url": {"type": "string", "pattern": "^https://"},
         "ref": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
         "channel": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"}
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "ADR-0017: one [settings.<name>] table per setting the module reads from [modules.<id>] in config.toml. Each entry is checked by hermes_signalbox.manifest.check_settings: type (integer, boolean, string, list), meaning, and default or default_text, with optional minimum, maximum, choices and sensitive."
+    },
+    "actions": {
+      "type": "object",
+      "description": "ADR-0017: one [actions.<name>] table per name in contributes.commands. Each entry is checked by hermes_signalbox.manifest.check_actions: meaning, changes_state, optional model (the Hermes model and other modules may run it; never with changes_state), and args.<name> = {type, meaning, required, audit}. audit = true names the argument's value in the audit record of each run (an identifier such as a notice id; never free text or a secret). When present, register_action refuses a registration that differs."
+    },
+    "results": {
+      "type": "object",
+      "description": "ADR-0018: the standard the module's results are measured against, one plain line. The results themselves come from a declared read-only action named results (args since and until, seconds since 1970); module results <id> shows both.",
+      "additionalProperties": false,
+      "properties": {
+        "standard": {"type": "string", "pattern": "^[^\\u0000-\\u001f\\u007f]{1,300}$"}
       }
     }
   }

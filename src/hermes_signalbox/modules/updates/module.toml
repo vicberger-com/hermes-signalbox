@@ -8,6 +8,7 @@ version = "0.13.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Checks git-installed modules against the head of their update channel on a schedule and announces available updates. It never applies one: preview and update are operator commands."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/updates/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "updates_module:UpdatesModule"
@@ -17,12 +18,40 @@ optional = ["notify"]
 request = ["schedule", "core.read", "notify", "ui.panel"]
 
 [contributes]
-commands = ["report", "check_now"]
+commands = ["report", "check_now", "results"]
 panels = ["updates.status"]
 log_streams = ["updates"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Git-installed modules are checked against their update channel on a schedule; nothing is applied."
+stop_effect = "No scheduled update checks run; module check_updates at a terminal still checks by hand."
 
 [update]
 source = "bundled"
+
+[actions.report]
+meaning = "When modules were last checked for updates, and the newer commits found per module."
+changes_state = false
+model = true
+
+[actions.check_now]
+meaning = "Check git-installed modules for updates now; nothing is applied."
+changes_state = true
+
+[settings.interval_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between update checks."
+
+[actions.results]
+meaning = "Update checks over the period, those with an error, and the updates announced."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every installed module with an update source is checked on schedule, and each available update is announced once."

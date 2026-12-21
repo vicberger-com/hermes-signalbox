@@ -8,6 +8,7 @@ version = "0.9.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Shortens long terminal and tool output before it reaches the model: repeated lines, noisy middles; errors, exit codes and paths are always kept."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/trimmer/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "trimmer_module:TrimmerModule"
@@ -17,12 +18,67 @@ request = ["hermes.output", "ui.panel"]
 
 [contributes]
 hooks = ["transform:terminal_output", "transform:tool_result"]
-commands = ["report", "preview"]
+commands = ["report", "preview", "results"]
 panels = ["trimmer.status"]
 log_streams = ["trimmer"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Long terminal and tool output is shortened before it reaches the model."
+stop_effect = "Terminal and tool output reaches the model at full length."
 
 [update]
 source = "bundled"
+
+[actions.report]
+meaning = "Calls and characters saved per tool."
+changes_state = false
+model = true
+
+[actions.preview]
+meaning = "Show how a text would be shortened; operator only, nothing is kept."
+changes_state = false
+args.text = { type = "string", meaning = "The text to shorten.", required = true }
+
+[settings.min_chars]
+type = "integer"
+default = 4000
+minimum = 500
+maximum = 1000000
+meaning = "Output shorter than this many characters is left as it is."
+
+[settings.max_lines]
+type = "integer"
+default = 200
+minimum = 20
+maximum = 100000
+meaning = "Output with more lines than this keeps only its first head and last tail lines."
+
+[settings.head]
+type = "integer"
+default = 60
+minimum = 1
+maximum = 10000
+meaning = "Lines kept from the start of a long output."
+
+[settings.tail]
+type = "integer"
+default = 80
+minimum = 1
+maximum = 10000
+meaning = "Lines kept from the end of a long output."
+
+[settings.tools]
+type = "list"
+default = []
+meaning = "Tools whose results may be trimmed besides terminal output; file-writing tools cannot be listed."
+
+[actions.results]
+meaning = "Outputs shortened over the period, per tool, and the characters saved."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Long tool output is shortened before the model reads it, keeping its start, its end and every line that must stay."

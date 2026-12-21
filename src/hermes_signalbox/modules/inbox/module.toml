@@ -8,6 +8,7 @@ version = "0.10.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Collects operator notifications and alerts (supervisor, meter, workers, failed modules) for the dashboard; nothing leaves the machine."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/inbox/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "inbox_module:InboxModule"
@@ -16,12 +17,45 @@ entry = "inbox_module:InboxModule"
 request = ["core.read", "ui.panel"]
 
 [contributes]
-commands = ["list", "ack", "ack_all"]
+commands = ["list", "ack", "ack_all", "results"]
 panels = ["inbox.status"]
 log_streams = ["inbox"]
 
 [lifecycle]
 activation = "auto"
+start_effect = "Notices from modules (failures, supervisor alerts, quotas, stuck workers) are collected for the Inbox."
+stop_effect = "Notices raised while it is stopped are lost: nothing is collected, and the Inbox keeps only what it already holds."
 
 [update]
 source = "bundled"
+
+[actions.list]
+meaning = "List Inbox notices; the model may not read them, because their text is for the operator."
+changes_state = false
+args.state = { type = "string", meaning = "open, acked or all (default open)." }
+args.limit = { type = "integer", meaning = "Most notices returned, 1 to 500 (default 50)." }
+
+[actions.ack]
+meaning = "Mark one notice as seen."
+changes_state = true
+args.id = { type = "string", meaning = "Id of the notice, as listed.", required = true, audit = true }
+
+[actions.ack_all]
+meaning = "Mark every open notice as seen."
+changes_state = true
+
+[settings.min_severity]
+type = "string"
+default = "low"
+choices = ["info", "low", "medium", "high", "critical"]
+meaning = "Notices below this severity are dropped instead of kept in the Inbox."
+
+[actions.results]
+meaning = "Notices that arrived over the period, by severity, how many are still open, and how many were dropped."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every notice a module raises is kept in the Inbox until someone acknowledges it; none is dropped unseen."

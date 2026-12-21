@@ -37,6 +37,9 @@ jobs:
         run: |
           version="$(python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, version $version"; exit 1; }
+      - name: Release channel
+        # #243: a missing or ambiguous Development Status classifier stops the release before anything is built.
+        run: python tools/release_channel.py
       - run: python -m pip install --no-deps --no-build-isolation -e .
       - run: ruff check .
       - run: ruff format --check .
@@ -87,7 +90,17 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "artifact/dist/*"
+      - name: Release channel
+        # #243: a Beta version (Development Status below 5) is published as a pre-release, never as "Latest".
+        id: channel
+        run: |
+          channel="$(python tools/release_channel.py)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" artifact/dist/* --verify-tag --notes-file artifact/release-notes.md
+          CHANNEL: ${{ steps.channel.outputs.channel }}
+        run: |
+          flags=()
+          if [ "$CHANNEL" = prerelease ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" artifact/dist/* --verify-tag --notes-file artifact/release-notes.md "${flags[@]}"

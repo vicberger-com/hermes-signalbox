@@ -8,6 +8,7 @@ version = "0.11.0"
 license = "Apache-2.0"
 license_class = "open"
 summary = "Runs external security scanners (gitleaks, bandit, pip-audit, osv-scanner, semgrep, trivy) on a schedule; findings to the store, dashboard and alerts; failures are findings too."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/scanner/README.md"
 requires_core = ">=1.0,<2"
 isolation = "in-process"
 entry = "scanner_module:ScannerModule"
@@ -18,12 +19,69 @@ request = ["process.spawn", "schedule", "notify", "ui.panel"]
 programs = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
 
 [contributes]
-commands = ["report", "findings", "run_now"]
+commands = ["report", "findings", "run_now", "results"]
 panels = ["scanner.status"]
 log_streams = ["scanner"]
 
 [lifecycle]
 activation = "manual"
+start_effect = "Scheduled scans of the chosen directories run, and scans can be started by hand."
+stop_effect = "No scans run; the findings already stored stay."
 
 [update]
 source = "bundled"
+
+[actions.report]
+meaning = "Open findings by scanner and severity, recent runs, targets and scanners."
+changes_state = false
+model = true
+
+[actions.findings]
+meaning = "List findings; operator only."
+changes_state = false
+args.state = { type = "string", meaning = "open, acked, resolved or all (default open)." }
+args.limit = { type = "integer", meaning = "Most findings returned, 1 to 1000 (default 100)." }
+
+[actions.run_now]
+meaning = "Run every configured scanner on every target now."
+changes_state = true
+
+[settings.targets]
+type = "list"
+default = []
+meaning = "Absolute paths of the folders to scan (at most 32); add Hermes skill folders here to audit skills."
+
+[settings.scanners]
+type = "list"
+default = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
+choices = ["bandit", "gitleaks", "osv-scanner", "pip-audit", "semgrep", "trivy"]
+meaning = "Scanners to run; each must be installed separately, nothing is bundled."
+
+[settings.interval_hours]
+type = "integer"
+default = 24
+minimum = 1
+maximum = 168
+meaning = "Hours between scheduled scans."
+
+[settings.timeout_seconds]
+type = "integer"
+default = 300
+minimum = 10
+maximum = 600
+meaning = "Seconds one scanner may run on one target before it is stopped."
+
+[settings.semgrep_config]
+type = "string"
+default = "p/security-audit"
+meaning = "Semgrep rule set name or path."
+
+[actions.results]
+meaning = "Scanner runs over the period, those that failed, the new findings, and the findings open now."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[results]
+standard = "Every configured scanner runs on every target on schedule; a run that fails says so, and each new finding is raised."

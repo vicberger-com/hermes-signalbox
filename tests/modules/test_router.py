@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -253,7 +254,12 @@ def test_invalid_inputs_and_settings(core: Core, tmp_path: Path) -> None:
 
 
 def test_without_registry_requests_pass_through(core: Core) -> None:
-    core.run("module", "deactivate", {"id": "resources"}, actor="t")
+    core.run(
+        "module",
+        "deactivate",
+        {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+        actor="t",
+    )
     assert route(core, request()) == "x/default"
     core.run("module", "deactivate", {"id": "router"}, actor="t")
     assert core.bridge.registered("router") == []
@@ -338,14 +344,29 @@ def _router(core: Core) -> Any:
 
 
 def _slow_registry(monkeypatch: pytest.MonkeyPatch, core: Core, seconds: float) -> None:
+    """Make the router's registry read slower than the bridge deadline.
+
+    The read takes at least ``seconds`` and is held until ``_settle`` releases it, so the bridge's
+    timeout fallback always runs before a late route can refresh the candidates the router remembers.
+    With a plain sleep, a busy CI runner started the fallback thread late, the late route had already
+    remembered fresh candidates, and the fallback chose a free model where the test expected none
+    (ubuntu / Python 3.13, PR #244, run 46340256665).
+    """
     inst = _router(core)
     real = inst._candidates
+    release = threading.Event()
 
     def slow(*args: Any, **kwargs: Any) -> Any:
-        time.sleep(seconds)
+        started = time.monotonic()
+        release.wait(_HOLD_LIMIT)
+        time.sleep(max(0.0, seconds - (time.monotonic() - started)))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(inst, "_candidates", slow)
+    monkeypatch.setattr(inst, "_test_release", release, raising=False)
+
+
+_HOLD_LIMIT = 10.0  # a held registry read gives up after this long, so a forgotten _settle cannot hang
 
 
 def _audits(core: Core, action: str) -> list[dict[str, Any]]:
@@ -353,8 +374,12 @@ def _audits(core: Core, action: str) -> list[dict[str, Any]]:
 
 
 def _settle(core: Core, seconds: float = 5.0) -> None:
-    """Wait until the router is idle again (the late route has finished)."""
+    """Release a held registry read (``_slow_registry``), wait until the router is idle again (the late
+    route has finished), then hold the registry again for the next request."""
     inst = _router(core)
+    release = getattr(inst, "_test_release", None)
+    if release is not None:
+        release.set()
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if inst._lock.acquire(timeout=0.05):
@@ -362,6 +387,8 @@ def _settle(core: Core, seconds: float = 5.0) -> None:
             time.sleep(0.05)
             if inst._lock.acquire(blocking=False):
                 inst._lock.release()
+                if release is not None:
+                    release.clear()
                 return
     raise AssertionError("router still busy")
 
@@ -452,6 +479,119 @@ def test_h1_c1_late_route_neither_charges_nor_records(core: Core) -> None:
     ctx = {**ctx, "api_request_id": "ontime", "claim": lambda: True}
     assert inst.route(big, ctx) == {**big, "model": "paid/big"}
     assert rt(core, "status")["paid_today"] == 1 and inst._sent["ontime"] == "openrouter/paid/big"
+
+
+# H6-D1: a route that claimed its result (so the bridge waits for it) but still ends after the bridge's
+# second deadline. The bridge then runs route_timeout. The request must be counted once, not by both.
+
+
+def _hold_charge(monkeypatch: pytest.MonkeyPatch, core: Core) -> threading.Event:
+    """Hold the route's paid charge (a slow store write) until the test releases it."""
+    inst = _router(core)
+    real = inst._charge_paid
+    release = threading.Event()
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        release.wait(_HOLD_LIMIT)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(inst, "_charge_paid", held)
+    return release
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_a_claimed_route_that_ends_late_is_counted_once(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"  # paid pass-through, counted (R1)
+    assert rt(core, "status")["paid_today"] == 1
+    release = _hold_charge(monkeypatch, core)
+    core.bridge.timeout = 0.3
+    try:
+        assert route(core, request(model="paid/big")) == "paid/big"  # claimed, then late: fallback ran
+    finally:
+        release.set()
+    _settle(core)
+    assert rt(core, "status")["paid_today"] == 2  # this request once, by the route that claimed it
+    _router(core)._settle()  # write the records route_timeout queued (normally done by the next route)
+    assert not _audits(core, "module.router.timeout_passthrough")  # the fallback charged nothing
+    assert _audits(core, "module.router.timeout_committed")
+    core.bridge.timeout = 2.0
+    assert core.bridge.dispatch_gate({"model": "x/unknown", "turn_id": "t9"}) is None  # no hard stop
+
+
+def test_h6_d1_b_route_timeout_sends_what_the_claimed_route_chose(core: Core) -> None:
+    core.run("module", "grant", {"id": "router", "capability": "llm.paid"}, actor="t")
+    rt(core, "rule_add", consumer="main", min_tier="T1")
+    rt(core, "budget", paid_requests_per_day=5)
+    inst = _router(core)
+    big = request(chars=600_000, tools=True)
+    ctx = {"provider": OR, "turn_id": "tc", "api_request_id": "c1", "claim": lambda: True}
+    assert inst.route(big, ctx) == {**big, "model": "paid/big"}  # claimed and charged
+    assert rt(core, "status")["paid_today"] == 1
+    # the bridge gave up on this request after the claim: its fallback keeps the route's choice, uncharged
+    late = {"provider": OR, "turn_id": "tc", "api_request_id": "c1"}
+    assert inst.route_timeout(big, late) == {**big, "model": "paid/big"}
+    inst._settle()
+    assert rt(core, "status")["paid_today"] == 1
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_c_a_charge_that_fails_after_the_claim_is_still_counted_once(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"
+    assert rt(core, "status")["paid_today"] == 1
+    inst = _router(core)
+    real = inst._write_spend
+    failed: list[str] = []
+
+    def busy_once(day: str) -> None:
+        if not failed:
+            failed.append(day)
+            raise SignalboxError("state store busy")
+        real(day)
+
+    monkeypatch.setattr(inst, "_write_spend", busy_once)
+    assert route(core, request(model="paid/big")) == "paid/big"  # the spend write failed after the claim
+    _settle(core)
+    assert failed and rt(core, "status")["paid_today"] == 2  # owed once: not lost, not doubled
+
+
+@pytest.mark.parametrize("core", ["hard_stop = true\n"], indirect=True)
+def test_h6_d1_d_an_audit_write_that_fails_after_the_spend_write_does_not_charge_again(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What CI showed on Windows: the held charge outlived the router's 1 s store budget, so the spend row was
+    # written and the audit write after it failed. That failure must not queue a second charge.
+    _cool_free(core)
+    assert route(core, request(model="paid/big")) == "paid/big"
+    inst = _router(core)
+    real_ctx = inst.ctx
+
+    class FailingAudit:  # the module context is read-only: wrap it and fail only this one audit write
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real_ctx, name)
+
+        def audit(self, action: str, **detail: Any) -> Any:
+            if action == "paid_decision":
+                raise SignalboxError("state wait budget spent")
+            return real_ctx.audit(action, **detail)
+
+    monkeypatch.setattr(inst, "ctx", FailingAudit())
+    release = _hold_charge(monkeypatch, core)
+    core.bridge.timeout = 0.3
+    try:
+        assert route(core, request(model="paid/big")) == "paid/big"
+    finally:
+        release.set()
+    _settle(core)
+    assert rt(core, "status")["paid_today"] == 2
+    monkeypatch.setattr(inst, "ctx", real_ctx)
+    inst._settle()  # the queued paid_decision record is written now
+    assert _audits(core, "module.router.paid_decision")
 
 
 def test_h1_c1_router_db_wait_is_shorter_than_the_bridge_deadline(core: Core) -> None:
@@ -588,3 +728,152 @@ def test_h1_c14_decision_log_is_pruned_in_batches(core: Core, monkeypatch: pytes
     assert statements.count("DELETE") <= 2  # pruned in batches, not row by row
     t = inst._t("decisions")
     assert real(f"SELECT count(*) FROM {t}")[0][0] <= 10 + module.PRUNE_SLACK  # noqa: S608
+
+
+# --- H6 WP5 (V-9, V-11): results against the stated standard, and health that says it cannot route ----------
+
+
+def _period(clock: Clock) -> dict[str, int]:
+    return {"since": int(clock.now - 3600), "until": int(clock.now + 3600)}
+
+
+def _no_candidates(core: Core, clock: Clock) -> None:
+    res(core, "unbind", consumer="main")
+    clock.now += 60  # past the router's short resolve cache
+
+
+def test_h6_wp5_results_count_routed_and_not_routed_with_the_reason(core: Core, clock: Clock) -> None:
+    route(core, request())
+    route(core, request())
+    _no_candidates(core, clock)
+    assert route(core, request()) == "x/default"
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == "Routed 2 of 3 requests (67 %). 1 went out with the model Hermes chose."
+    assert out["met"] is True
+    assert out["measures"] == [
+        {"label": "Requests seen", "value": 3},
+        {"label": "Routed", "value": 2},
+        {"label": "Not routed", "value": 1},
+    ]
+    by_reason = next(t for t in out["tables"] if t["title"] == "Not routed, by reason")
+    assert by_reason == {"title": "Not routed, by reason", "columns": ["Reason", "Requests"],
+                         "rows": [["no candidate", 1]]}  # fmt: skip
+    by_model = next(t for t in out["tables"] if t["title"] == "Routed, by model")
+    assert sum(r[1] for r in by_model["rows"]) == 2 and "note" not in out
+
+
+def test_h6_wp5_results_say_plainly_when_nothing_was_routed_or_seen(core: Core, clock: Clock) -> None:
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == "No requests went through the router in this period." and out["met"] is None
+    _no_candidates(core, clock)
+    for _ in range(3):
+        route(core, request())
+    out = rt(core, "results", **_period(clock))
+    assert out["summary"] == (
+        "Routed 0 of 3 requests (0 %). 3 went out with the model Hermes chose. "
+        "Most common reason: no candidate."
+    )
+    assert out["met"] is False
+
+
+def test_h6_wp5_results_say_when_the_period_reaches_past_the_kept_decisions(
+    core: Core, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = sys.modules[type(_router(core)).__module__]
+    monkeypatch.setattr(module, "KEEP_DECISIONS", 2)
+    route(core, request())
+    clock.now += 10
+    route(core, request())
+    out = rt(core, "results", since=int(clock.now - 86400), until=int(clock.now + 1))
+    first = rt(core, "status")["recent"][-1]["at"]
+    assert (
+        out["note"] == f"Only the newest 2 decisions are kept; the oldest is from {first}, "
+        "so this period is counted from then."
+    )
+
+
+def test_h6_wp5_results_refuse_a_reversed_period(core: Core, clock: Clock) -> None:
+    with pytest.raises(SignalboxError, match="until"):
+        rt(core, "results", since=int(clock.now), until=int(clock.now - 1))
+
+
+def test_h6_wp5_v11_readiness_says_when_no_model_can_be_chosen(core: Core, clock: Clock) -> None:
+    assert rt(core, "readiness") == {"ok": True, "reason": ""}
+    _no_candidates(core, clock)
+    assert rt(core, "readiness") == {
+        "ok": False,
+        "reason": "no model can be chosen for main: the resource registry offers none for openrouter, "
+        "so every request goes out with the model Hermes chose",
+    }
+    assert core.manager.health("router", fail_closed=False)[0] is True  # health is about the module itself
+    res(core, "bind", consumer="main", pool="main")
+    clock.now += 60
+    assert rt(core, "readiness")["ok"] is True
+    core.run(
+        "module",
+        "deactivate",
+        {"id": "resources", "apply_anyway": True, "reason": "testing the router without it"},
+        actor="t",
+    )
+    assert rt(core, "readiness") == {
+        "ok": False,
+        "reason": "the resources module is not running, "
+        "so every request goes out with the model Hermes chose",
+    }
+    assert core.manager._entry("router").status.value == "active"
+
+
+# --- H6 WP9b: the router reviews changes to its own state (ADR-0019) ----------------------------------------
+
+
+def _change(out: Any) -> dict[str, Any]:
+    change: dict[str, Any] = out["change"]
+    return change
+
+
+def test_h6_wp9b_a_paid_rule_says_whether_it_can_spend_and_is_undone(core: Core) -> None:
+    added = _change(rt(core, "rule_add", consumer="main", min_tier="T3"))
+    assert added["highest"] == "info" and added["can_undo"] is True
+    assert [f["code"] for f in added["findings"]] == ["paid_inactive"]
+    assert "budget" in added["findings"][0]["message"] and "llm.paid" in added["findings"][0]["message"]
+    core.run("change", "undo", {"id": added["id"]}, actor="cli")
+    assert rt(core, "status")["rules"] == {}
+
+
+def test_h6_wp9b_a_budget_that_lets_a_rule_spend_warns_and_undo_restores_it(core: Core) -> None:
+    core.run("module", "grant", {"id": "router", "capability": "llm.paid"}, actor="t")
+    rt(core, "rule_add", consumer="main", min_tier="T3")
+    raised = _change(rt(core, "budget", paid_requests_per_day=25))
+    assert raised["highest"] == "warning"
+    assert [f["code"] for f in raised["findings"]] == ["paid"]
+    assert "25 paid requests a day" in raised["findings"][0]["message"]
+    core.run("change", "undo", {"id": raised["id"]}, actor="cli")
+    assert rt(core, "status")["paid_requests_per_day"] == 0
+    lowered = _change(rt(core, "budget", paid_requests_per_day=0))
+    assert lowered["highest"] in ("none", "info")
+
+
+def test_h6_wp9b_a_pin_is_undone_to_the_pin_before_it(core: Core) -> None:
+    first = _change(rt(core, "pin", consumer="main", id="openrouter/free/long:free"))
+    second = _change(rt(core, "pin", consumer="main", id="openrouter/free/small:free"))
+    core.run("change", "undo", {"id": second["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {"main": "openrouter/free/long:free"}
+    core.run("change", "undo", {"id": first["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {}
+    rt(core, "pin", consumer="main", id="openrouter/free/long:free")
+    freed = _change(rt(core, "auto", consumer="main"))
+    core.run("change", "undo", {"id": freed["id"]}, actor="cli")
+    assert rt(core, "status")["pins"] == {"main": "openrouter/free/long:free"}
+
+
+def test_h6_wp9b_a_removed_rule_comes_back_on_undo(core: Core) -> None:
+    rt(core, "rule_add", consumer="main", min_tier="T4")
+    removed = _change(rt(core, "rule_remove", consumer="main"))
+    core.run("change", "undo", {"id": removed["id"]}, actor="cli")
+    assert rt(core, "status")["rules"] == {"main": "T4"}
+
+
+def test_h6_wp9b_a_cleared_cool_down_cannot_be_undone_and_says_so(core: Core) -> None:
+    cleared = _change(rt(core, "cooldown_clear", id="openrouter/free/small:free"))
+    assert cleared["can_undo"] is False
+    assert cleared["findings"][0]["code"] == "cooldown_cleared"

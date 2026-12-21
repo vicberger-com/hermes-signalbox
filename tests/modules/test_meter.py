@@ -326,9 +326,12 @@ def test_settings_and_optional_fs(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert c.run("module", "show", {"id": "meter"}, actor="t")["status"] == "active"
         assert c.run("module", "panel", {"id": "meter", "panel": "meter.status"}, actor="t")["prices"] == 0
         c.run("module", "grant", {"id": "meter", "capability": "fs.read"}, actor="t")
-        assert c.run(
-            "module", "action", {"id": "meter", "action": "prices_reload", "args": {}}, actor="t"
-        ) == {"prices": 0}
+        assert (
+            c.run("module", "action", {"id": "meter", "action": "prices_reload", "args": {}}, actor="t")[
+                "prices"
+            ]
+            == 0
+        )
     finally:
         c.close()
 
@@ -490,3 +493,84 @@ def test_h1_c14_a_quota_added_in_another_process_is_seen_within_the_ttl(core: Co
     clock.now += inst.QUOTA_CACHE_SECONDS + 1
     response(core, "paid/big", usage())
     assert [e.type for e in events] == ["meter.threshold", "meter.exhausted"]
+
+
+def test_h6_wp4b_thresholds_and_api_errors_are_logged(core: Core) -> None:
+    from sy_testing import log_events
+
+    mt(core, "quota_add", name="or-day", scope=f"provider:{OR}", metric="requests", period="day", limit="2",
+       thresholds="50,100")  # fmt: skip
+    for _ in range(2):
+        response(core, "paid/big", usage())
+    error = {"type": "RateLimit", "message": "m"}
+    core.bridge.dispatch_hook(
+        "api_request_error",
+        {"provider": OR, "model": "configured/default", "status_code": 429,
+         "request": {"method": "POST", "body": {"model": "paid/big"}}, "error": error},
+    )  # fmt: skip
+    events = log_events(core, "meter")
+    thresholds = [f for e, f in events if e == "threshold"]
+    assert [(f["quota"], f["percent"], f["exhausted"]) for f in thresholds] == [
+        ("or-day", 50, False),
+        ("or-day", 100, True),
+    ]
+    assert ("api_error", {"provider": OR, "model": "paid/big", "status": 429}) in events
+
+
+# --- H6 WP5 (V-9; #223 idea 1a): results against the stated standard, cache use per model and day ----------
+
+
+def _cached(inp: int, out: int, read: int, write: int) -> dict[str, int]:
+    return {
+        **usage(inp, out, cache_read=read),
+        "cache_write_tokens": write,
+        "prompt_tokens": inp + read + write,
+    }
+
+
+def test_h6_wp5_results_count_responses_cost_and_cache_use_per_model_and_day(
+    core: Core, clock: Clock
+) -> None:
+    response(core, "paid/big", _cached(1000, 100, 3000, 1000))
+    response(core, "free/small:free", usage(100, 10))
+    clock.now += 86400
+    response(core, "paid/big", _cached(1000, 100, 1000, 0))
+    out = mt(core, "results", since=int(T0 - 3600), until=int(clock.now + 3600))
+    assert out["summary"] == (
+        "Counted 3 responses: 7,310 tokens, about $0.0132. 56 % of prompt tokens were read from the cache."
+    )
+    assert out["met"] is True
+    assert out["measures"] == [
+        {"label": "Responses", "value": 3},
+        {"label": "Tokens", "value": 7310},
+        {"label": "Estimated cost", "value": 0.0132, "unit": "USD"},
+        {"label": "Prompt tokens read from the cache", "value": 56, "unit": "%"},
+        {"label": "Without a known price", "value": 0},
+        {"label": "Without usage numbers", "value": 0},
+        {"label": "API errors", "value": 0},
+    ]
+    [cache] = out["tables"]
+    assert cache["title"] == "Cache use by model and day"
+    assert cache["columns"] == ["Day", "Provider", "Model", "Responses", "From cache", "Cache read",
+                                "Cache written", "Cache-write cost (USD)"]  # fmt: skip
+    assert cache["rows"] == [
+        ["2026-11-20", OR, "free/small:free", 1, "0 %", 0, 0, 0.0],
+        ["2026-11-20", OR, "paid/big", 1, "60 %", 3000, 1000, 0.003],
+        ["2026-11-21", OR, "paid/big", 1, "50 %", 1000, 0, 0.0],
+    ]
+    assert out["note"] == (
+        "Counted by whole days in UTC. Cache writes are priced at the model's listed cache-write rate, "
+        "or its input rate when none is listed; a one-hour cache write can cost more."
+    )
+
+
+def test_h6_wp5_results_fall_short_when_a_response_has_no_price_or_no_usage(core: Core, clock: Clock) -> None:
+    out = mt(core, "results", since=int(T0 - 3600), until=int(T0 + 3600))
+    assert out["summary"] == "No responses were counted in this period." and out["met"] is None
+    response(core, "paid/big", usage())
+    response(core, "unknown/model", usage(10, 10))
+    out = mt(core, "results", since=int(T0 - 3600), until=int(T0 + 3600))
+    assert out["met"] is False
+    assert out["summary"].endswith("1 response had no known price, so the cost is incomplete.")
+    with pytest.raises(SignalboxError, match="until"):
+        mt(core, "results", since=int(T0), until=int(T0 - 1))

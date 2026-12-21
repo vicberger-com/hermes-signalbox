@@ -30,6 +30,24 @@ Changes to skills take effect on the next turn. Only the global `skills.disabled
 cannot be handled (`not_listed`). Plugins are not switched (they need a restart, are code, and their list is a
 deny-list); that needs its own capability.
 
+## Results (`module results activation`)
+
+Standard: A preset changes only the skills it names, and a preset with an end time ends at that time.
+
+`results` counts the presets applied over the period and how they ended (at their time or by hand), the single changes undone, and whether a preset is past its end time now. An expired preset ends at the next turn; until then the standard is not met.
+
+## Log (`module log activation`)
+
+Stream `activation`. Skill names and prompt text are never logged; the full change is in `history` and the
+Hermes config backups.
+
+| Event | When | Fields |
+|---|---|---|
+| `preset_applied` | A preset was applied | `preset`, `disabled` (skills disabled after it), `refused` (essential skills it could not disable), `ttl_minutes` (0: until restored) |
+| `preset_restored` | The active preset was ended with `restore` | `preset`, `disabled` |
+| `preset_expired` | A preset's time ran out and the previous state came back | `preset` |
+| `undone` | One change was reverted with `undo` | `backup` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

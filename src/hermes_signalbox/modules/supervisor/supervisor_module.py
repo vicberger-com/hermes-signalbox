@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables, int_setting
+from hermes_signalbox.modkit import StateTables, Tally, int_setting, plural, results_answer
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 KEEP_RUNS = 500
@@ -93,6 +93,10 @@ class SupervisorModule(StateTables):
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("supervisor.status", self.report)
         self.ctx = ctx
         rows = self._q(f"SELECT value FROM {self._t('kv')} WHERE key = 'last_audit_check'")  # nosec B608
@@ -129,6 +133,8 @@ class SupervisorModule(StateTables):
         for m in self.ctx.core.modules():
             if m["status"] == "active":
                 active.add(m["id"])
+                if m.get("readiness"):
+                    out.extend(self._cannot_work(m["id"]))
             elif (m["status"] != "failed" and m["id"] in self._was_active
                   and str(m.get("stop_reason", "")).startswith("revoked")):  # fmt: skip
                 # A module that ran at the last pass was stopped by a revoked grant: that can switch off a
@@ -146,6 +152,19 @@ class SupervisorModule(StateTables):
                 )
         self._was_active = active
         return out
+
+    def _cannot_work(self, module_id: str) -> list[tuple[str, str, str]]:
+        """H6 WP5 (V-11; ADR-0018): a module that runs but says it cannot do its work (the router with nothing
+        to route to) is a finding the operator sees in the Inbox. The module's declared read-only
+        ``readiness`` action says why; asking changes nothing, and the finding resolves at the first pass
+        after the cause is gone. A module that stopped between the reads, or answered in another form, raises
+        nothing."""
+        answer = self._call(module_id, "readiness")
+        if not isinstance(answer, Mapping) or answer.get("ok") is not False:
+            return []
+        reason = " ".join(str(answer.get("reason") or "no reason given").split())[:300]
+        return [(f"module:{module_id}:cannot_work", "high",
+                 f"module {module_id} is running but cannot do its work: {reason}")]  # fmt: skip
 
     def _check_audit(self, now: float) -> list[tuple[str, str, str]]:
         due = now - self._last_audit_check >= self.settings["audit_check_hours"] * 3600
@@ -226,6 +245,11 @@ class SupervisorModule(StateTables):
                 (now, duration, len(checks), open_count, errors),
             )
             self._prune()
+            self.tally.add("pass")  # H6 WP5b
+            if errors:
+                self.tally.add("pass_with_error")
+            for _key, severity, _message in opened:
+                self.tally.add("finding", severity)
         for key, severity, message in opened:
             if severity in ("high", "critical"):
                 self.ctx.audit("alert", finding=key[:200], severity=severity)
@@ -336,3 +360,39 @@ class SupervisorModule(StateTables):
 
     def run_now(self) -> dict[str, Any]:
         return self.run_checks()
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): the passes over the period, those where a check failed, the findings raised
+        (new or escalated) by severity, and the findings open now. The standard is met when every check ran
+        on every pass."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        passes, failed = Tally.total(counts, "pass"), Tally.total(counts, "pass_with_error")
+        raised = Tally.keys(counts, "finding")
+        n_raised = sum(raised.values())
+        sql = f"SELECT count(*) FROM {self._t('findings')} WHERE state != 'resolved'"  # nosec B608
+        open_now = int(self._q(sql)[0][0])
+        if not passes:
+            summary = "The supervisor made no pass in this period."
+        else:
+            summary = (
+                f"{plural(passes, 'pass', 'passes')}; {plural(n_raised, 'finding')} raised; "
+                f"{open_now} open now."
+            )
+            if failed:
+                summary += f" On {plural(failed, 'pass', 'passes')} a check failed to run."
+        rows = [[s, raised[s]] for s in reversed(SEVERITIES) if raised.get(s)]
+        return results_answer(
+            summary,
+            None if not passes else failed == 0,
+            [
+                ("Passes", passes, ""),
+                ("Passes with a check that failed", failed, ""),
+                ("New findings", n_raised, ""),
+                ("Open findings now", open_now, ""),
+            ],
+            [{"title": "Findings raised by severity", "columns": ["Severity", "Raised"], "rows": rows}]
+            if rows
+            else None,
+        )

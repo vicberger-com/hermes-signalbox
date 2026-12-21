@@ -21,11 +21,12 @@ Settings, ``[modules.router]``::
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import secrets as _random
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -90,6 +91,9 @@ class RouterModule(StateTables):
         self._unsettled: list[tuple[str, str, str]] = []  # (provider, consumer, model) sent, cost unknown
         self._halt = False  # hard_stop: block the next turn after a slow route let a paid model through
         self._notes: list[tuple[str, dict[str, str]]] = []  # audit records queued by route_timeout
+        # H6-D1: api request id -> model the route committed to (None: configured model unchanged), set once
+        # the route has claimed its result and before any charge. route_timeout honours it, no second charge.
+        self._committed: OrderedDict[str, str | None] = OrderedDict()
 
     # lifecycle ----------------------------------------------------------------------------------------
 
@@ -123,7 +127,7 @@ class RouterModule(StateTables):
              ("chosen", text), ("cost_class", text), ("reason", text)],
             primary_key=["id"],
         )  # fmt: skip
-        read_only = {"status", "explain"}
+        read_only = {"status", "explain", "results", "readiness", "check"}
         params: dict[str, dict[str, type]] = {
             "status": {},
             "explain": {"tokens": int, "tools": bool, "vision": bool, "consumer": str},
@@ -133,6 +137,9 @@ class RouterModule(StateTables):
             "rule_remove": {"consumer": str},
             "budget": {"paid_requests_per_day": int},
             "cooldown_clear": {"id": str},
+            "results": {"since": int, "until": int},
+            "readiness": {},
+            "check": {"action": str, "args": str},
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
@@ -156,6 +163,24 @@ class RouterModule(StateTables):
         if self.ctx is None:
             return False, "stopped"
         return True, f"routing {self.settings['consumer']} on {', '.join(self.settings['providers'])}"
+
+    def readiness(self) -> dict[str, Any]:
+        """H6 WP5 (V-11; ADR-0018): can the router do its work now? Running is not working: with nothing to
+        choose from, every request goes out unrouted, which on the 1.1 install went unnoticed for days. The
+        supervisor raises a "not ok" answer to the Inbox; health stays about the module itself."""
+        unchanged = "every request goes out with the model Hermes chose"
+        try:
+            choosable = any(self._candidates(p, strict=True, probe=True) for p in self.settings["providers"])
+        except SignalboxError:
+            return {"ok": False, "reason": f"the resources module is not running, so {unchanged}"}
+        if not choosable:
+            providers = ", ".join(self.settings["providers"])
+            free = "free and self-hosted models need the llm.free grant"
+            granted = "" if self.ctx.has("llm.free") else f" that this module may use ({free})"
+            return {"ok": False, "reason": (
+                f"no model can be chosen for {self.settings['consumer']}: the resource registry offers none "
+                f"for {providers}{granted}, so {unchanged}")}  # fmt: skip
+        return {"ok": True, "reason": ""}
 
     # storage helpers ----------------------------------------------------------------------------------
 
@@ -186,8 +211,14 @@ class RouterModule(StateTables):
         return self._spent_today() < self._budget()
 
     def _candidates(
-        self, provider: str, consumer: str | None = None, strict: bool = False, fresh: bool = False
+        self,
+        provider: str,
+        consumer: str | None = None,
+        strict: bool = False,
+        fresh: bool = False,
+        probe: bool = False,
     ) -> list[Candidate]:
+        """``probe`` (readiness): ask the registry and remember nothing, so asking never changes routing."""
         key = consumer or self.settings["consumer"]
         now = self.clock()
         with self._fast:
@@ -205,11 +236,14 @@ class RouterModule(StateTables):
                     raise
                 return []  # registry not running: pass requests through unchanged
             resources = list(resolved.get("resources", []))
-            with self._fast:
-                self._resolved[key] = (now, resources)
+            if not probe:
+                with self._fast:
+                    self._resolved[key] = (now, resources)
         found = candidates_from(resources, provider)  # grants are applied on every call, never cached
         if not self.ctx.has("llm.free"):  # free and self-hosted resources need the llm.free grant
             found = [c for c in found if c.cost_class == "paid"]
+        if probe:
+            return found
         with self._fast:  # remembered for route_timeout (ADR-0013); every resolve replaces it
             self._known[(provider, key)] = (self.clock(), tuple(found))
         return found
@@ -253,10 +287,23 @@ class RouterModule(StateTables):
         self._q(sql, (day,))
 
     def _charge_paid(self, need: Need, chosen: Candidate) -> None:
-        self._write_spend(_day(self.clock()))
-        self.ctx.audit(
-            "paid_decision", consumer=self.settings["consumer"], tier=need.tier, resource=chosen.id
-        )
+        """Count one paid request exactly once (H6-D1). If the spend write fails, the charge is queued
+        and written by the next ``_settle``; if only the audit write after it fails, the audit record is
+        queued instead."""
+        day = _day(self.clock())
+        try:
+            self._write_spend(day)
+        except SignalboxError:
+            with self._fast:
+                self._owed = [*self._owed, (day, chosen.id)][-_MAX_OWED:]
+            raise
+        detail = {"consumer": self.settings["consumer"], "tier": need.tier, "resource": chosen.id}
+        try:
+            self.ctx.audit("paid_decision", **detail)
+        except SignalboxError:
+            self._note(
+                "paid_decision", **detail
+            )  # the request is counted; its record follows with the next route
 
     def _settle(self) -> None:
         """Write what ``route_timeout`` left behind (ADR-0013), under ``_lock``: its audit records, owed paid
@@ -318,6 +365,7 @@ class RouterModule(StateTables):
         consumer = str(context.get("delegated_consumer") or "") or None
         free_only = bool(context.get("delegated_free_only"))
         claim = context.get("claim")
+        request_id = str(context.get("api_request_id") or "")
         with self._lock:  # choice and paid-budget charge are one step (concurrent Hermes requests)
             try:
                 with self.ctx.state.deadline(HOT_PATH_WAIT) as limit:  # ADR-0013: below the bridge deadline
@@ -339,8 +387,12 @@ class RouterModule(StateTables):
                     # request already went out as route_timeout decided: never charge or record this choice.
                     claimed = claim() if callable(claim) else True
                     on_time = claimed and not limit.expired()
+                    if on_time:
+                        # H6-D1: committed before any side effect. If this call still ends after the bridge's
+                        # second deadline, route_timeout sends this choice and charges nothing itself.
+                        self._commit(request_id, chosen)
                     if on_time and paying is not None:
-                        self._charge_paid(need, paying)
+                        self._charge_paid(need, paying)  # H6-D1: counts once even when a write fails
             except SignalboxError:
                 if callable(claim) and not claim():
                     self._settle()  # the bridge gave up already: settle what route_timeout left behind
@@ -364,6 +416,15 @@ class RouterModule(StateTables):
             while len(self._sent) > _TURNS:
                 self._sent.popitem(last=False)
 
+    def _commit(self, request_id: str, chosen: Candidate | None) -> None:
+        """H6-D1: record what a claimed route will send, before it charges anything (bounded, memory only)."""
+        if not request_id:
+            return  # no id to match a later timeout against: route_timeout keeps its ADR-0013 behaviour
+        with self._fast:
+            self._committed[request_id] = chosen.model if chosen is not None else None
+            while len(self._committed) > _TURNS:
+                self._committed.popitem(last=False)
+
     def route_timeout(self, request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
         """Bridge fallback when ``route`` missed its deadline or failed (ADR-0013). Memory only: no state
         store, no audit write (both may be what is slow); its records are written by the next ``_settle``.
@@ -380,6 +441,19 @@ class RouterModule(StateTables):
         provider = str(provider)
         consumer = str(context.get("delegated_consumer") or "") or self.settings["consumer"]
         model = str(request.get("model") or "")
+        request_id = str(context.get("api_request_id") or "")
+        with self._fast:
+            committed = request_id in self._committed
+            chosen_model = self._committed.pop(request_id, None)
+        if committed:
+            # H6-D1: the route claimed this request and charges it itself; it only finished after the bridge's
+            # second deadline. Send what it chose and charge nothing here, or the request is counted twice.
+            self._note(
+                "timeout_committed", consumer=consumer, resource=f"{provider}/{chosen_model or model}"[:200]
+            )
+            if chosen_model is None or chosen_model == model:
+                return None
+            return {**request, "model": chosen_model}
         now = self.clock()
         with self._fast:
             entry = self._known.get((provider, consumer))
@@ -630,6 +704,48 @@ class RouterModule(StateTables):
             "recent": [dict(zip(keys, r, strict=True)) for r in recent],
         }
 
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5 (V-9, V-11; ADR-0018): requests routed and not routed over a period, and why not. The
+        standard is met when the router routed at least one request it saw; the shares say how much."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        stamp = "%Y-%m-%dT%H:%M:%SZ"
+        lo, hi = (datetime.fromtimestamp(x, UTC).strftime(stamp) for x in (since, until))
+        t = self._t("decisions")
+        rows = self._q(f"SELECT chosen, reason FROM {t} WHERE at >= ? AND at <= ?", (lo, hi))  # nosec B608
+        oldest, kept = self._q(f"SELECT min(at), count(*) FROM {t}")[0]  # nosec B608
+        routed = Counter(str(chosen) for chosen, _ in rows if chosen)
+        missed = Counter(" ".join(str(reason).split())[:120] for chosen, reason in rows if not chosen)
+        seen, n_routed = len(rows), sum(routed.values())
+        if not seen:
+            summary, met = "No requests went through the router in this period.", None
+        else:
+            summary = f"Routed {n_routed} of {seen} requests ({round(100 * n_routed / seen)} %)."
+            if seen > n_routed:
+                summary += f" {seen - n_routed} went out with the model Hermes chose."
+                if not n_routed:
+                    summary += f" Most common reason: {missed.most_common(1)[0][0]}."
+            met = n_routed > 0
+        out: dict[str, Any] = {
+            "summary": summary,
+            "met": met,
+            "measures": [
+                {"label": "Requests seen", "value": seen},
+                {"label": "Routed", "value": n_routed},
+                {"label": "Not routed", "value": seen - n_routed},
+            ],
+            "tables": [
+                {"title": "Routed, by model", "columns": ["Model", "Requests"],
+                 "rows": [[k, v] for k, v in routed.most_common(20)]},
+                {"title": "Not routed, by reason", "columns": ["Reason", "Requests"],
+                 "rows": [[k, v] for k, v in missed.most_common(20)]},
+            ],
+        }  # fmt: skip
+        if kept >= KEEP_DECISIONS and oldest and oldest > lo:
+            out["note"] = (f"Only the newest {KEEP_DECISIONS} decisions are kept; the oldest is from "
+                           f"{oldest}, so this period is counted from then.")  # fmt: skip
+        return out
+
     def explain(
         self, tokens: int = 1000, tools: bool = False, vision: bool = False, consumer: str = ""
     ) -> dict[str, Any]:
@@ -702,3 +818,83 @@ class RouterModule(StateTables):
         with self._fast:
             self._cool_mem.pop(id, None)
         return {"cleared": id}
+
+    # --- H6 WP9b: reviewing a change before it is applied (ADR-0019) ---------------------------------------
+
+    @staticmethod
+    def _finding(severity: str, code: str, message: str, fix: str = "") -> dict[str, str]:
+        return {"severity": severity, "code": code, "message": message, "fix": fix}
+
+    def _row(self, table: str, consumer: str) -> str | None:
+        rows = self._q(f"SELECT * FROM {self._t(table)} WHERE consumer = ?", (consumer,))  # nosec B608
+        return str(rows[0][1]) if rows else None
+
+    def _can_spend(self, rules: int, budget: int) -> list[dict[str, str]]:
+        """Would paid models be used after the change? Paid needs the grant, a rule and a budget above 0."""
+        missing = [
+            name
+            for name, ok in (("the llm.paid grant", self.ctx.has("llm.paid")), ("a paid rule", rules > 0),
+                             ("a daily paid budget above 0", budget > 0))
+            if not ok
+        ]  # fmt: skip
+        if missing:
+            return [self._finding(
+                "info", "paid_inactive",
+                f"Nothing goes out paid yet: paid models also need {' and '.join(missing)}.",
+            )]  # fmt: skip
+        return [self._finding(
+            "warning", "paid",
+            f"Paid models may now be used, up to {budget} paid requests a day. They cost money.",
+            "Lower the budget or remove the rule if this was not meant.",
+        )]  # fmt: skip
+
+    def check(self, action: str, args: str) -> dict[str, Any]:
+        """What ``action`` with ``args`` would do to the router's own state, whether it can spend money, and
+        how to put it back. Reads only (ADR-0019). Invalid arguments are left to the action itself."""
+        try:
+            a = json.loads(args) if args else {}
+        except ValueError:
+            raise SignalboxError("check arguments must be one JSON object") from None
+        if not isinstance(a, dict):
+            raise SignalboxError("check arguments must be one JSON object")
+        consumer = str(a.get("consumer") or "")  # not .get(key, default): that form names a setting default
+        findings: list[dict[str, str]] = []
+        undo: list[dict[str, Any]] | None = []
+        summary = f"{action}."
+        rules = len(self._q(f"SELECT consumer FROM {self._t('rules')}"))  # nosec B608
+        if action in ("pin", "auto"):
+            old = self._row("pins", consumer)
+            summary = (
+                f"Pin {consumer} to {a.get('id')}."
+                if action == "pin"
+                else f"Let the router choose for {consumer}."
+            )
+            if old is not None:
+                undo = [{"action": "pin", "args": {"consumer": consumer, "id": old}}]
+            elif action == "pin":
+                undo = [{"action": "auto", "args": {"consumer": consumer}}]
+        elif action in ("rule_add", "rule_remove"):
+            old = self._row("rules", consumer)
+            if action == "rule_add":
+                summary = f"Allow paid models for {consumer} from size class {a.get('min_tier')}."
+                undo = [{"action": "rule_remove", "args": {"consumer": consumer}}]
+                findings += self._can_spend(rules + (0 if old else 1), self._budget())
+            else:
+                summary = f"Remove {consumer}'s paid rule; none of its requests go out paid."
+            if old is not None:
+                undo = [{"action": "rule_add", "args": {"consumer": consumer, "min_tier": old}}]
+        elif action == "budget":
+            old_budget, new = self._budget(), a.get("paid_requests_per_day")
+            summary = f"Set the paid budget from {old_budget} to {new} requests a day."
+            undo = [{"action": "budget", "args": {"paid_requests_per_day": old_budget}}]
+            if isinstance(new, int) and new > old_budget:
+                findings += self._can_spend(rules, new)
+        elif action == "cooldown_clear":
+            summary = f"End {a.get('id')}'s cool-down."
+            undo = None
+            findings.append(self._finding(
+                "info", "cooldown_cleared",
+                "The model is tried again at once. A cool-down cannot be put back; it starts again if the "
+                "model fails again.",
+            ))  # fmt: skip
+        return {"summary": summary, "findings": findings, "undo": undo}

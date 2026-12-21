@@ -394,3 +394,74 @@ def test_hermes_provider(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RouteError, match="unknown role"):
         provider.route_task(task("ghost"), {})
     assert not make_provider(core.bridge, lambda: False).is_available()
+
+
+def test_h6_wp4b_routes_runs_and_stuck_workers_are_logged(core: Core, clock: Clock) -> None:
+    from sy_testing import log_events
+
+    pool(core, "coder", f"{OR}/free/coder:free")
+    wk(core, "role_set", name="coder", max_minutes=5)
+    assert core.bridge.dispatch_delegation(task("coder", goal="fix the parser"))[0] is not None
+    assert core.bridge.dispatch_delegation(task("ghost"))[0] is None
+    core.bridge.dispatch_hook(
+        "subagent_start", {"child_session_id": "child-1", "child_goal": "fix the parser"}
+    )
+    core.bridge.dispatch_hook("subagent_start", {"child_session_id": "child-2", "child_goal": "unrouted"})
+    core.bridge.dispatch_hook(
+        "subagent_stop", {"child_session_id": "child-1", "child_status": "completed", "duration_ms": 1200}
+    )
+    clock.now += 61 * 60
+    assert core.manager._entry("workers").instance.check_stuck() == 1
+    events = log_events(core, "workers")
+    assert events == [
+        ("route", {"role": "coder", "outcome": "routed", "target": f"{OR}/free/coder:free"}),
+        ("route", {"role": "ghost", "outcome": "unknown_role", "target": ""}),
+        ("started", {"child": "child-1", "role": "coder"}),
+        ("started", {"child": "child-2", "role": ""}),
+        ("stopped", {"child": "child-1", "status": "done", "duration_ms": 1200}),
+        ("stuck", {"child": "child-2", "role": "", "minutes": 61}),
+    ]
+    assert "fix the parser" not in json.dumps(events)  # no task text
+
+
+# --- H6 WP5b (ADR-0018): results against the stated standard ----------
+
+
+def _period(hours: int = 24) -> dict[str, int]:
+    import time
+
+    now = int(time.time())
+    return {"since": now - hours * 3600, "until": now + 60}
+
+
+def _results(core: Core, module_id: str, actor: str = "t") -> Any:
+    return core.run("module", "results", {"id": module_id, "period": "1d"}, actor=actor)
+
+
+def _measures(answer: dict[str, Any]) -> dict[str, Any]:
+    return {m["label"]: m["value"] for m in answer["measures"]}
+
+
+def test_h6_wp5b_workers_results_count_routes_runs_and_stuck_workers(core: Core, clock: Clock) -> None:
+    import time
+
+    clock.now = time.time()
+    assert _results(core, "workers")["met"] is None
+    pool(core, "coder", f"{OR}/free/coder:free")
+    wk(core, "role_set", name="coder", description="Writes code", tier="T3")
+    core.bridge.dispatch_delegation(task("coder"))
+    core.bridge.dispatch_delegation(task("nobody", goal="other"))
+    core.bridge.dispatch_hook(
+        "subagent_start", {"child_session_id": "kid", "child_goal": "summarise the report"}
+    )
+    core.bridge.dispatch_hook("subagent_stop", {"child_session_id": "kid", "child_status": "completed"})
+    answer = _results(core, "workers")
+    m = _measures(answer)
+    assert m["Delegations routed"] == 1 and m["Delegations refused"] == 1
+    assert m["Workers started"] == 1 and m["Finished"] == 1 and m["Stuck"] == 0
+    assert answer["met"] is True
+    core.bridge.dispatch_hook("subagent_start", {"child_session_id": "kid2", "child_goal": "x"})
+    clock.now += 10 * 3600
+    core.manager._entry("workers").instance.check_stuck()
+    answer = _results(core, "workers")
+    assert _measures(answer)["Stuck"] == 1 and answer["met"] is False

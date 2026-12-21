@@ -4,6 +4,256 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Loop and runaway-spend circuit breakers (H6 WP7, ADR-0020): the bundled `breaker` module. When the same tool
+  fails with the same error several times in a row (`same_error_limit`, default 5), or tokens in the last minute
+  go above `tokens_per_minute` (default off), it blocks every further tool call and the next turns, with a stated
+  reason, and raises one Inbox notice; `module action breaker --action acknowledge` lifts it. Off until you
+  grant it and start it. New for module authors: the capability `hermes.tool_gate` with `ctx.hermes_tool_gate`,
+  and `post_tool_call` forwarded to modules as metadata (tool name, status, an error digest).
+
+### Documentation
+
+- H6 WP6: the user guide, the reference, the core module notes and the module catalog cover what 1.2 adds
+  (the breaker, the tool gate, the dashboard's change form and registry, results for every module); the
+  validation gap analysis now shows which change closed each finding.
+
+### Fixed
+
+- Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the
+  router had already committed to its answer but finished after the bridge's second wait, so the bridge's
+  timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,
+  and with `hard_stop = true` a turn could be blocked early. The fallback now sends the committed choice and
+  charges nothing itself (`module.router.timeout_committed`). Nothing for the operator to do.
+- Chat: an action argument named `id` (for example router `pin`) could not be given with `id=...`, because the
+  word was read as the module id ("id was given more than once"). `--arg id=...` is always an action argument.
+- Opening the dashboard's Modules view could stop a module: the list ran every running module's health check,
+  and a check that raised marked the module failed (#242 A-7). The dashboard now reads health as a probe; an
+  explicit `module health` still fails the module closed.
+- A dashboard Start, Stop or start-mode change whose outcome is unknown (sent, but no answer came back) was
+  reported like a refusal. The backend now answers 504 "Outcome unknown: ... it may have been applied" (#242
+  A-6), and the page says "Outcome unknown: ... Refresh to see whether it was applied." for that answer and
+  for a network failure. "Refused:" is shown only when the core refused.
+- Dashboard audit records (#242 A-4): every Inbox load wrote an audit record, an acknowledgement did not say
+  which notice, and the dashboard's clicks shared the actor `api` with the command line's control API, labelled
+  "Dashboard" either way. Now the dashboard is its own actor (**Dashboard**) and `api` reads **Control API**;
+  a read-only action the dashboard runs to fill a page is not recorded; and an acknowledgement names the notice
+  ("Dashboard ran ack on inbox (id: ...)"). Commands typed in a terminal or chat and every call by the model
+  are recorded as before. Records written before 1.2 under `api` keep that name; the label says they can be
+  either.
+
+### Added
+
+- One change path (H6 WP9a, ADR-0019). Every operation that changes something is checked before it runs:
+  `module grant`, `revoke`, `mode`, `activate`, `deactivate`, `remove`, and `module action` for an action that
+  changes state. The same rules apply in the terminal, in chat, in the dashboard and over the control API:
+  - notes and warnings apply. A warning is printed and also raises an Inbox notice.
+  - a high finding stops the change until it is repeated with `--apply-anyway --reason "<why>"`. The reason is
+    audited and raises a notice.
+  - a critical finding is refused (exit 3, API 403).
+  - a check that cannot run counts as high, never as passed.
+  After the change, every running module's `readiness` is read again, so a change that leaves another module
+  unable to work is reported at once. The result carries `change`: its id, what the check found and whether it
+  can be undone. Each applied change is audited as `change.applied` beside the record of its effect, and a
+  refused one as `change.refused`. A refused grant keeps `policy.grant_refused`.
+  New commands: `change check --op "<operation>" --args '<json>'` (shows what a change would do and changes
+  nothing), `change apply --check-id <id>` (applies exactly what was checked, once, within 15 minutes, and is
+  refused if the change or the state moved since) and `change undo <id>`. The model can do none of the three.
+  Core checks: a grant says what it allows, warns on `llm.paid` and on `process.spawn` for a module that lists
+  no programs, and is refused for a capability the manifest does not request. Start and Stop show the module's
+  stated effect. `module remove` without `keep_data` warns that the data is deleted and cannot be restored.
+  A module can review changes to its own state through a declared read-only `check` action. The resources
+  module has one: binding a pool with no model switched on is a warning.
+  **What you will notice:** removing a module without `keep_data`, granting `llm.paid`, and granting
+  `process.spawn` to a module that lists no programs now each raise an Inbox notice. The JSON result of a change
+  has one more key, `change`, and the operation's own fields are unchanged.
+- The router checks its own changes (H6 WP9b-1, ADR-0019) with a read-only `check` action. A paid rule, or a
+  higher paid budget, is a warning (and an Inbox notice) when paid models can then actually be used: the
+  `llm.paid` grant, a rule and a budget above 0 are all present. Otherwise the check notes what is still
+  missing. `change undo <id>` puts back a pin, a removed pin, a rule, a removed rule or the earlier budget. A
+  cleared cool-down cannot be put back, and the result says so.
+- Results and a stated standard for the last five bundled modules (H6 WP5b part 2, ADR-0018): offload (runs,
+  failed runs and working directories left behind, per connector), resources (lookups and those that found no
+  model, imports, registry changes, what is on now), scanner (runs, failed runs and new findings, per scanner),
+  supervisor (passes, passes where a check failed, findings raised by severity) and workers (delegations routed
+  and refused by reason; workers started, finished, failed and stuck). Every bundled module now reports results.
+- Results and a stated standard for five more bundled modules (H6 WP5b part 1, ADR-0018): activation (presets
+  applied, how each ended, one past its end time), inbox (notices that arrived, still open, dropped), secrets
+  (rotations, expiry dates set, secrets past or near their date), trimmer (outputs shortened and characters
+  saved, per tool) and updates (checks, checks with an error, updates announced). `module results <id>` and the
+  Results section on each module's screen show them. Counts are kept per UTC day in each module's own state (the
+  shared `modkit.Tally`, at most 100 days).
+- A module change the model asks for, approved in Hermes's own prompt (H6 WP8, ADR-0019). New model tool
+  `signalbox_request_change` (module, action, arguments). Signalbox checks the change first and hands it to
+  Hermes's approval prompt, which shows the module, the action and its meaning, every argument and the check's
+  findings; it runs only after a person approves that one call (a fresh rule key per call, so "session" or
+  "always" never approves another). Refused when Hermes's approvals are bypassed or smart approval answered, and
+  never offered on a high or critical finding. Audited as `hermes-approved` with `requested_by` and
+  `approved_by`. **What you will notice:** the model can now ask; nothing changes until you approve.
+- The resources registry on the dashboard (H6 WP10b, the approved mockup). The resources screen's Configuration
+  section shows the catalog with any staged import, every model with what it costs, can do and holds and its
+  state, the pools in order with who uses them, and the router's paid-models card, which says in one sentence what
+  is missing before paid models can be used. Each control (switch a model on or off, reorder, add to or remove from
+  a pool, bind, a new pool, apply or discard an import, the paid permission, rule and budget) only adds a pending
+  change to the WP10a change form, so it is checked and applied like any other change. `resources pools` now also
+  lists each pool's models in order (`models`).
+- The dashboard changes configuration (H6 WP10a, ADR-0019). The module screen's Configuration section has a
+  change form: a field for each setting that is not sensitive (a number, a choice, true or false, text or a
+  list), a checkbox for each permission the manifest requests, and the start mode. Controls has a form for each
+  action that changes state while the module runs. Edits only collect pending changes. **Check** sends each one to
+  `change check` and shows what it found; **Apply** consents to exactly those checks; a high finding needs
+  **Apply anyway** with a reason; a critical one leaves no Apply. Each applied change has an Undo, and **Finish
+  and review** shows the configuration session's security recap with an Undo for the whole session. A **Guided**
+  mode adds an explanation under each step; it never blocks. New routes: `POST /change/check`, `/change/apply`,
+  `/change/undo/{id}`, `/change/finish`, `/change/undo_session/{id}`, `GET /changes`, `/change/recap`.
+  **What you will notice:** the dashboard profile of the control API now serves the change operations, recorded
+  as **Dashboard** (SECURITY.md, "Known limits", updated). It still serves no grant, revoke or setting directly:
+  each arrives only as a check that a person then applies, and a removal cannot be checked there at all.
+  `config show --module` rows carry `sensitive`, and `minimum` and `maximum` where declared.
+- Module settings on the change path, and declared dependencies between modules (H6 WP9b-3, ADR-0019).
+  `config set --module <id> --key <key> --value <value>` (or `--reset`) changes one declared setting, checked
+  like any change against its declared type, range and choices. Signalbox writes `config.toml` itself: only that
+  key's line changes (a comment after it is kept), the rest of the file stays byte for byte, the old file is
+  copied to `<data_dir>/config-backups/` and the new one replaces it in one step. A running module restarts to
+  use the value; when it does not start with it, the old file is put back and it runs as before. Undo puts the
+  old value back and restarts it again. A `sensitive` setting, and a layout Signalbox cannot change safely,
+  stay a hand edit. A manifest can declare `[lifecycle] depends_on`; the router declares `resources`.
+  **What you will notice:** stopping or removing the resources module while the router runs now stops with a
+  high finding (`--apply-anyway --reason` to go on), and starting the router while resources is stopped warns.
+- Configuration sessions and the security recap (H6 WP9b-2, ADR-0019). A run of changes is one configuration
+  session: it starts with the first change and ends with `change finish` ("Finish and review") or after 30
+  minutes without a change. `change recap` says, for someone who does not remember each step, every change with
+  when and by whom; what the session did to security as a before and after (grants, modules started or stopped,
+  the router's paid budget, rules and pins); every finding and every "apply anyway" with its reason; and how to
+  undo each change or the whole session. New commands: `change list`, `change recap [--session <id> | --since
+  <time>]`, `change finish` and `change undo_session <id>`, which undoes a session newest first, or nothing
+  when one of its changes cannot be undone. The changes report lists the recent sessions. The model can use
+  none of them.
+  **What you will notice:** a session that widened what a module may do raises the Inbox notice
+  "Configuration session widened what modules may do", and one that used "apply anyway" raises "Configuration
+  session used apply anyway", each naming the session. An action a module declares with `changes_state = false`
+  is no longer recorded as a change, even when only the operator may run it (the Inbox's `list` was).
+- Secure-defaults review (`docs/qa/23-h6-secure-defaults.md`): every default of the core and the 12 bundled
+  modules is listed with whether it is the safe choice. The operator kept the four that needed a decision
+  (router `hard_stop = false`, meter 90-day retention, the scanner's downloaded semgrep rule set, a typed
+  warning that applies at once). Each is now documented where it applies.
+- `audit tail` filters (H6 WP4, V-7): `--module <id>`, `--action` (one action, or every action under a prefix
+  ending in `.`) and `--since` (`30m`, `6h`, `2d`, or a date or time in local time). `--n` counts matching
+  records.
+- `module log <id>` shows a module's own log, oldest first, as the time, the event and labelled details
+  (H6 WP4, V-8); `--stream`, `--n` and `--since` narrow it. It reads only the streams the module declares and
+  only records Signalbox wrote for that module, and refuses anything in the logs folder that is not a regular
+  file. The module screen's **Log and report** section shows the newest audit records about the module and
+  the newest lines of its log, with both commands.
+- A declared action argument can be marked `audit = true` (ADR-0017): its value is then named in the audit
+  record of each run. The Inbox's `ack` marks the notice id.
+- Every bundled module now writes a log line for its main work (H6 WP4b, V-8), so `module log <id>` and the
+  module screen's **Log and report** section show what it did: activation (preset applied, restored, expired,
+  undone), inbox (notice kept, acknowledged), meter (quota threshold, API error), offload (each run with its
+  outcome and duration), scanner (each scan, each full run, a skipped run), trimmer (what was trimmed per
+  tool), updates (each check, each new commit) and workers (each route or refusal, start, stop, stuck worker).
+  Each module's README lists its events and their fields under **Log**, and a guard test keeps that list equal
+  to what the code writes. No prompt, task, notice, finding or payload text is logged.
+- `module results <id> --period 7d` (H6 WP5, V-9; ADR-0018): what a module did over a period (1 hour to 90
+  days), measured against the standard it states in its manifest (`[results] standard`). One sentence comes
+  first and says whether the standard is met; then the standard, the numbers and any tables. The module
+  screen's **Results** section shows the same, with 24 hours, 7 days or 30 days to choose. The router reports
+  requests routed and not routed, with the reason for each one not routed; the meter reports responses, tokens
+  and estimated cost, and cache use per model and day: the share of prompt tokens read from the cache and the
+  cache-write cost (#223 idea 1a). The other modules say "does not report results yet" until WP5b.
+- A module that runs but cannot do its work now says so (H6 WP5, V-11; ADR-0018). Modules can declare a
+  read-only `readiness` action; the supervisor asks each running one on every pass and raises a high finding,
+  `module:<id>:cannot_work`, which reaches the Inbox, and resolves it once the module can work again. The
+  router answers "not ok" when no model can be chosen (empty registry, nothing it is granted, or the resources
+  module not running), the state the 1.1 install ran in for four days without anyone being told.
+- The dashboard shows each module on its own screen (H6 WP3, ADR-0016; V-1, V-2, V-6, V-10): **Details** on
+  its row opens a summary line and five sections. **Configuration** lists every setting with its value, default,
+  source and meaning, and says which file to edit and that a change takes effect on restart. **Controls** has
+  Start and Stop, a **Run** button for each action that changes nothing and needs no values, and for everything
+  else the exact command for a terminal and for chat, each with a **Copy** button. **Status** shows the module's
+  state, health and each of its panels as fields and tables. **Results** shows what the module did over a
+  period against its standard (WP5), and
+  **Log and report** shows the module's audit records and log (WP4). The address names the screen
+  (`#module=router`), so it can be bookmarked.
+- A **Signalbox core** tab shows Signalbox itself the same way: the settings in effect and the file they come
+  from, the audit chain check, where it runs, the report headlines and the newest audit records.
+- `config show --module <id>` shows every setting a module reads: the value in effect, its default, where the
+  value came from (`config.toml` or `default`) and what it means (H6 WP1, ADR-0017). A setting marked
+  `sensitive` shows only `set` or `not set`. Modules declare their settings in `module.toml` under
+  `[settings.<key>]`; all twelve bundled modules do, and a guard test keeps each declaration equal to what the
+  module's code accepts. Manifests without `[settings]` keep loading.
+- Modules declare each action in `module.toml` under `[actions.<name>]`: what it does, its arguments (type,
+  meaning, required), whether it changes state, and whether the Hermes model may run it (H6 WP1, ADR-0017).
+  Every action of the twelve bundled modules is declared. A module that declares its actions cannot register
+  one that differs from its declaration: it does not start, and the error names the difference. Manifests
+  without `[actions]` keep loading. `module actions` and the dashboard's Controls part show these next (WP2,
+  WP3).
+- `module actions <id>` lists what each of a module's actions does, whether it changes state, and the exact
+  command to run it; `--action NAME` shows one action with every argument (H6 WP2). The command line works the
+  same with `hermes signalbox` and `hermes-signalbox`, and in chat after `/signalbox`.
+- `module action` takes `--arg KEY=VALUE` (repeatable) as well as `--args JSON`, so a command works in any shell
+  without JSON quoting. Text values are converted by the action's declared types: `--arg n=5` is a number
+  where a number is declared, and stays text where text is declared.
+- The data behind the dashboard's module screen and core screen (H6 WP3; ADR-0016): read routes
+  `GET /screen/<id>` and `GET /core` with a summary line and five sections (configuration, controls, status,
+  results, log and report), and `GET /modules/<id>/actions/<action>` for actions that change nothing and need no
+  values. Privileged changes appear as commands for a terminal and for chat.
+- Modules can state what starting and stopping changes (`[lifecycle] start_effect`, `stop_effect`); all twelve
+  bundled modules do, and `module show` returns them as `effects`. The dashboard shows the sentence before Start
+  or Stop is confirmed.
+- `module health --probe` reports a check that raises without stopping the module. `config show` names its file
+  as `config_file`.
+
+### Changed
+
+- Dashboard **Start**, **Stop**, and choosing **Disabled** for a running module now ask first and say what the
+  change does in the module's own words (for router: "Stopping router: Requests go out with the model Hermes
+  chose, unrouted: ..."). Nothing is sent until the operator confirms (H6 WP3, V-6). **Manual start** and
+  **Starts with Hermes** still apply at once.
+- The secrets module's log events are named like every other module's: `env backend enabled (development
+  only)` is now `env_backend_enabled` and `expiry set` is `expiry_set` (H6 WP4b). Lines written before keep
+  their old names.
+- `module panel` output is readable: a summary line, labelled fields, local times, yes or no, and a table for
+  each list of records, instead of keys with Python values such as `recent: [{'at': ...` (H6 WP2, V-3).
+  `--json` is unchanged.
+- The release workflow publishes a Beta version as a GitHub pre-release by itself, so it never shows as
+  "Latest" (#243). The channel comes from one place, the `Development Status` classifier in `pyproject.toml`
+  (`tools/release_channel.py`): below `5 - Production/Stable` the release is a pre-release. A missing or
+  ambiguous classifier stops the release in its verify job. Until now v1.1.0 had to be marked by hand.
+
+## [1.1.0] - 2026-11-29
+
+Release from maintenance phase H5: the plugin is renamed from Switchyard to Signalbox, and the chat replies,
+command-line output and dashboard are made readable for a person, after the first user test of 1.0.3
+([Q&A](docs/qa/19-h5-prework.md), [ADR-0015](docs/adr/0015-rename-to-signalbox.md)).
+
+Signalbox is Beta. This release and later ones are published on GitHub as pre-releases until there is
+external use or an external review (operator decision, 2026-11-27).
+
+### Upgrading from 1.0.3
+
+Follow [UPGRADING-1.1.md](docs/UPGRADING-1.1.md); in short:
+
+- Remove the old plugin first (`hermes plugins disable switchyard`, then `hermes plugins remove switchyard`),
+  install the new one (`hermes plugins install vicberger-com/hermes-signalbox --ref <SHA> --no-enable`, then
+  `hermes plugins enable signalbox --no-allow-tool-override`) and restart the gateway
+  (`hermes gateway restart`).
+- Your data, grants and audit log are copied to the new data directory on the first start, once; the old
+  directory is kept for a rollback, with one file added (`migrated-to-signalbox.txt`). A directory that contains a link is refused: see the upgrade page.
+- Every name changed and the old ones do not work: `/signalbox`, `hermes signalbox`, `hermes-signalbox`, the
+  model tools `signalbox_*`, the Python package `hermes_signalbox`. Update scripts, saved prompts and services.
+- Rename `SWITCHYARD_DATA_DIR` and `SWITCHYARD_SECRET_<NAME>` to `SIGNALBOX_...`; the old ones still work in
+  1.1.x with a warning.
+- Scripts that read the text output of the command line must use `--json` (placed before the operation:
+  `hermes-signalbox --json module list`); the text is now written for a person. Chat replies are Markdown;
+  add `json=true` for the previous JSON.
+- In chat, web addresses in module text (a module's declared links included) are shown as plain text, not
+  links; the dashboard shows a module's links, with the host visible.
+- Grant one permission per command: `--capability` given twice is refused (it used to grant only the last).
+- Watch the Hermes log on the first start: a module set to start with Hermes that still lacks a permission is
+  named there with the command that grants it.
+
 ### Changed (breaking)
 
 - **Renamed from Switchyard to Signalbox** (ADR-0015, [UPGRADING-1.1.md](docs/UPGRADING-1.1.md)): plugin, chat
@@ -13,6 +263,73 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 - On first start, a Switchyard 1.0.x data directory in the default location is copied (never moved) to the new
   one, after its audit chain verifies; `core.migrated` is recorded and the old directory is left for rollback.
   Refused, with nothing written, while a 1.0.x process still holds it.
+
+### Added
+
+- **Plain-language labels** (#205, #208): one table, `hermes_signalbox.labels`, with a label and a one-sentence
+  meaning for every capability, module status, start mode, alert severity, actor and core audit action. A test
+  fails when one is missing.
+- **Report summaries** (#207): every `report show` result now carries `purpose` (the question the report
+  answers) and `summary` (`headline`, `counts`, `lines`), computed from the report data alone.
+- **Module details** (#210): `module show` reports `source` (bundled, or the git repository, installed commit
+  and channel), `links`, `based_on` and `update` (the last known update state; it never contacts the
+  network). The dashboard's module rows carry the same details plus each module's description and its state
+  in plain words.
+- **Optional manifest links** (#210): `[module] homepage`, `docs` and `based_on = [{name, url, license}]`.
+  Plain `https://` URLs only; a manifest with any other link (http, `javascript:`, credentials, spaces,
+  quotes) fails to load.
+- **Command-line tables fit the terminal.** When a table is wider than the window (`module list` on a normal
+  terminal), each row is written as a block: the name, then `Column: value` lines wrapped to the width. Wide
+  windows and `--json` are unchanged.
+- **The chat command accepts command-line style arguments.** `/signalbox report show --kind health`,
+  `--kind=health` and `kind=health` now mean the same, and `--json` works like `json=true`. A flag without
+  its value gets a message saying what is missing instead of `expected key=value`.
+- **Documentation for the new output and dashboard** (#205-#208, #210): the user guide describes each
+  dashboard view and what the page cannot do (section 5), how to read chat and command-line output and get
+  the raw data, and a glossary of every label generated from the program's label table (section 12,
+  `tools/gen_glossary.py`). REFERENCE lists the dashboard routes. Install commands in QUICKSTART and
+  TROUBLESHOOTING name the repository `vicberger-com/hermes-signalbox`. Every bundled module's manifest has
+  a `docs` link, shown in the Modules view.
+- **The dashboard's Reports and Inbox views are readable** (#207, #208). A report opens with its one-line
+  summary and what it is for, then a table (module health, refusals grouped with a count, changes as
+  sentences) with local times; the stored JSON is one click away under "Raw data" and is no longer cut off
+  in a scroll box. The Inbox shows when each notice arrived, how serious it is (icon, word and meaning),
+  labelled details, repeats merged with a count, an Open / Acknowledged / All filter and the open count on
+  its tab; a failed acknowledge is shown. Refresh is a separate button that says "Refreshing" while it
+  works and shows when the page was last updated, and the page has a "What is this page?" introduction.
+- **Report and Inbox data for the dashboard** (#207, #208): the dashboard backend's `GET /report/{kind}` adds
+  `view` (a timeline of sentences for changes, grouped and labelled refusals for security, module rows with
+  failures first for health, readable lines per source for usage), and `GET /inbox` adds `groups` (identical
+  notices merged with a count, severity and detail fields labelled) and `open`. The stored report and items
+  are returned unchanged next to them. The views that use this follow in the next change.
+- **Label glossary for the dashboard** (#208): `GET /labels` in the dashboard backend serves the label tables.
+  It is static and makes no call to the core.
+- **Start-up notice for modules waiting for permissions** (#221): a module set to start with Hermes that is
+  missing a permission used to be skipped with only an audit record. The hosting process now says so once per
+  start: a warning in the Hermes log (logger `signalbox`), or on stderr for `hermes-signalbox serve`, naming
+  each module, what it needs and the command that grants it. `module.auto_skipped` is still recorded.
+
+### Changed
+
+- **The dashboard API can set a module's start mode** (#206): `POST /modules/{id}/mode` in the dashboard
+  backend, behind the same write guard as activate and deactivate, audited as `module.mode_changed` with actor
+  `api`. The restricted API profile Hermes runs now accepts `module mode`; grants, installs, updates, removal
+  and config are still refused there. The Modules view gets the control in the next change.
+- **The dashboard's Modules view explains itself** (#206, #208, #210). Each row shows what the module does,
+  its state in plain words, version, source (with links to the repository, homepage and documentation) and
+  update state. The start mode is a selector. A module that cannot start has a disabled button with the
+  reason and the exact grant command; a refused action shows the core's message on its row instead of
+  doing nothing. Status and mode have tooltips that open on hover and on keyboard focus and close with
+  Esc, and a legend sits under the table. Only plain `https://` links are rendered, with the host shown
+  and `rel="noopener noreferrer"`.
+- **Chat replies are readable** (#205): `/signalbox <noun> <verb>` answers in Markdown, with a summary line,
+  a table with each module's description and state in plain words, and the next step (for example the grant
+  command). Add `json=true` for the previous JSON reply, unchanged.
+- **CLI text output uses the same formatter** (#205): `module list` prints a summary and a table instead of
+  `key=value` rows; `module health` prints a sentence. **Scripts that parse the text output must switch to
+  `--json`**, which is unchanged. The model tools are unchanged too.
+- A module action argument named `json` can no longer be passed from the chat command, because `json=` now
+  selects the reply format; pass it from the CLI (`--args`) instead.
 
 ### Deprecated
 
@@ -24,8 +341,70 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 - Stray build artifacts `bandit-report.json` and `pr_body.md` from the repository root.
 
+### Fixed
+
+- **Modules view fits an ordinary display** (usability review of the release candidate): at 1366 pixels wide the eight-column table showed three modules of twelve, because Source and Update said the same on every row and made every other cell wrap. The table now has five columns (Module, State, Start mode, Version, Action). Source, update state, how the module runs, its permissions, licence and links are behind one **About** control beside the name, which opens on hover, keyboard focus and click; "From git", "Update available" and "Update check failed" stay visible beside the name. State says whether the module runs (Running, Not running, Needs permissions, Error) and no longer repeats the start mode; a health problem shows under it. A summary line counts the modules, the view tabs look like tabs, and notes use the dashboard theme's colours. The page no longer stretches across a wide display: tables take the width of their content, the page stops growing at a readable width and shrinks below it. "What the columns mean" is folded away under the table like the page introduction.
+- **`--json` works at the end of a command** (usability review of the release candidate): the text output
+  ends with "Raw data: add --json.", and `module list --json` was refused; the flag was only accepted before
+  the noun. It is accepted in both places. Usage and error text now name the command that was typed
+  (`hermes signalbox`, not `hermes-signalbox`, when run through Hermes).
+- UPGRADING: added the step that changes `delegation.backend` in the Hermes configuration.
+- **An option given twice is refused** (repository review D-1): `module grant <id> --capability a --capability b`
+  kept the last value and dropped the first without a word, at the terminal and in chat, so a pasted grant
+  line gave one permission out of several. It now stops with "was given more than once; run one command for
+  each value". Grant one permission per command.
+- **Quick start and troubleshooting pages corrected** (D-2): the quick start granted only `ui.panel` to each
+  module (see above) and appended a line to `config.toml` that is not valid TOML; the troubleshooting page
+  showed commands that do not exist (`module run`, `secrets add <name> <value>`, `audit tail -n`, a bare
+  `signalbox` command) and told the reader to start a second daemon beside Hermes. Every command on both
+  pages is now parsed by a test, and the quick start's grant list is checked against the bundled manifests.
+- ROADMAP no longer lists subprocess isolation as future work; CONTRIBUTING explains the commit title prefix.
+
+### Security
+
+- **Independent re-review of 1.1.0** (2026-11-27, three reviewers with no part in writing the code; record in
+  [docs/qa/19-h5-prework.md](docs/qa/19-h5-prework.md) section 9). The first review (below) was a
+  self-review, and its fix for module-written text was incomplete. Each finding was reproduced before it
+  was fixed:
+  - **R-4** Module-written text could still shape a chat reply: `_word_` and `~~word~~`, text that starts a
+    line as a list, heading or code block, and bare web addresses that became links. All are now shown as
+    the words they are. A module's declared links are therefore plain text in chat; the dashboard shows
+    them as links, with the host visible.
+  - **R-5** A deeply nested result raised `RecursionError` in the formatter. It is cut off at 32 levels.
+  - **R-6** The failure line on stderr (`module health`, `module activate`) carried module-written text,
+    escape sequences included. A subprocess module could choose the error type name shown for it.
+  - **R-7** First-start copy of a 1.0.x data directory: an old directory that is itself a link was followed;
+    the copy ran again whenever the new state was missing, which brought back grants revoked since; a
+    damaged `state.db` was copied unchecked; an operating-system error escaped as a traceback; copied files
+    kept their permission bits (POSIX). The copy now happens once: a file `migrated-to-signalbox.txt` is
+    written into the old directory, and a directory that carries it is not copied again.
+  - **R-8** `--data-dir` and `api serve --port` given twice kept the last value silently.
+  - **R-9** The dashboard received module-written text with control and direction-override characters.
+  - **R-10** A module could post an inbox notice that named another module as its source.
+  - **R-11** The dashboard's start-mode route read a body of any size and content type; a list where a
+    module id belongs dropped the connection.
+  - Known and not fixed here (SECURITY.md, "Known limits"): the Hermes dashboard gives its session token to
+    any program on this computer that asks, so another local program or account can start and stop modules
+    and change start modes through it (never grant, install, update or remove); a 1.0.x data directory is
+    imported whole, with its `config.toml` and `modules/`.
+- **Phase-end review of 1.1.0** ([record](docs/qa/19-h5-prework.md), section 8). Fixed before release:
+  - R-1: the new chat and terminal formats printed text written by modules (health detail, action output,
+    notices, audit detail, manifest descriptions) as it came. In a chat reply it is now shown as plain words:
+    line breaks become ` / ` and the characters that start a Markdown link, image, tag, code span, heading,
+    quote or emphasis are escaped. Both formats drop control and direction-override characters, so a module
+    cannot send terminal escape sequences. `json=true` and `--json` return the payload unchanged.
+  - R-2: the formatter raised on a list result that did not hold records; it now shows it as a plain list.
+  - R-3: the first-start copy of a 1.0.x data directory followed links. A directory that contains a symbolic
+    link or a Windows junction is now refused with the link named, and nothing is copied.
+
 ### Process
 
+- **Trust but validate** ([ADR-0016](docs/adr/0016-trust-but-validate.md), operator statement of 2026-11-27): for
+  every function the operator can see whether it is safe, whether it was done, whether it was done right
+  and what should improve, and can correct it. Pre-work question 13 and a validation gate apply from the
+  next phase. The [gap analysis](docs/qa/20-validation-gap.md) records where 1.1.0 does not meet it: no
+  per-module screen, status panels registered and not displayed, module settings in effect not shown.
+  H6 (v1.2.0) builds the per-module screens.
 - Pre-work Q&A question 12 (audience and presentation) and two gates: presentation, and an operator usability
   review before a release counts as accepted. From v1.0.3 user testing (#205, #206, #207).
 
@@ -584,7 +963,8 @@ Repository bootstrap (phase P0). No runtime code.
 - Tooling is installed from a hash-pinned `requirements-dev.txt`; `ci-required` and `security-required` gate jobs added.
 - Secret scanning runs the pinned gitleaks CLI. Repository moved to the `vicberger-com` organization.
 
-[Unreleased]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/vicberger-com/hermes-signalbox/compare/v1.0.0...v1.0.1

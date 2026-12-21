@@ -31,6 +31,22 @@ scanner runs cleanly again.
 
 Grant `process.spawn`, `schedule`, `ui.panel` (and `notify` for inbox alerts), set `targets`, then activate.
 
+## Results (`module results scanner`)
+
+Standard: Every configured scanner runs on every target on schedule; a run that fails says so, and each new finding is raised.
+
+`results` counts, per scanner, the runs over the period, those that failed (exit code, output it could not read, missing tool) and the new findings they raised, plus the findings open now. The standard is met when no run failed.
+
+## Log (`module log scanner`)
+
+Stream `scanner`. Finding text from the repositories is never logged; the findings are in `findings`.
+
+| Event | When | Fields |
+|---|---|---|
+| `scan` | One scanner ran against one target | `scanner`, `target`, `outcome` (`ok` or `failed`), `findings`, `new` |
+| `scan_finished` | A full run (every scanner, every target) ended | `runs`, `failures`, `new` |
+| `scan_skipped` | A run was asked for while one was still going | `reason` |
+
 ## Control surface
 
 | Kind | Name | Model may run |
@@ -39,6 +55,11 @@ Grant `process.spawn`, `schedule`, `ui.panel` (and `notify` for inbox alerts), s
 | Action | `findings {state: open/acked/resolved/all, limit}`, `run_now` | no |
 | Panel | `scanner.status` | |
 | Config | `[modules.scanner]` `targets` (absolute directories), `scanners`, `interval_hours` (24, 1-168), `timeout_seconds` (300, 10-600), `semgrep_config` (`p/security-audit`) | |
+
+The default `semgrep_config` is the `p/security-audit` rule set from the semgrep registry. semgrep downloads it
+each time it runs, so a scan with semgrep makes a network request. To scan without it, set `semgrep_config` to a
+local rules file or folder. The operator kept this default on 2026-12-06 (Q-SY-H6-SD-1,
+`docs/qa/23-h6-secure-defaults.md`). The scanner starts manually, and it scans nothing until `targets` is set.
 
 ## State and removal
 

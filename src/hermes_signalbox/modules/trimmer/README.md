@@ -37,6 +37,21 @@ first `transform_tool_result` answer, and their results carry Hermes's security-
 A module with `hermes.output` can hide any line that is not must-keep (the marker shows only a count): granting
 it is a trust decision.
 
+## Results (`module results trimmer`)
+
+Standard: Long tool output is shortened before the model reads it, keeping its start, its end and every line that must stay.
+
+`results` counts, per tool, the outputs shortened over the period and the characters before and after. Nothing in these counts can show a failure, so the standard is met whenever it shortened something; the fixtures in its tests show what is kept.
+
+## Log (`module log trimmer`)
+
+Stream `trimmer`. Counts are kept in memory on the tool path and written, and logged, when `report` runs (the
+dashboard panel calls it) or the module stops. Tool output is never logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `trimmed` | Counts were written for a tool since the last write | `tool`, `calls`, `chars_in`, `chars_out` |
+
 ## Control surface
 
 | Kind | Name | Model may run |

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from hermes_signalbox.errors import SignalboxError
-from hermes_signalbox.modkit import StateTables
+from hermes_signalbox.modkit import StateTables, Tally, plural, results_answer
 
 from .parsers import MAX_FINDINGS, MAX_OUTPUT, SCANNERS, SEVERITIES, ParseError, clean
 
@@ -111,6 +111,10 @@ class ScannerModule(StateTables):
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name == "report")
+        ctx.register_action(
+            "results", self.results, params={"since": int, "until": int}, read_only=True
+        )  # H6 WP5b
+        self.tally = Tally(ctx.state)
         ctx.register_panel("scanner.status", self.report)
         self.ctx = ctx
         ctx.schedule.every("scan", self.settings["interval_hours"] * 3600, self.scan_all)
@@ -135,6 +139,7 @@ class ScannerModule(StateTables):
         if self.ctx is None:
             return {}
         if not self._scanning.acquire(blocking=False):
+            self.ctx.log("scanner", "scan_skipped", reason="a scan is already running")
             return {"skipped": "a scan is already running"}
         try:
             self._forget_unconfigured()
@@ -147,6 +152,7 @@ class ScannerModule(StateTables):
                     summary["runs"] += 1
                     summary["failures"] += 0 if ok else 1
                     summary["new"] += new
+            self.ctx.log("scanner", "scan_finished", **summary)
             return summary
         finally:
             self._scanning.release()
@@ -188,6 +194,11 @@ class ScannerModule(StateTables):
             if self.ctx is None:
                 return False, 0
             new = self._store(name, target, outcome, findings, started)
+            self.tally.add("run", name)  # H6 WP5b
+            if outcome != "ok":
+                self.tally.add("failed", name)
+            if new:
+                self.tally.add("new", name, new)
         return outcome == "ok", new
 
     def _store(
@@ -271,6 +282,9 @@ class ScannerModule(StateTables):
         self.ctx.audit(
             "scan", scanner=name, outcome="ok" if outcome == "ok" else "failed", findings=str(len(findings))
         )
+        result = "ok" if outcome == "ok" else "failed"
+        self.ctx.log("scanner", "scan", scanner=name, target=target, outcome=result,
+                     findings=len(findings), new=len(new_alerts))  # fmt: skip
         for severity, title in new_alerts[:20]:
             self._announce(severity, title)
         if len(new_alerts) > 20:
@@ -317,3 +331,32 @@ class ScannerModule(StateTables):
         if not self.settings["targets"]:
             raise SignalboxError("no targets: set [modules.scanner] targets")
         return self.scan_all()
+
+    def results(self, since: int, until: int) -> dict[str, Any]:
+        """H6 WP5b (ADR-0018): scanner runs over the period, per scanner, those that failed, the new findings
+        they raised, and the findings open now. The standard is met when no run failed."""
+        if until < since:
+            raise SignalboxError("until must not be before since")
+        counts = self.tally.between(since, until)
+        runs, failed, new = (Tally.keys(counts, e) for e in ("run", "failed", "new"))
+        n, n_failed, n_new = sum(runs.values()), sum(failed.values()), sum(new.values())
+        sql = f"SELECT count(*) FROM {self._t('findings')} WHERE state = 'open' AND scanner != 'scanner'"  # nosec B608
+        open_now = int(self._q(sql)[0][0])
+        if not n:
+            summary = "No scanner ran in this period."
+        else:
+            summary = f"{plural(n, 'scanner run')}, {n_failed} failed; {plural(n_new, 'new finding')}."
+            if n_failed:
+                summary += f" Failed: {', '.join(sorted(failed))}."
+        rows = [[s, runs[s], failed.get(s, 0), new.get(s, 0)] for s in sorted(runs)]
+        return results_answer(
+            summary,
+            None if not n else n_failed == 0,
+            [
+                ("Scanner runs", n, ""),
+                ("Failed runs", n_failed, ""),
+                ("New findings", n_new, ""),
+                ("Open findings now", open_now, ""),
+            ],
+            [{"title": "By scanner", "columns": ["Scanner", "Runs", "Failed", "New findings"], "rows": rows}],
+        )

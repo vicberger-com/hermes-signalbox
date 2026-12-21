@@ -44,6 +44,11 @@ class ManifestError(SignalboxError):
         super().__init__(f"{self.path}: " + "; ".join(self.errors))
 
 
+class DeclarationMismatch(SignalboxError):
+    """A module registered an action that differs from its ``[actions.<name>]`` declaration (ADR-0017). The
+    core writes the message from validated names only, so the lifecycle may show it to the operator."""
+
+
 class CapabilityDenied(PolicyRefused):
     """A module asked for a capability it does not hold."""
 

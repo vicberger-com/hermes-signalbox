@@ -1,8 +1,85 @@
-.sy-root { padding: 1rem; display: grid; gap: 1rem; }
-.sy-tabs { display: flex; gap: .5rem; }
-.sy-tabs button[aria-selected="true"] { font-weight: 600; text-decoration: underline; }
-.sy-table { border-collapse: collapse; width: 100%; }
-.sy-table th, .sy-table td { text-align: left; padding: .25rem .5rem; border-bottom: 1px solid currentColor; }
+.sy-root { padding: 1rem; display: grid; gap: .5rem; max-width: 76rem; justify-items: start; }
+.sy-root > * { max-width: 100%; min-width: 0; }
+.sy-root > .sy-tabs, .sy-root > [role="tabpanel"] { justify-self: stretch; }
+.sy-root h1, .sy-root h2 { margin: 0; }
+.sy-tabs { display: flex; gap: .25rem; border-bottom: 1px solid currentColor; }
+.sy-tabs button { cursor: pointer; padding: .35rem .9rem; border: 1px solid transparent; border-bottom: 0; border-radius: .25rem .25rem 0 0; background: transparent; color: inherit; opacity: .8; }
+.sy-tabs button[aria-selected="true"] { font-weight: 600; opacity: 1; border-color: currentColor; }
+.sy-table { border-collapse: collapse; width: auto; max-width: 100%; }
+.sy-table th, .sy-table td { text-align: left; padding: .4rem 1.5rem .4rem .5rem; border-bottom: 1px solid currentColor; }
+.sy-table th:last-child, .sy-table td:last-child { padding-right: .5rem; }
 .sy-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .sy-sev-high, .sy-sev-critical { font-weight: 700; }
-.sy-pre { white-space: pre-wrap; overflow-x: auto; max-height: 30rem; }
+.sy-pre { white-space: pre-wrap; overflow-x: auto; }
+.sy-table th, .sy-table td { vertical-align: top; }
+.sy-name { font-weight: 600; }
+.sy-namerow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.sy-desc, .sy-help, .sy-reason { display: block; font-weight: 400; font-size: .875em; opacity: .85; max-width: 44rem; }
+.sy-button { cursor: pointer; padding: .25rem .75rem; border: 1px solid currentColor; border-radius: .25rem; background: transparent; color: inherit; }
+.sy-button:hover { text-decoration: underline; }
+.sy-button[aria-disabled="true"] { cursor: not-allowed; opacity: .55; text-decoration: none; }
+.sy-reason code { display: block; user-select: all; white-space: pre-wrap; }
+.sy-error { margin: .25rem 0 0; font-weight: 600; border-left: 3px solid currentColor; padding-left: .5rem; }
+.sy-link { display: block; text-decoration: underline; }
+.sy-term { position: relative; border-bottom: 1px dotted currentColor; cursor: help; }
+.sy-tip { display: none; position: absolute; z-index: 1; left: 0; top: 100%; min-width: 14rem; max-width: 24rem; padding: .5rem; border: 1px solid currentColor; background: var(--color-popover, Canvas); color: var(--color-popover-foreground, CanvasText); font-weight: 400; }
+.sy-term:hover > .sy-tip, .sy-term:focus > .sy-tip, .sy-tip:hover { display: block; }
+.sy-term > .sy-tip.sy-tip-off { display: none; }
+.sy-term:focus-visible, .sy-root select:focus-visible, .sy-root a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.sy-legend dl { margin: .25rem 0; }
+.sy-legend-group { font-weight: 600; }
+.sy-legend dd { margin-left: 1rem; }
+.sy-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.sy-bar .sy-desc { display: inline; }
+.sy-button[aria-pressed="true"] { font-weight: 600; text-decoration: underline; }
+.sy-headline { font-size: 1.1em; font-weight: 600; margin: .5rem 0 .25rem; }
+.sy-headline[role="alert"] { border-left: 3px solid currentColor; padding-left: .5rem; }
+.sy-caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+.sy-empty { opacity: .85; }
+.sy-raw, .sy-intro { margin-top: .5rem; }
+.sy-legend { margin-top: 1rem; }
+.sy-raw > summary, .sy-intro > summary, .sy-legend > summary { cursor: pointer; }
+.sy-notices { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.sy-notice { border: 1px solid currentColor; border-radius: .25rem; padding: .5rem .75rem; }
+.sy-badge { display: inline-block; padding: 0 .4rem; border: 1px solid currentColor; border-radius: .25rem; }
+.sy-notice-text { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sy-fields { margin: .25rem 0; }
+.sy-fields > div { display: flex; gap: .5rem; }
+.sy-fields dt { font-weight: 600; min-width: 8rem; }
+.sy-fields dd { margin: 0; overflow-wrap: anywhere; }
+.sy-root summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.sy-nowrap { white-space: nowrap; }
+.sy-term, .sy-button { white-space: nowrap; }
+.sy-tip, .sy-reason, .sy-about-panel { white-space: normal; }
+.sy-reason { max-width: 22rem; }
+.sy-summary { margin: 0; font-weight: 600; }
+.sy-tag { font-size: .8em; font-weight: 600; }
+.sy-about { position: relative; display: inline-block; }
+.sy-about-button { cursor: help; padding: 0 .2rem; border: 0; background: transparent; color: inherit; font-size: 1.05em; line-height: 1; opacity: .8; }
+.sy-about-button:hover, .sy-about-button[aria-expanded="true"] { opacity: 1; }
+.sy-about-panel { display: none; position: absolute; z-index: 2; left: 0; top: 100%; width: max-content; max-width: min(30rem, 70vw); padding: .6rem .75rem; border: 1px solid currentColor; border-radius: .25rem; background: var(--color-popover, Canvas); color: var(--color-popover-foreground, CanvasText); font-weight: 400; font-size: .875rem; text-align: left; }
+.sy-about:hover > .sy-about-panel, .sy-about:focus-within > .sy-about-panel, .sy-about-panel.sy-about-open { display: block; }
+.sy-about > .sy-about-panel.sy-about-off { display: none; }
+.sy-about-line { display: block; margin-bottom: .2rem; }
+/* H6 WP3: module screen and core screen */
+.sy-screen { display: grid; gap: .5rem; justify-items: start; }
+.sy-screen > * { max-width: 100%; min-width: 0; }
+.sy-section { justify-self: stretch; display: grid; gap: .4rem; justify-items: start; border-top: 1px solid currentColor; padding-top: .5rem; margin-top: .25rem; }
+.sy-section h3, .sy-section h4 { margin: .25rem 0 0; }
+.sy-commands, .sy-actions { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; max-width: 100%; }
+.sy-actions > li, .sy-commands > li { display: grid; gap: .2rem; justify-items: start; max-width: 100%; }
+.sy-cmdrow { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; max-width: 100%; }
+.sy-cmd { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; user-select: all; padding: .1rem .35rem; border: 1px solid currentColor; border-radius: .2rem; }
+.sy-copy { font-size: .85em; padding: .1rem .5rem; }
+.sy-confirm { border: 2px solid currentColor; border-radius: .25rem; padding: .5rem .75rem; max-width: 44rem; }
+.sy-confirm-text { margin: 0 0 .5rem; }
+.sy-panel-box { display: grid; gap: .25rem; justify-items: start; max-width: 100%; }
+.sy-open { font-size: .85em; padding: .1rem .5rem; }
+/* H6 WP10a: the change form (ADR-0019) */
+.sy-change-form { justify-self: stretch; display: grid; gap: .5rem; justify-items: start; border: 1px solid currentColor; border-radius: .25rem; padding: .5rem .75rem; max-width: 60rem; }
+.sy-change-form input, .sy-change-form select { font: inherit; padding: .1rem .35rem; border: 1px solid currentColor; border-radius: .2rem; background: transparent; color: inherit; }
+.sy-change-form input:focus-visible, .sy-change-form select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.sy-change-form fieldset { border: 1px solid currentColor; border-radius: .25rem; display: grid; gap: .25rem; }
+.sy-check { display: flex; gap: .4rem; align-items: center; }
+.sy-pending, .sy-checks, .sy-applied, .sy-recap { display: grid; gap: .3rem; justify-items: start; max-width: 100%; }
+.sy-pending ul, .sy-checks ul, .sy-applied ul, .sy-recap ul { margin: 0; padding-left: 1.2rem; }

@@ -57,6 +57,10 @@ consumer (up to 10 minutes old, cool-downs applied):
 
 A route result that arrives after the deadline never charges and never changes the failover map.
 
+One exception: a route that had already claimed its result before the deadline (it was committing) but finished
+only after the bridge's second wait. Then the fallback sends what that route chose and charges nothing itself,
+because the route charges the request (`module.router.timeout_committed`). Each request is counted once (H6-D1).
+
 ## Failover
 
 The router remembers which resource it sent for each Hermes request id. `api_request_error` counts the failure
@@ -87,14 +91,48 @@ model the registry does not know, or a registry that is not running, never leads
 blocks the one turn after a slow route let a paid model through with no free fallback (`route timeout`,
 ADR-0013).
 
+## Log (`module log router`)
+
+Stream `router`. No prompt or message text is logged.
+
+| Event | When | Fields |
+|---|---|---|
+| `route` | A request was sent to a different model than Hermes chose | `tier`, `chosen` (resource id), `reason` |
+| `cooldown` | A resource was set aside after an error | `resource`, `reason`, `seconds` |
+| `quota_cooldown` | A quota scope was set aside because its quota ran out | `scope`, `until` |
+
+## Results (`module results router`)
+
+Standard: Every request Hermes sends is routed to a model from the registry; each one that is not says why.
+
+`results` counts, over the period, the requests the router saw, how many it routed (by model) and how many
+went out with the model Hermes chose (by reason). The standard is met when it routed at least one; the shares
+say how much. The router keeps its newest 1000 decisions; when the period reaches further back, the answer says
+from when it is counted.
+
+`readiness` answers whether the router can do its work now. It is not ok when no model can be chosen: the
+registry offers none for its providers (or none it is granted: free and self-hosted models need `llm.free`),
+or the resources module is not running. The supervisor turns a "not ok" into the finding
+`module:router:cannot_work` in the Inbox, and resolves it once a model can be chosen again (ADR-0018).
+
 ## Control surface
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `status`, `explain {tokens, tools, vision}` | yes |
+| Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `check {action, args}` | yes |
 | Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}` | no |
 | Panel | `router.status` | |
 | Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `hard_stop` (false) | |
+
+Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the six change
+actions. A paid rule or a higher budget is a warning when paid models can then actually be used (the
+`llm.paid` grant, a rule and a budget above 0 all present). Otherwise the check notes what is still missing.
+Pins, rules and the budget can be undone with `change undo <id>`. A cleared cool-down cannot be put back.
+
+`hard_stop` stays off by default (operator decision Q-SY-H6-SD-1, 2026-12-06,
+`docs/qa/23-h6-secure-defaults.md`). With it off, a request the router cannot place goes out with the model Hermes
+chose, and that model may be a paid one. Signalbox itself sends nothing paid until you grant `llm.paid` and set a
+rule and a budget.
 
 Capabilities: `hermes.hooks` and `ui.panel` (required to start); `llm.free`, `llm.paid` (optional in the
 manifest, so auto-start does not wait for them, and checked on every request: without `llm.free` no free or

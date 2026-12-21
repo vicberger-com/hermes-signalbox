@@ -104,6 +104,7 @@ on extra features and can be granted later.
 | Module | Needed to start | Optional | Default mode |
 |---|---|---|---|
 | `activation` | `hermes.config.write`, `hermes.hooks`, `ui.panel` | | auto |
+| `breaker` | `hermes.hooks`, `hermes.tool_gate`, `notify`, `ui.panel` | | manual |
 | `inbox` | `core.read`, `ui.panel` | | auto |
 | `meter` | `hermes.hooks`, `ui.panel` | `fs.read` | auto |
 | `offload` | `net.outbound`, `ui.panel` | `process.spawn` | manual |
@@ -127,6 +128,9 @@ hermes-signalbox module health router                 # [daemon]
 hermes-signalbox module mode router --mode auto       # start it with every hosting process
 ```
 
+Grants and start modes are stored in the data directory and survive restarts of Hermes and of the daemon; you
+grant once. A `manual` module never starts on its own, even with every grant: start it yourself.
+
 A grant only records consent; it never starts a module. In a running Hermes, a module whose last missing grant
 you just gave stays stopped until you start it (`/signalbox module activate <id>` in a chat, or the command
 line through the API, section 2) or until Hermes next loads the plugin, which starts `auto` modules whose grants
@@ -136,8 +140,12 @@ are complete.
 module from starting. Removing a module (`module remove`) always drops its grants; `--keep-data` keeps only its
 stored data.
 
-Module settings live in `<data_dir>/config.toml` under `[modules.<id>]`; each module README lists its keys.
-Restart the hosting process after editing them.
+Module settings live in `<data_dir>/config.toml` under `[modules.<id>]`; each module README lists its keys, and
+`config show --module <id>` prints each one with its value, default, source and meaning. Since 1.2,
+`config set --module <id> --key <key> --value <value>` (or the module screen's change form, section 5) checks
+the value against the declaration, changes only that line, keeps a backup and restarts the module with it; when
+the module does not start with the new value, the old file is put back. `change undo <id>` reverses it. If you
+edit the file by hand instead, restart the hosting process.
 
 ## 4. What the model may do
 
@@ -145,11 +153,34 @@ The tools reach the model in the next chat after you enable the plugin: Hermes a
 sessions only (`hermes plugins enable` prints `deferred: tools (next session)`), so start a new chat before
 asking the model to use them. `/signalbox` commands work at once.
 
-Hermes's model gets three tools: `signalbox_modules` (list, show, activate, health, and read-only module
-actions), `signalbox_audit` (verify, tail) and `signalbox_host`. The model may start only modules you set to
+Hermes's model gets four tools: `signalbox_modules` (list, show, activate, health, and read-only module
+actions), `signalbox_audit` (verify, tail), `signalbox_host`, and since 1.2 `signalbox_request_change`. The model may start only modules you set to
 `auto` mode whose required capabilities you granted; a module you keep `manual` is yours to start. Everything else (grants, modes, removal,
 deactivation, updates, budgets, settings, acknowledgements) is for you only, and the core refuses it for the
 model actor. Module output reaches the model labelled as untrusted data.
+
+**A change the model asks for (since 1.2).** With `signalbox_request_change` the model can ask for one module
+action that changes state, for example switching a model on in the resources registry. Hermes shows you its
+own approval prompt with the module, the action and what it means, every argument, and what Signalbox's check
+found. It runs only if you approve, and only that one call: answering "session" or "always" does not approve the
+next one. Denying, not answering in time, or having nobody there to answer leaves everything as it was. When
+Hermes's approvals are bypassed (`--yolo`, `/yolo`, `approvals.mode: off`) Signalbox refuses these requests,
+because then no person approves them; Hermes's smart approval does not count as a person either. A change the
+check finds risky (high or critical) is never offered for approval; apply it yourself with `--apply-anyway
+--reason`. The audit log records you as approver and the model as requester, and `change undo <id>` undoes it.
+
+**Stopping a runaway turn (since 1.2).** The `breaker` module stops a turn that keeps calling a tool that fails
+with the same error (5 times in a row by default) or that spends tokens faster than a rate you set
+(`tokens_per_minute`, off by default). It then blocks every further tool call, with a sentence that tells the
+model why, and every next turn, and raises one Inbox notice. Nothing more runs until you lift it:
+
+```bash
+hermes-signalbox module action breaker --action acknowledge
+```
+
+The model cannot lift its own stop. The breaker starts `manual` and needs its own permission,
+`hermes.tool_gate`, so it does nothing until you grant it and start it. It sees only a fingerprint of each error,
+never the error text, the tool's arguments or its output. Its README has the details.
 
 These rules apply to the Signalbox tools. A model that also has an unrestricted shell running as your user can
 do what your user can, including running `signalbox` itself; use Hermes's own command approval or sandboxing
@@ -157,11 +188,89 @@ for that.
 
 ## 5. Dashboard
 
-Set `[api] enabled = true` in `config.toml` and restart Hermes. The Hermes dashboard then shows a Signalbox tab
-(module status, panels, reports, the inbox). Requests go through Hermes's authenticated dashboard to a loopback
-API that accepts a fixed allow-list of read operations plus activate, deactivate and inbox acknowledgements.
-The tab uses the plugin's own data directory; its Health column shows each running module's check. No extra
-setting is needed for the tab to find the API.
+Set `[api] enabled = true` in `config.toml` and restart Hermes. The Hermes dashboard then shows a **Signalbox**
+tab with four views: Modules, Inbox, Reports and Signalbox core. Requests go through Hermes's authenticated dashboard to a
+loopback API that serves a fixed list of operations (section "What the page cannot do" below). The tab uses the
+plugin's own data directory; no extra setting is needed for it to find the API.
+
+The page opens with a collapsed **What is this page?** introduction, and each view starts with a line saying
+what it is for. **Refresh** reloads the view you are on: the button reads "Refreshing…" while it works, and the
+time beside it ("Updated 14:02:07") is when the page last loaded.
+
+### Modules
+
+One row per installed module:
+
+| Column | What it shows |
+|---|---|
+| Module | The module's name, an **About** control (ⓘ), a **Details** button that opens its screen, and one sentence on what it does |
+| State | **Running**, **Not running**, **Needs permissions** or **Error**. A running module whose own check reports a problem shows it underneath. Point at the state, or move to it with Tab, for the meaning; Esc closes the note |
+| Start mode | A selector: **Starts with Hermes**, **Manual start** or **Disabled**. Changing it takes effect at once and is written to the audit log; choosing **Disabled** for a running module stops it, so it asks first |
+| Version | The installed version |
+| Action | **Start** or **Stop**. Both ask first, saying what the change does in the module's own words, and act only when you confirm |
+
+A line above the table counts the modules that are running, failed and waiting for permissions.
+
+**About** (ⓘ) opens on pointing at it, on moving to it with Tab, and on a click or tap; Esc closes it. It says where the module comes from ("Bundled and updated with Signalbox", or the git commit and channel with its last known update state), how it runs, which permissions it has and which it asked for and was not given, its licence, and links to its repository and documentation where the module names them. The page never contacts the network: an update state is what the `updates` module last found (section 7). What is out of the ordinary is shown beside the name without opening anything: **From git**, **Update available**, **Update check failed**.
+
+A button that cannot work is disabled, with the reason beside it. A module that still needs permissions lists
+them in plain words with the command that grants the first one, ready to copy. If an action is refused anyway,
+the row shows "Refused:" and the reason, and keeps it until your next action. If the request was sent but no answer
+came back, the row says "Outcome unknown" instead: the change may have been applied, so press **Refresh** and look
+before trying again. **What the columns mean**, folded away under the table, explains
+every state and start mode; the same words are in the glossary (section 12).
+
+### A module's screen
+
+**Details** on a module's row opens its screen; **← All modules** goes back. The address ends in
+`#module=<id>` (for example `#module=router`), so a screen can be bookmarked. The screen starts with one line
+on the module's state, then five sections:
+
+| Section | What it shows |
+|---|---|
+| Configuration | Every setting the module reads: the value in effect, its default, where it came from and what it means. A sensitive setting shows only "set" or "not set". Since 1.2 also the change form: a field per setting that is not sensitive, the permissions the module requests (grant or revoke) and its start mode. Each change you make is added to a pending list; **Check** shows what it does and what the check found, and nothing changes until **Apply** (see "What the page cannot do" below). The resources screen also shows its registry: the catalog and staged imports, each model with its state, the pools in order with who uses them, and the router's paid-models card; each control there adds a pending change too |
+| Controls | **Start** and **Stop** (they ask first, as in the list). Each of the module's actions with what it does and whether it changes anything. An action that only reads and needs no values has a **Run** button and shows its result here; every other action is a command for a terminal and the same command for chat, each with a **Copy** button. Permissions, updates and removal are commands too |
+| Status | The state, start mode, health, permissions and the process it runs in, then each of the module's panels as labelled fields and tables |
+| Results | What the module did over a period, measured against the standard it states: one sentence first (whether the standard is met), the standard itself, the numbers and any tables, with **24 hours**, **7 days** and **30 days** to choose (7 days at first), and the same as a command: `module results <id> --period 7d`. The router shows requests routed and not routed, with the reason for each one not routed; the meter shows responses, tokens, estimated cost and cache use per model and day. Every bundled module reports results; each README states its standard and what it counts. A module that is not running says so |
+| Log and report | The newest audit records about the module (who did what, when) and the newest lines of its own log (the event and its details), each newest first, with the commands that show more: `audit tail --module <id>` and `module log <id>` |
+
+### Signalbox core
+
+The **Signalbox core** tab (address `#core`) shows Signalbox itself in the same five sections: the settings in
+effect and the file they come from, the commands for the checks you run from a terminal, whether the audit chain
+is intact and where Signalbox runs, the headline of each report, and the newest audit records as sentences.
+
+### Inbox
+
+Notices from Signalbox and its modules that need a person: a module failed, a limit was reached, something was
+refused. It needs the `inbox` module running (section 6). Each notice shows when it arrived, how serious it is
+(a word and a symbol, with the meaning on focus), which module sent it, and its details as labelled fields.
+Identical notices are merged into one with a count. Show **Open, Acknowledged or All** with the buttons above the
+list; **Acknowledge** marks a notice (or every copy of a merged one) as seen, and the Inbox tab shows how many
+are still open. Notices stay on this computer, and the model cannot list or acknowledge them.
+
+### Reports
+
+Choose Health, Usage, Security or Changes. Each report starts with a one-line summary and the question it
+answers, then a table: modules with what each still needs, refusals grouped with a count, or changes as
+sentences ("Dashboard started router"), with times in your time zone. A broken audit log is announced as an
+alert. The stored report is under **Raw data (JSON)** at the bottom, collapsed until you open it. Reports only
+read; choosing one changes nothing.
+
+### What the page cannot do
+
+The page can start and stop modules, set their start mode, run a module's actions that only read and need no
+values, show reports and acknowledge notices. Since 1.2 it can also change a module's settings, grant and revoke
+the permissions its manifest requests, and run its actions that change state, on the module screen's change form
+(ADR-0019). Every such change is checked first and shown to you; nothing changes until you press Apply, a high
+finding needs Apply anyway with a reason, and a critical one cannot be applied. Each applied change has an Undo,
+and Finish and review shows what the session did to security. The page cannot install, update or remove a module,
+change a sensitive setting, or grant anything a manifest does not request: for those it shows the exact command.
+
+```text
+hermes-signalbox module grant inbox --capability core.read      (terminal)
+/signalbox module grant id=inbox capability=core.read            (Hermes chat)
+```
 
 ## 6. Notifications and reports
 
@@ -174,7 +283,8 @@ hermes-signalbox module activate inbox                # [daemon]
 ```
 
 Reports (`--kind` is `health`, `usage`, `security` or `changes`; all need the daemon). When Hermes hosts the
-modules, run them in a chat instead: `/signalbox report show --kind health`. In the usage report, a module that
+modules, run them in a chat instead: `/signalbox report show kind=health` (a chat takes `key=value`; the
+command-line form `--kind health` works there too). In the usage report, a module that
 cannot report shows `unavailable: not installed`, `not active` or `action failed`.
 
 ```bash
@@ -217,8 +327,30 @@ it never installs.
 
 ```bash
 hermes-signalbox audit tail --n 50
+hermes-signalbox audit tail --module router --since 2d
+hermes-signalbox audit tail --action module. --since 2026-11-29
 hermes-signalbox audit verify
 ```
+
+`--module` keeps the records about one module, `--action` one action (`module.activated`) or every action that
+starts with a prefix ending in `.` (`module.`), and `--since` keeps what happened since a time: `30m`, `6h` and
+`2d` count back from now, and a date or time such as `2026-11-29` is your local time. `--n` then counts the
+records that match.
+
+Each module also keeps its own log of its work, separate from the audit log:
+
+```bash
+hermes-signalbox module log router
+hermes-signalbox module log router --since 6h --n 200
+```
+
+It shows the module's records oldest first: when, the event, and its details as labelled words. Only the log
+streams the module declares are read, and only records Signalbox wrote for that module. The dashboard shows the
+newest of both on the module's screen, under **Log and report**.
+
+The dashboard's own clicks are recorded as **Dashboard**. Lists the dashboard reads to fill a page (the Inbox on
+every load) are not recorded, because they change nothing; everything you type in a terminal or a chat and
+everything the model runs still is.
 
 If verification fails, the failure is recorded and reported until you investigate and run
 `hermes-signalbox audit ack`. The audit log and its anchor are on your disk: they detect changes, but someone who can
@@ -318,3 +450,155 @@ its `api.port` and `api.token`. Ending the task in Task Scheduler terminates the
 **H3-26: Challenge context versioning.** The API challenge-response proof uses a static context string (`signalbox-api-v1:`). If the proof format ever changes, the context string will be versioned (e.g., `signalbox-api-v2:`). Clients should not hardcode the context string.
 
 **H3-27: Unix environment variable hardening.** The process broker blocks dangerous environment variables on both Windows and Unix. On Unix, variables like `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `PYTHONPATH`, `PYTHONHOME`, `JAVA_TOOL_OPTIONS`, and variables with prefixes `LD_`, `DYLD_`, `PYTHON`, `SSH_`, `GPG_`, `PINENTRY_` are refused. See `src/hermes_signalbox/process.py` for the complete list.
+
+## 12. Reading the output, and a glossary
+
+Chat replies and command-line output are written for a person: a summary line first, then a table or a short
+list with plain labels, then the next step when there is one. For example, `hermes-signalbox module list` on a
+new install begins and ends with:
+
+```text
+0 of 12 modules running · 0 failed · 12 waiting for permissions
+
+Next step: a module starts once it has every permission it needs. Grant one with hermes-signalbox module grant activation --capability hermes.config.write.
+```
+
+In a Hermes chat, `/signalbox module list` gives the same content as Markdown. At a terminal, the rows between
+those two lines are a table when the window is wide enough, and one short block per module when it is not.
+
+For scripts, ask for the data instead: `--json` at a terminal, before the noun or at the end of the command
+(`hermes-signalbox module list --json`), or `json=true` in a chat (`/signalbox module list json=true`). Both
+return the operation's payload unchanged from earlier versions. The model's tools always receive that payload,
+never the text for people.
+
+The tables below list every label the program shows, with its internal name (what `--json` and the audit log
+contain) and its meaning. They are generated from the program's own label table, so they cannot drift from what
+you see.
+
+<!-- glossary:start (generated by tools/gen_glossary.py; do not edit by hand) -->
+### Permissions
+
+| Capability | Shown as | Meaning |
+|---|---|---|
+| `core.read` | Read Signalbox state | See the module list, audit records and reports. It cannot change them. |
+| `fs.read` | Read files | Read the files and folders listed in its manifest, and nothing else. |
+| `fs.write` | Write files | Create and change files in the folders listed in its manifest. |
+| `hermes.config.write` | Change Hermes settings | Edit Hermes configuration; each change is audited and can be rolled back. |
+| `hermes.delegation` | Run sub-agents | Hand tasks to Hermes sub-agents and choose which model they use. |
+| `hermes.hooks` | Watch and steer Hermes requests | See Hermes events and act before a model call is made. |
+| `hermes.output` | Edit Hermes output | Shorten or transform tool output before the model sees it. |
+| `hermes.tool_gate` | Stop tool calls | Block Hermes tool calls, with a stated reason, before they run. |
+| `hermes.tools` | Add Hermes tools | Offer its own tools to the model. |
+| `llm.free` | Use free models | Make model calls on the free pool. No spend. |
+| `llm.paid` | Use paid models | Make model calls on paid providers. This can cost money. |
+| `net.outbound` | Network access | Connect to the hosts listed in its manifest, and to no others. |
+| `notify` | Send alerts | Post notices to the Inbox. |
+| `process.spawn` | Run programs | Start the programs listed in its manifest. |
+| `schedule` | Run on a timer | Run its jobs on a schedule while Signalbox is hosted. |
+| `secrets.read` | Use stored secrets | Use the secrets named in its manifest. Their values are never shown. |
+| `ui.panel` | Show a dashboard panel | Add its panel to the Signalbox dashboard tab. |
+
+### Module states
+
+| State | Shown as | Meaning |
+|---|---|---|
+| `active` | Running | Started and doing its work. |
+| `failed` | Error | Could not start or stopped with an error. The error text says why. |
+| `stopped` | Stopped | Was running and has been stopped. Start it again to use it. |
+| `verified` | Ready | Checked and installed, but not started. |
+
+### Start modes
+
+| Mode | Shown as | Meaning |
+|---|---|---|
+| `auto` | Starts with Hermes | Starts on its own once every permission it needs is granted. |
+| `disabled` | Disabled | Never starts until you change its mode. |
+| `manual` | Manual start | Starts only when you start it. |
+
+### Notice severities
+
+| Severity | Shown as | Meaning |
+|---|---|---|
+| `critical` | Critical | Act now: security or spending is at risk. |
+| `high` | High | Act today: a module failed or a limit was reached. |
+| `info` | Information | For your records. Nothing to do. |
+| `low` | Low | Worth a look when convenient. |
+| `medium` | Medium | Look at it soon: something is not working as intended. |
+
+### Who did it
+
+| Actor | Shown as | Meaning |
+|---|---|---|
+| `api` | Control API | A request through Signalbox's local control API, such as the command line while Hermes runs the modules. Before 1.2 the dashboard's clicks were recorded under this name too. |
+| `cli` | CLI | A command typed in a terminal. |
+| `core` | Signalbox | Signalbox itself, enforcing a rule or running a scheduled step. |
+| `dashboard` | Dashboard | A click in the Signalbox dashboard tab. |
+| `hermes` | The model | The Hermes model, through its Signalbox tools. |
+| `hermes-user` | You (chat) | A /signalbox command typed in a Hermes chat. |
+
+### Audit log actions
+
+| Action | Shown as | Meaning |
+|---|---|---|
+| `api.start_failed` | Local API did not start | The local control API could not start; the detail says why. |
+| `audit.acknowledged` | Audit problem acknowledged | An operator confirmed they looked into an audit-log failure. |
+| `audit.verify_failed` | Audit check failed | The audit log failed its integrity check. Treat this as tampering until explained. |
+| `change.applied` | Change applied | A change was checked and applied; the detail says what the check found and how it was approved. |
+| `change.refused` | Change refused | A change was refused because its check found a critical problem. |
+| `core.adapter_error` | Hermes adapter error | The link to Hermes hit an error and carried on. |
+| `core.hosting_acquired` | Started hosting modules | This process took over running the modules. |
+| `core.migrated` | Data copied from Switchyard | A 1.0.x data directory was copied to the new location. |
+| `core.not_hosting` | Not hosting modules | Another process runs the modules for this data directory. |
+| `core.tick_failed` | Scheduled step failed | A background step failed; the next run retries it. |
+| `core.transform_skipped` | Output edit skipped | An output transform was skipped to protect the request. |
+| `event.depth_exceeded` | Event loop stopped | Modules triggered each other too deeply; the chain was cut. |
+| `event.handler_failed` | Event handler failed | A module failed while handling an event. |
+| `fs.read` | File read | A module read a file it is allowed to read. |
+| `fs.read_failed` | File read refused | A module tried to read a file and was refused or failed. |
+| `hermes.config.rollback` | Hermes setting rolled back | A change to Hermes settings was undone. |
+| `hermes.config.write` | Hermes setting changed | A module changed a Hermes setting; a backup was kept. |
+| `module.action` | Module command run | A module command was run. |
+| `module.activated` | Module started | A module was started. |
+| `module.auto_skipped` | Auto-start skipped | A module set to start with Hermes was skipped; it lacks a permission. |
+| `module.deactivate_failed` | Module stop failed | A module raised an error while stopping. |
+| `module.deactivated` | Module stopped | A module was stopped. |
+| `module.delegation_failed` | Sub-agent routing failed | A module failed while routing a sub-agent. |
+| `module.delegation_refused` | Sub-agent routing refused | A sub-agent request was refused by a rule. |
+| `module.failed` | Module failed | A module could not start or crashed. |
+| `module.gate_blocked` | Request blocked | A module blocked a Hermes request by rule. |
+| `module.gate_rejected` | Block ignored | A module tried to block a request without the right to. |
+| `module.hook_failed` | Hook failed | A module failed while watching a Hermes event. |
+| `module.hook_timeout` | Hook too slow | A module took too long on a Hermes event and was skipped. |
+| `module.hooks_paused` | Hooks paused | A module's hooks were paused after repeated failures. |
+| `module.installed` | Module installed | A module was installed. |
+| `module.job_skipped` | Scheduled job skipped | A scheduled job was skipped because the last run was still going. |
+| `module.job_timeout` | Scheduled job too slow | A scheduled job ran past its time limit. |
+| `module.middleware_rejected` | Request change ignored | A module's change to a request was rejected. |
+| `module.mode_changed` | Start mode changed | A module's start mode was changed. |
+| `module.notify` | Alert sent | A module posted a notice to the Inbox. |
+| `module.rejected` | Module rejected | A module failed verification and was not loaded. |
+| `module.reloaded` | Module reloaded | A module's files were read again. |
+| `module.removed` | Module removed | A module was uninstalled. |
+| `module.rolled_back` | Update rolled back | A module was restored to its previous version. |
+| `module.tool_blocked` | Tool call blocked | A module's tool gate stopped a Hermes tool call before it ran. |
+| `module.transform_paused` | Output edits paused | A module's output edits were paused after failures. |
+| `module.update_check_failed` | Update check failed | Checking a module's update source failed. |
+| `module.update_previewed` | Update previewed | An update was staged for review; nothing was applied. |
+| `module.update_rejected` | Update refused | An update was refused by a safety check. |
+| `module.updated` | Module updated | A module was updated to a new version. |
+| `module.verified` | Module verified | A module passed verification. |
+| `net.request` | Network request | A module connected to an allowed host. |
+| `policy.denied` | Permission refused | Something was refused because a permission is missing. |
+| `policy.grant_refused` | Grant refused | A permission could not be granted; the module does not request it. |
+| `policy.granted` | Permission granted | A permission was granted to a module. |
+| `policy.grants_removed` | Permissions removed | All of a module's permissions were removed. |
+| `policy.revoked` | Permission revoked | A permission was taken away from a module. |
+| `process.spawned` | Program started | A module started an allowed program. |
+| `secret.backend_added` | Secret store added | A secret store was connected. |
+| `secret.backend_error` | Secret store error | A secret store returned an error. |
+| `secret.backend_removed` | Secret store removed | A secret store was disconnected. |
+| `secret.leak_blocked` | Secret leak blocked | A secret value was about to appear in output and was removed. |
+| `secret.unavailable` | Secret unavailable | A module asked for a secret that could not be read. |
+| `secret.used` | Secret used | A module used a stored secret (name only; the value is never recorded). |
+| `trigger.failed` | Trigger failed | A lazy-start trigger failed to start its module. |
+<!-- glossary:end -->

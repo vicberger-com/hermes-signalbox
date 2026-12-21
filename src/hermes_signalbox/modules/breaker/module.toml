@@ -1,0 +1,64 @@
+# Bundled module: loop and runaway-spend circuit breakers (H6 WP7, ADR-0020). Spec: README.md in this directory.
+schema = 1
+
+[module]
+id = "breaker"
+name = "Breaker"
+version = "0.1.0"
+license = "Apache-2.0"
+license_class = "open"
+summary = "Stops a runaway turn: when the same tool keeps failing with the same error, or tokens are spent faster than a set rate, it blocks every further tool call and the next turns until you acknowledge it."
+docs = "https://github.com/vicberger-com/hermes-signalbox/blob/main/src/hermes_signalbox/modules/breaker/README.md"
+requires_core = ">=1.0,<2"
+isolation = "in-process"
+entry = "breaker_module:BreakerModule"
+
+[capabilities]
+request = ["hermes.hooks", "hermes.tool_gate", "notify", "ui.panel"]
+
+[contributes]
+hooks = ["post_tool_call", "post_api_request", "gate:pre_llm_call", "gate:pre_tool_call"]
+commands = ["status", "acknowledge", "results"]
+panels = ["breaker.status"]
+log_streams = ["breaker"]
+
+[lifecycle]
+activation = "manual"
+start_effect = "Repeated tool errors and the token rate are counted; when a rule trips, tool calls and new turns are blocked until you acknowledge it."
+stop_effect = "Nothing is counted and nothing is blocked; a stop in force is lifted with the module."
+
+[update]
+source = "bundled"
+
+[actions.status]
+meaning = "Whether a stop is in force and why, the longest run of one repeated tool error, and the tokens of the last minute."
+changes_state = false
+model = true
+
+[actions.acknowledge]
+meaning = "Lift a stop in force, so tool calls and turns run again; the counts start again."
+changes_state = true
+
+[actions.results]
+meaning = "Stops over the period by rule, tool calls and turns blocked, and acknowledgements."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }
+
+[settings.same_error_limit]
+type = "integer"
+default = 5
+minimum = 0
+maximum = 100
+meaning = "The same tool failing with the same error this many times in a row, in one session, trips the breaker; 0 turns this rule off (otherwise at least 2)."
+
+[settings.tokens_per_minute]
+type = "integer"
+default = 0
+minimum = 0
+maximum = 100000000
+meaning = "Tokens (input and output) in the last 60 seconds above this trip the breaker; 0 turns this rule off."
+
+[results]
+standard = "A turn that keeps repeating a failing tool call, or spends tokens faster than the set rate, is stopped, and nothing more runs until the operator acknowledges it."

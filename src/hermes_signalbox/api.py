@@ -322,14 +322,38 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(200, {"ok": True, "result": result})
 
 
-# Operations the dashboard profile serves (M9 review): reads, module lifecycle on/off, reports, and the inbox
-# actions. Grants, modes, installs, updates, removal and config are CLI-only. Any other module action runs as
-# the model actor, so only read-only actions succeed.
+# Operations the dashboard profile serves (M9 review): reads, module lifecycle on/off, the start mode,
+# reports, and the inbox actions. Installs and updates are CLI-only; grants, revokes and settings arrive only
+# through the change path (H6 WP10a, below). Any other module action runs as the model actor, so only
+# read-only actions succeed.
+# H5 WP3 (#206): the start mode is served too. It cannot widen what a module may do: "disabled" only stops,
+# and "auto" starts nothing that lacks a grant.
+# H6 WP3: two reads for the module and core screens: ``config show`` (the settings in effect; a setting
+# declared ``sensitive`` is reported only as set or not set, and the core configuration holds no secret
+# values) and
+# ``module actions`` (the manifest's declarations). Neither changes anything. The action buttons still go
+# through ``module action``, which runs as the model actor here, and the core refuses that actor every action
+# not registered read-only.
 DASHBOARD_OPS = frozenset({
     ("module", "list"), ("module", "show"), ("module", "panel"), ("module", "activate"),
     ("module", "deactivate"), ("module", "action"), ("report", "show"), ("audit", "tail"),
-    ("audit", "verify"), ("host", "profile"), ("module", "health"),
+    ("audit", "verify"), ("host", "profile"), ("module", "health"), ("module", "mode"),
+    ("config", "show"), ("module", "actions"), ("module", "log"), ("module", "results"),
+    # H6 WP10a (ADR-0019, "What the dashboard can now do"): the change path. A grant, revoke, setting or
+    # module change action reaches the core from the dashboard only as ``change check`` and then the
+    # ``change apply`` a person gives for that one check (consent bound to the check, refused when it has
+    # moved); a critical finding is refused there too. The operations themselves (``module grant``,
+    # ``config set``, ...) stay unserved, so nothing changes without a check the page has shown.
+    ("change", "check"), ("change", "apply"), ("change", "undo"), ("change", "list"), ("change", "recap"),
+    ("change", "finish"), ("change", "undo_session"),
 })  # fmt: skip
+# H6 WP10a: the changes the dashboard may check (and so apply); ``module remove`` is not among them
+DASHBOARD_CHANGES = frozenset({
+    "config set", "module grant", "module revoke", "module mode", "module activate", "module deactivate",
+    "module action",
+})  # fmt: skip
+# H6 WP5 (ADR-0018): ``module results`` runs only the module's own declared ``results`` action, and only as a
+# read (run_action with read_only_only=True), so serving it to the dashboard widens no module's rights.
 NOT_SERVED = "not_served"
 DASHBOARD_ACTIONS = frozenset({("inbox", "list"), ("inbox", "ack"), ("inbox", "ack_all")})
 
@@ -399,15 +423,22 @@ class ControlServer:
         """Who a request runs as, or ``None`` when this server does not offer it.
 
         ``hermes-signalbox serve`` (full) is the operator's own CLI transport; the copy
-        Hermes starts for the dashboard is ``dashboard``: a token reachable from inside
+        Hermes starts for the dashboard is ``dashboard``, and its requests are recorded as the actor
+        ``dashboard`` (H6 WP4, #242 A-4): a token reachable from inside
         Hermes must not grant capabilities or change config (M9 review)."""
         if self.profile == "full":
             return "api"
         if (noun, verb) not in DASHBOARD_OPS:
             return None
+        if (noun, verb) == ("change", "check") and params.get("op") not in DASHBOARD_CHANGES:
+            return None  # H6 WP10a: removal, installs and updates stay at the terminal
         if (noun, verb) == ("module", "action"):
-            return "api" if (params.get("id"), params.get("action")) in DASHBOARD_ACTIONS else "hermes"
-        return "api"
+            target, action = params.get("id"), params.get("action")
+            mine = (
+                isinstance(target, str) and isinstance(action, str) and (target, action) in DASHBOARD_ACTIONS
+            )
+            return "dashboard" if mine else "hermes"
+        return "dashboard"
 
     def proof(self, challenge: str) -> str:
         return token_proof(self.token, challenge)
