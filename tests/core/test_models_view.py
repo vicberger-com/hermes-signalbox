@@ -502,3 +502,21 @@ def test_f2_spending_rule_says_the_conversation_model_has_no_known_price() -> No
     no_limit = _spend(cents_per_day=0, model_unpriced=True)
     assert line not in _area(spend=no_limit, router=_router(spend_limit={"cents_per_day": 0}))["rules"][
         "spending"]["help"]  # fmt: skip
+
+
+def test_w22_quota_changes_from_the_meter_are_in_history() -> None:
+    def rec(i: str, minute: int, op: str, summary: str, undo: bool = True) -> dict[str, Any]:
+        return {"id": i, "at": datetime(2026, 12, 7, 10, minute, tzinfo=UTC).timestamp(), "op": op,
+                "module": "meter", "summary": summary, "can_undo": undo, "undone": False}  # fmt: skip
+
+    changes = {"changes": [
+        rec("q1", 10, "module action", f"Limit {FLASH} to 1 request a day."),
+        rec("q2", 20, "module action", "Remove the quota q1 (all models, 5000 tokens a month)."),
+        rec("q3", 30, "config set", "Set meter's retention_days from 90 to 30."),  # another area: not listed
+    ]}  # fmt: skip
+    rows = models_history(history={"switches": []}, changes=changes, period="7d", now=NOW, tz=TZ,
+                          listed=_listed())["rows"]  # fmt: skip
+    assert [(r["what"], r["undo_id"]) for r in rows] == [
+        ("Removed a quota", "q2"),
+        ("Limited Gemini 2.5 Flash to 1 request a day", "q1"),
+    ]

@@ -200,6 +200,18 @@ def test_the_js_change_functions_build_the_same_lists() -> None:
     assert out[8] == {"error": "Choose a different model."}
 
 
+def test_w15_a_quota_of_one_reads_in_the_singular() -> None:
+    calls = [["quotaText", [1, "requests", "day"]], ["quotaText", [5, "requests", "month"]],
+             ["quotaText", [1, "tokens", "day"]], ["quotaText", [2.5, "cost_usd", "day"]]]  # fmt: skip
+    out = render(view="Modules", state=[], calls=calls)["results"]
+    assert [r["value"] for r in out] == [
+        "1 request a day",
+        "5 requests a month",
+        "1 token a day",
+        "$2.50 a day",
+    ]
+
+
 NOW = datetime(2026, 12, 7, 11, 30, tzinfo=UTC)
 HOSTILE = "<img src=x onerror=alert(1)> hermes x"
 FLASH, FREE, SONNET = "google/gemini-2.5-flash", "google/gemma:free", "anthropic/claude-sonnet-4-5"

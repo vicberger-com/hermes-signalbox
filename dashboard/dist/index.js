@@ -1356,6 +1356,14 @@
   }
 
   // One step of a change set in words. The page never shows ops, action names, pools or capability ids.
+  // W-15: "1 request a day", not "1 requests a day"; a cost quota reads as dollars.
+  function quotaText(limit, metric, period) {
+    var n = Number(limit);
+    var per = period === "month" ? " a month" : " a day";
+    if (metric === "cost_usd") return "$" + (isFinite(n) ? n.toFixed(2) : String(limit)) + per;
+    var unit = { requests: "request", tokens: "token" }[metric] || String(metric || "");
+    return String(limit) + " " + unit + (n === 1 ? "" : "s") + per;
+  }
   function describeStep(step, name) {
     var a = step.args || {};
     if (step.op === OP_GRANT) return "Let Signalbox use paid models";
@@ -1365,7 +1373,6 @@
     }
     var x = a.args || {};
     var role = capWord(String(x.pool || x.name || "").replace(/^role-/, ""));
-    var metric = { requests: "requests", tokens: "tokens", cost_usd: "dollars" }[x.metric] || "";
     switch (a.action) {
       case "primary_set": return "Make " + name(x.id) + " your primary model";
       case "keep": return "Stay on " + name(x.id) + " until you change it";
@@ -1376,7 +1383,7 @@
       case "list_add": return "Put " + name(x.id) + " on your list";
       case "list_edit": return "Change " + name(x.id) + "'s entry on your list";
       case "list_remove": return "Take " + name(x.id) + " off your list";
-      case "quota_add": return "Limit " + name(x.scope) + " to " + x.limit + " " + metric + (x.period === "month" ? " a month" : " a day");
+      case "quota_add": return "Limit " + name(x.scope) + " to " + quotaText(x.limit, x.metric, x.period);
       case "pool_create": return "Set up the " + role + " subagent";
       case "pool_add": return "Give the " + role + " subagent " + name(x.id);
       case "pool_remove": return "Take " + name(x.id) + " from the " + role + " subagent";
@@ -2146,7 +2153,7 @@
     safeUrl: safeUrl, hostOf: hostOf, rowModel: rowModel, sourceLinks: sourceLinks, formatWhen: formatWhen,
     failure: failure, fromAddress: fromAddress,
     addSubagent: addSubagent, changeSubagentModel: changeSubagentModel, setSpending: setSpending, replaceAndRemove: replaceAndRemove,
-    plainText: plainText, findingText: findingText,
+    plainText: plainText, findingText: findingText, quotaText: quotaText,
     ModelsArea: ModelsArea,
     Modules: Modules, Inbox: Inbox, Report: Report, Page: Page, ModuleScreen: ModuleScreen, CoreScreen: CoreScreen,
   };

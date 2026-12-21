@@ -66,7 +66,7 @@ every response in the period had usage numbers and a known price.
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `summary {days}`, `usage {day, provider}`, `quotas`, `forecast {name}`, `results {since, until}` | yes |
+| Action | `summary {days}`, `usage {day, provider}`, `quotas`, `forecast {name}`, `results {since, until}`, `check {action, args}` (a quota change in words, and its undo) | yes |
 | Action | `quota_add`, `quota_remove {name}`, `prices_reload` | no |
 | Panel | `meter.status` | |
 | Config | `[modules.meter]` `retention_days` (90, 7-3650), `models_dev_cache` (Hermes home) | |

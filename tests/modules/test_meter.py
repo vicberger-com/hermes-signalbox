@@ -574,3 +574,57 @@ def test_h6_wp5_results_fall_short_when_a_response_has_no_price_or_no_usage(core
     assert out["summary"].endswith("1 response had no known price, so the cost is incomplete.")
     with pytest.raises(SignalboxError, match="until"):
         mt(core, "results", since=int(T0), until=int(T0 - 1))
+
+
+# W-22 (Models area VM walkthrough 2026-12-21): a quota set from the Models area never reached History, and
+# could not be undone: the meter had no check, so its change records read "meter: quota_add." with no undo.
+
+
+def _check(core: Core, action: str, args: dict[str, Any]) -> Any:
+    payload = {"id": "meter", "action": "check", "args": {"action": action, "args": json.dumps(args)}}
+    return core.run("module", "action", payload, actor="t")
+
+
+def test_w22_check_names_the_quota_and_undoes_a_new_one(core: Core) -> None:
+    scope = "openrouter/z-ai/glm-5.3:free"
+    args = {"name": "q1", "scope": scope, "metric": "requests", "period": "day", "limit": "1"}
+    out = _check(core, "quota_add", args)
+    assert out["summary"] == "Limit openrouter/z-ai/glm-5.3:free to 1 request a day."
+    assert out["undo"] == [{"action": "quota_remove", "args": {"name": "q1"}}]
+    assert out["findings"] == []
+    assert mt(core, "quotas")["quotas"] == []  # a check changes nothing
+
+
+def test_w22_check_puts_a_replaced_or_removed_quota_back(core: Core) -> None:
+    mt(
+        core,
+        "quota_add",
+        name="q1",
+        scope="all",
+        metric="tokens",
+        period="month",
+        limit="5000",
+        thresholds="50",
+    )
+    old = {"name": "q1", "scope": "all", "metric": "tokens", "period": "month", "limit": "5000.0",
+           "thresholds": "50,100"}  # fmt: skip
+    out = _check(core, "quota_add", {"name": "q1", "scope": "all", "metric": "tokens", "period": "month",
+                                     "limit": "20"})  # fmt: skip
+    assert out["summary"] == "Limit all models to 20 tokens a month."
+    assert out["undo"] == [{"action": "quota_add", "args": old}]
+    gone = _check(core, "quota_remove", {"name": "q1"})
+    assert gone["summary"] == "Remove the quota q1 (all models, 5000 tokens a month)."
+    assert gone["undo"] == [{"action": "quota_add", "args": old}]
+    assert _check(core, "quota_remove", {"name": "nope"})["undo"] == []
+
+
+def test_w22_a_quota_change_through_the_core_is_recorded_with_an_undo(core: Core) -> None:
+    args = {
+        "name": "q2",
+        "scope": "provider:openrouter",
+        "metric": "cost_usd",
+        "period": "day",
+        "limit": "2.5",
+    }
+    rec = mt(core, "quota_add", **args)["change"]
+    assert rec["summary"] == "Limit provider openrouter to $2.50 a day." and rec["can_undo"] is True

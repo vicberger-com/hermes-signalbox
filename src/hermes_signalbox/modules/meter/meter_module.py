@@ -14,6 +14,7 @@ Settings, ``[modules.meter]``::
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -147,7 +148,7 @@ class MeterModule(StateTables):
             [("name", text), ("period_key", text), ("percent", num), ("at", text)],
             primary_key=["name", "period_key", "percent"],
         )
-        read_only = {"summary", "usage", "quotas", "forecast", "results"}
+        read_only = {"summary", "usage", "quotas", "forecast", "results", "check"}
         params: dict[str, dict[str, type]] = {
             "summary": {"days": int},
             "usage": {"day": str, "provider": str},
@@ -164,6 +165,7 @@ class MeterModule(StateTables):
             },
             "quota_remove": {"name": str},
             "prices_reload": {},
+            "check": {"action": str, "args": str},
         }
         for name, spec in params.items():
             ctx.register_action(name, getattr(self, name), params=spec, read_only=name in read_only)
@@ -622,6 +624,65 @@ class MeterModule(StateTables):
             self._quota_cache = None
         self.ctx.audit("quota_remove", quota=name)
         return {"removed": name}
+
+    # W-22: a quota change gets a sentence and an undo, so History lists it and can put it back ------------
+
+    @staticmethod
+    def _quota_words(scope: str, metric: str, period: str, limit: Any) -> str:
+        """A quota in words, such as "openrouter/x to 1 request a day"."""
+        try:
+            value = float(limit)
+        except (TypeError, ValueError):
+            value = math.nan
+        number = f"{value:g}" if math.isfinite(value) else str(limit)
+        if metric == "cost_usd":
+            amount = f"${value:,.2f}" if math.isfinite(value) else f"${limit}"
+        else:
+            unit = {"requests": "request", "tokens": "token"}.get(metric, metric)
+            amount = f"{number} {unit}{'' if value == 1 else 's'}"
+        if scope == "all":
+            where = "all models"
+        elif scope.startswith("provider:"):
+            where = f"provider {scope.removeprefix('provider:')}"
+        else:
+            where = scope
+        return f"{where} to {amount} a {period}"
+
+    def check(self, action: str, args: str) -> dict[str, Any]:
+        """What a quota change does and how to put it back. Reads only (ADR-0019). Invalid arguments are left
+        to the action itself, which says so."""
+        try:
+            a = json.loads(args) if args else {}
+        except ValueError:
+            raise SignalboxError("check arguments must be one JSON object") from None
+        if not isinstance(a, dict):
+            raise SignalboxError("check arguments must be one JSON object")
+        name = str(a.get("name") or "")
+        old = next((q for q in self._quota_rows() if q["name"] == name), None)
+        put_back = (
+            [{"action": "quota_add", "args": {
+                "name": old["name"], "scope": old["scope"], "metric": old["metric"], "period": old["period"],
+                "limit": str(old["limit"]), "thresholds": ",".join(str(t) for t in old["thresholds"])}}]
+            if old else []
+        )  # fmt: skip
+        if action == "quota_add":
+            words = self._quota_words(str(a.get("scope") or ""), str(a.get("metric") or ""),
+                                      str(a.get("period") or ""), a.get("limit"))  # fmt: skip
+            return {"summary": f"Limit {words}.", "findings": [],
+                    "undo": put_back or [{"action": "quota_remove", "args": {"name": name}}]}  # fmt: skip
+        if action == "quota_remove":
+            words = (
+                ""
+                if old is None
+                else self._quota_words(old["scope"], old["metric"], old["period"], old["limit"])
+            )
+            summary = (
+                f"Remove the quota {name} ({words.replace(' to ', ', ', 1)})."
+                if old
+                else f"Remove the quota {name}."
+            )
+            return {"summary": summary, "findings": [], "undo": put_back}
+        return {"summary": f"{action}.", "findings": [], "undo": None}
 
     def prices_reload(self) -> dict[str, Any]:
         return {"prices": self._load_prices()}

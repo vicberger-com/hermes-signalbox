@@ -768,14 +768,18 @@ class RouterModule(StateTables):
 
     def route(self, request: dict[str, Any], context: dict[str, Any]) -> dict[str, Any] | None:
         provider = context.get("provider")
-        if self.ctx is None or provider not in self.settings["providers"]:
+        if self.ctx is None:
             return None
         # ADR-0007 (M7 review): a subagent routed by a worker role is routed within that role's consumer, with
         # the same paid rules, budget charge, quotas and failover as the main session.
         consumer = str(context.get("delegated_consumer") or "") or None
         free_only = bool(context.get("delegated_free_only"))
         if consumer is None:
+            # W-16: remembered before the provider test, so a limit's check can warn about this model even
+            # when the router does not act on its provider
             self._remember_configured(str(request.get("model") or ""))
+        if provider not in self.settings["providers"]:
+            return None
         claim = context.get("claim")
         request_id = str(context.get("api_request_id") or "")
         with self._lock:  # choice and paid-budget charge are one step (concurrent Hermes requests)
@@ -1059,12 +1063,13 @@ class RouterModule(StateTables):
             code = self._hard_stop(meta)
             if code is not None:
                 return code
+        model = str(meta.get("model") or "")
+        if main_turn:
+            self._remember_configured(model)  # W-16: also with no limit, so turning one on can warn first
         if limit <= 0 or not main_turn:  # a subagent's turn is not blocked (its requests are refused paid)
             return None
         # Security review H-1 and N-1: middleware cannot refuse a request, so a main turn that routing could
         # not keep off paid is stopped here (any ``after``).
-        model = str(meta.get("model") or "")
-        self._remember_configured(model)
         today, failed, _ = self._cached_spend()
         risk = self._may_go_paid(model)
         if after != "ask" and risk is None:
@@ -1729,6 +1734,15 @@ class RouterModule(StateTables):
             new = a.get("cents_per_day")
             summary = f"Set the daily paid limit from {self._dollars(old_cents)} to {self._dollars(new)}."
             undo = [{"action": "spend_limit", "args": {"cents_per_day": old_cents, "after": old_after}}]
+            if isinstance(new, int) and not isinstance(new, bool) and new > 0 and self._configured_unpriced():
+                with self._fast:
+                    model = self._configured
+                findings.append(self._finding(
+                    "warning", "model_unpriced",
+                    f"Your conversation's model {model} has no known price, so Hermes won't use it while a "
+                    "daily limit is set: your chats will be refused.",
+                    "Give the model a price or choose another primary before turning the limit on.",
+                ))  # fmt: skip
             if isinstance(new, int) and not isinstance(new, bool) and new > old_cents:
                 if self.ctx.has("llm.paid"):
                     findings.append(self._finding(

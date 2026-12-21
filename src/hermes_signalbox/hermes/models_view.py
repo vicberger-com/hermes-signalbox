@@ -118,6 +118,8 @@ T: dict[str, str] = {
     "c_list_add": "Added {model} to your list",
     "c_list_edit": "Changed {model}'s entry on your list",
     "c_list_remove": "Removed {model} from your list",
+    "c_quota": "Limited {model} to {amount} a {period}",
+    "c_quota_gone": "Removed a quota",
     "note_paid": "Your earlier paid-use settings can't be read, so this page can't show the spending rule.",
     "r_paid_unknown": "Your earlier paid-use settings can't be read, so this rule can't be shown.",
     "lasted_now": "still in use",
@@ -587,8 +589,24 @@ _CHANGES: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
         (r"Put " + _ID + r" on the list\.", "c_list_add", ("model",)),
         (r"Change " + _ID + r"'s entry on the list\.", "c_list_edit", ("model",)),
         (r"Take " + _ID + r" off the list\.", "c_list_remove", ("model",)),
+        (r"Limit (.+?) to (.+) a (day|month)\.", "c_quota", ("model", "amount", "period")),
+        (r"Remove the quota .+\.", "c_quota_gone", ()),
     )
 ]  # fmt: skip
+_QUOTA_CHANGE = re.compile(r"(Limit .+ to .+ a (day|month)|Remove the quota .+)\.\Z")
+
+
+def _area_change(rec: Mapping[str, Any]) -> bool:
+    """A change this area makes: any change of router, resources or workers, and the meter's quota actions
+    (W-22: the quota editor writes through the meter). The meter's own settings are another area."""
+    module = rec.get("module")
+    if module in _AREA_MODULES:
+        return True
+    return (
+        module == "meter"
+        and rec.get("op") == "module action"
+        and bool(_QUOTA_CHANGE.match(str(rec.get("summary", "")).strip()))
+    )
 
 
 def _change_what(summary: str, names: _Names) -> str:
@@ -671,7 +689,7 @@ def models_history(
     else:
         for rec in changes.get("changes", []):
             at = _when_utc(rec.get("at"))
-            if at is None or at.timestamp() < start or rec.get("module") not in _AREA_MODULES:
+            if at is None or at.timestamp() < start or not _area_change(rec):
                 continue
             rows.append((at.timestamp(), {
                 "kind": "change", "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "when": _clock(at, now, tz),

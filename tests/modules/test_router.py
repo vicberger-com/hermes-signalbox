@@ -2548,3 +2548,41 @@ def test_corrective_an_unregistered_model_with_attempts_used_up_is_blocked(core:
     assert inst.gate({"model": _UNREG, "turn_id": "g"}) == MODEL_PRICE_CODE
     inst._failures["g"] = 99
     assert route(core, request(model=_UNREG), turn="g") == _UNREG  # would leak
+
+
+# W-16 (Models area VM walkthrough 2026-12-21): turning on a daily limit stopped every chat on the unpriced
+# conversation model, and the check before Apply gave no warning. The router never learned the model, because
+# requests to a provider outside ``providers`` returned before it was remembered, and the gate remembered it
+# only while a limit was already on.
+
+
+def _price_findings(out: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(f["severity"], f["code"]) for f in out["findings"] if f["code"] == "model_unpriced"]
+
+
+def test_w16_check_warns_before_a_limit_stops_an_unpriced_model_on_another_provider(core: Core) -> None:
+    grant_paid(core)
+    _router(core)
+    assert route(core, request(model="glm-5.3"), provider="nous") == "glm-5.3"  # not routed: passes through
+    out = check(core, "spend_limit", '{"cents_per_day": 100, "after": "free"}')
+    assert _price_findings(out) == [("warning", "model_unpriced")]
+    msg = next(f for f in out["findings"] if f["code"] == "model_unpriced")
+    assert "glm-5.3" in msg["message"] and "price" in msg["fix"]
+
+
+def test_w16_gate_remembers_the_model_while_no_limit_is_set(core: Core) -> None:
+    inst = _router(core)
+    assert (
+        inst.gate({"model": "vendor/not-in-the-registry", "turn_id": "g1"}) is None
+    )  # no limit: not blocked
+    out = check(core, "spend_limit", '{"cents_per_day": 100, "after": "free"}')
+    assert _price_findings(out) == [("warning", "model_unpriced")]
+
+
+def test_w16_no_price_finding_for_a_free_model_or_when_the_limit_goes_down(core: Core) -> None:
+    _router(core)
+    route(core, request(model="free/small:free"))
+    assert _price_findings(check(core, "spend_limit", '{"cents_per_day": 100, "after": "free"}')) == []
+    route(core, request(model="vendor/not-in-the-registry"), provider="nous")
+    rt(core, "spend_limit", cents_per_day=500, after="free")
+    assert _price_findings(check(core, "spend_limit", '{"cents_per_day": 0, "after": "free"}')) == []
