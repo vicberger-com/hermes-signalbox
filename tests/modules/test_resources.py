@@ -625,3 +625,43 @@ def test_f5_a_zero_catalogue_price_is_not_priced_for_a_paid_model(core: Core, tm
     assert act(core, "show", id="local/gratis")["priced"] is True  # free: its 0 / 0 is its price
     rows = {r["id"]: r["priced"] for r in act(core, "list")["resources"]}
     assert rows["local/zero"] is False
+
+
+# W-6 (Models area VM walkthrough 2026-12-21): the Models area offered no way to load the conversation
+# provider's models, and said nothing when models.dev does not list that provider. import_provider is one
+# reviewed step.
+
+
+def _check(core: Core, action: str, args: dict[str, Any]) -> Any:
+    payload = {"id": "resources", "action": "check", "args": {"action": action, "args": json.dumps(args)}}
+    return core.run("module", "action", payload, actor="t")
+
+
+def test_w6_import_provider_adds_one_providers_models_switched_off(core: Core) -> None:
+    out = _check(core, "import_provider", {"provider": "openrouter"})
+    assert out["summary"] == "Load 2 models of openrouter from models.dev, switched off."
+    assert [f["code"] for f in out["findings"]] == ["no_undo"]
+    done = act(core, "import_provider", provider="openrouter")
+    assert done["added"] == 2
+    rows = act(core, "list", provider="openrouter")["resources"]
+    assert len(rows) == 2 and {r["state"] for r in rows} == {"disabled"}
+    assert act(core, "list", provider="ollama")["resources"] == []  # only the provider asked for
+    act(core, "import_provider", provider="ollama")  # a second provider leaves the first one's rows alone
+    assert all(
+        "stale" not in r.get("tags", []) for r in act(core, "list", provider="openrouter")["resources"]
+    )
+
+
+def test_w6_import_provider_says_when_models_dev_does_not_list_the_provider(core: Core) -> None:
+    out = _check(core, "import_provider", {"provider": "nous"})
+    assert [(f["severity"], f["code"]) for f in out["findings"]] == [("critical", "not_listed")]
+    assert "models.dev doesn't list nous" in out["findings"][0]["message"]
+    with pytest.raises(SignalboxError, match=r"models\.dev doesn't list nous"):
+        act(core, "import_provider", provider="nous")
+
+
+def test_w6_import_provider_is_for_people_and_checks_its_input(core: Core) -> None:
+    with pytest.raises(SignalboxError, match="read-only"):
+        act(core, "import_provider", actor="hermes", provider="openrouter")
+    with pytest.raises(SignalboxError, match="provider"):
+        act(core, "import_provider", provider="Bad Provider!")

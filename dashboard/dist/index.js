@@ -1381,6 +1381,7 @@
         (x.after === "ask" ? "stop and ask me" : "stay on free models") : "Turn off the daily limit on paid models";
       case "rules_set": return "Quota rule " + (x.quota ? "on" : "off") + ", failure rule " + (x.failure ? "on" : "off");
       case "list_add": return "Put " + name(x.id) + " on your list";
+      case "import_provider": return "Load " + String(x.provider || "") + "'s models from models.dev, switched off";
       case "list_edit": return "Change " + name(x.id) + "'s entry on your list";
       case "list_remove": return "Take " + name(x.id) + " off your list";
       case "quota_add": return "Limit " + name(x.scope) + " to " + quotaText(x.limit, x.metric, x.period);
@@ -1799,9 +1800,21 @@
           onChange: function (ev) { q[1](valueOf(ev)); },
           onKeyDown: function (ev) { if (ev && ev.key === "Enter") search(0); } })),
         h("button", { type: "button", className: "sy-button", "data-sy": "catalog-search", onClick: function () { search(0); } }, "Search")),
-      h("p", { className: "sy-help" }, "Models from the providers already set up in Hermes. Adding one switches it on and puts it on your list."),
+      h("p", { className: "sy-help" }, (r && Array.isArray(r.providers) && r.providers.length ?
+        "Models of the provider your conversation uses (" + r.providers.join(", ") + ")." :
+        "Models of the provider your conversation uses.") + " Adding one switches it on and puts it on your list."),
       err[0] ? h("p", { role: "alert", className: "sy-error", "data-sy": "catalog-error" }, err[0]) : null,
       !r ? null : r.loading ? h(Status, { text: "Searching…" }) : r.error ? h("p", { role: "alert", className: "sy-error" }, r.error) :
+        // W-6: say why the list is empty, and offer to load the provider's models from models.dev
+        Array.isArray(r.providers) && !r.providers.length ? h("p", { className: "sy-empty", "data-sy": "catalog-no-conversation" },
+          "Send one chat message first, so Signalbox learns which provider your conversation uses.") :
+        (r.unloaded || []).length && !(r.rows || []).length ? h("div", { "data-sy": "catalog-unloaded" },
+          (r.unloaded || []).map(function (p) {
+            return h("p", { key: p, className: "sy-empty" }, "Signalbox has no models for " + String(p) + " yet. ",
+              h("button", { type: "button", className: "sy-button", "data-sy": "catalog-load-" + p, onClick: function () {
+                props.start("Load " + String(p) + "'s models", [modelAction("resources", "import_provider", { provider: String(p) })]);
+              } }, "Load " + String(p) + "'s models"));
+          })) :
         !(r.rows || []).length ? h("p", { className: "sy-empty" }, "No models match.") : h("div", null,
           h("table", { className: "sy-table" },
             h("caption", { className: "sy-caption" }, "Models you can add"),

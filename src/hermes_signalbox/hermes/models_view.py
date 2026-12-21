@@ -120,6 +120,7 @@ T: dict[str, str] = {
     "c_list_remove": "Removed {model} from your list",
     "c_quota": "Limited {model} to {amount} a {period}",
     "c_quota_gone": "Removed a quota",
+    "c_loaded": "Loaded {n} of {provider} from models.dev",
     "note_paid": "Your earlier paid-use settings can't be read, so this page can't show the spending rule.",
     "r_paid_unknown": "Your earlier paid-use settings can't be read, so this rule can't be shown.",
     "lasted_now": "still in use",
@@ -591,6 +592,8 @@ _CHANGES: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
         (r"Take " + _ID + r" off the list\.", "c_list_remove", ("model",)),
         (r"Limit (.+?) to (.+) a (day|month)\.", "c_quota", ("model", "amount", "period")),
         (r"Remove the quota .+\.", "c_quota_gone", ()),
+        (r"Load (\d+ models?) of ([a-z0-9._-]+) from models\.dev, switched off\.", "c_loaded",
+         ("n", "provider")),
     )
 ]  # fmt: skip
 _QUOTA_CHANGE = re.compile(r"(Limit .+ to .+ a (day|month)|Remove the quota .+)\.\Z")

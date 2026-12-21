@@ -238,7 +238,7 @@ or the resources module is not running. The supervisor turns a "not ok" into the
 | Action | `status`, `explain {tokens, tools, vision}`, `results {since, until}`, `readiness`, `spend`, `strip`, `history {since, until}`, `check {action, args}` | yes |
 | Action | `pin {consumer, id}`, `auto {consumer}`, `rule_add {consumer, min_tier}`, `rule_remove {consumer}`, `budget {paid_requests_per_day}`, `cooldown_clear {id}`, `spend_limit {cents_per_day, after}`, `rules_set {quota, failure}`, `primary_set {id}`, `keep {id}`, `back` | no |
 | Panel | `router.status` | |
-| Config | `[modules.router]` `consumer` (`main`), `providers` (`["openrouter"]`), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `subscription_wait_seconds` (3600, 60-86400), `hard_stop` (false) | |
+| Config | `[modules.router]` `consumer` (`main`), `providers` (`["conversation"]`: the provider the main conversation's requests use; or a list of provider ids), `max_attempts` (3, 1-10), `cooldown_seconds` (60, 5-86400), `subscription_wait_seconds` (3600, 60-86400), `hard_stop` (false) | |
 
 Changes are checked before they apply (ADR-0019). `check` is what Signalbox runs for each of the change
 actions (`pin`, `auto`, `rule_add`, `rule_remove`, `budget`, `spend_limit`, `rules_set`, `primary_set`, `keep`, `back`, `cooldown_clear`). A paid rule or a higher budget is a warning when paid models can then actually be used (the

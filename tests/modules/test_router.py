@@ -114,8 +114,10 @@ def core(tmp_path: Path, clock: Clock, request: pytest.FixtureRequest) -> Iterat
     extra = str(getattr(request, "param", ""))  # extra [modules.router] lines (indirect parametrize)
     prices = tmp_path / "models_dev_cache.json"
     prices.write_text(json.dumps(PRICES), encoding="utf-8")
+    # the suite routes OpenRouter; the W-6 tests below drop this line to use the default (``conversation``)
+    pinned = "" if "providers" in extra else 'providers = ["openrouter"]\n'
     (data / "config.toml").write_text(
-        f"[modules.router]\ncooldown_seconds = 60\nmax_attempts = 3\n{extra}\n"
+        f"[modules.router]\ncooldown_seconds = 60\nmax_attempts = 3\n{pinned}{extra}\n"
         f"[modules.meter]\nmodels_dev_cache = {json.dumps(str(prices))}\n",
         encoding="utf-8",
     )
@@ -2586,3 +2588,66 @@ def test_w16_no_price_finding_for_a_free_model_or_when_the_limit_goes_down(core:
     route(core, request(model="vendor/not-in-the-registry"), provider="nous")
     rt(core, "spend_limit", cents_per_day=500, after="free")
     assert _price_findings(check(core, "spend_limit", '{"cents_per_day": 0, "after": "free"}')) == []
+
+
+# W-6 / W-10 (Models area VM walkthrough 2026-12-21): the router's providers defaulted to ``openrouter``, so
+# on a Nous Portal conversation it never acted and the page's catalogue was empty. The default is now the word
+# ``conversation``: the provider the main conversation's requests use.
+
+
+@pytest.mark.parametrize("core", ['providers = ["conversation"]\n'], indirect=True)
+def test_w6_the_router_follows_the_conversations_provider(core: Core) -> None:
+    status = rt(core, "status")
+    assert status["providers"] == [] and status["conversation_provider"] is None  # no request seen yet
+    assert route(core, request(), provider="nous") == "x/default"  # nothing registered for nous: unchanged
+    assert rt(core, "status")["providers"] == ["nous"]
+    assert route(core, request(), provider=OR) == "free/small:free"  # the conversation moved: routed there
+    status = rt(core, "status")
+    assert status["providers"] == [OR] and status["conversation_provider"] == OR
+    assert rt(core, "explain", tokens=100)["providers"][0]["provider"] == OR
+
+
+@pytest.mark.parametrize("core", ['providers = ["conversation"]\n'], indirect=True)
+def test_w6_a_subagent_request_does_not_move_the_conversation(core: Core) -> None:
+    route(core, request(), provider=OR)
+    _REQ["n"] += 1
+    ctx = {"provider": "nous", "turn_id": "s1", "api_request_id": f"r{_REQ['n']}", "model": "x/default",
+           "delegated_consumer": "subagent:coding"}  # fmt: skip
+    core.bridge.dispatch_llm_request(request(), ctx)
+    assert rt(core, "status")["conversation_provider"] == OR
+
+
+@pytest.mark.parametrize("core", ['providers = ["conversation"]\n'], indirect=True)
+def test_w6_the_conversations_provider_is_kept_across_a_restart(core: Core) -> None:
+    route(core, request(), provider=OR)
+    core.run("module", "deactivate", {"id": "router"}, actor="t")
+    core.run("module", "activate", {"id": "router"}, actor="t")
+    assert rt(core, "status")["providers"] == [OR]
+
+
+def test_w6_the_default_is_the_conversation(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    data.mkdir()
+    c = Core(data_dir=data, hosting=True)
+    try:
+        for cap in ("hermes.hooks", "ui.panel"):
+            c.run("module", "grant", {"id": "router", "capability": cap}, actor="t")
+        c.run("module", "activate", {"id": "router"}, actor="t")
+        assert c.run("module", "action", {"id": "router", "action": "status", "args": {}}, actor="t")[
+            "providers_setting"] == ["conversation"]  # fmt: skip
+    finally:
+        c.close()
+
+
+def test_w6_an_explicit_list_keeps_other_providers_untouched(core: Core) -> None:
+    assert route(core, request(), provider="nous") == "x/default"
+    status = rt(core, "status")
+    assert status["providers"] == [OR] and status["conversation_provider"] == "nous"
+
+
+@pytest.mark.parametrize("core", ['providers = ["conversation"]\n'], indirect=True)
+def test_w6_readiness_says_no_conversation_request_was_seen_yet(core: Core) -> None:
+    out = rt(core, "readiness")
+    assert out["ok"] is False and "has not seen a request" in out["reason"]
+    route(core, request(), provider=OR)
+    assert rt(core, "readiness") == {"ok": True, "reason": ""}

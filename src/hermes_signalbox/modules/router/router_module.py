@@ -13,7 +13,8 @@ remembered from an earlier route, or lets the configured model through and charg
 Settings, ``[modules.router]``::
 
     consumer = "main"          # registry consumer whose pool is routed
-    providers = ["openrouter"] # Hermes provider ids the router acts on
+    providers = ["conversation"] # Hermes provider ids the router acts on; "conversation" (the default)
+                                 # stands for the provider the main conversation's requests use (W-6)
     max_attempts = 3
     cooldown_seconds = 60
     subscription_wait_seconds = 3600  # wait after a subscribed model answers 429 (limit reached)
@@ -41,6 +42,7 @@ from .engine import TIERS, Candidate, Need, candidates_from, need_for, rank, tie
 _CONSUMER = re.compile(r"(main|(subagent|function|agent):[A-Za-z0-9._-]{1,64})\Z")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}\Z")
 _PROVIDER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
+CONVERSATION = "conversation"  # W-6: the providers word for "the provider the main conversation uses"
 KEEP_DECISIONS = 1000
 KEEP_SWITCHES = 5000  # newest model switches kept (a month of History); decisions are pruned far sooner
 PRUNE_SLACK = 100  # H1 C-14: prune once the log is this many rows over KEEP_DECISIONS, in one statement
@@ -142,6 +144,8 @@ class RouterModule(StateTables):
         self.refresh_inline = False  # tests: run the refresh in the caller instead of a thread
         self._limit_mem: tuple[int, str] = (0, "free")  # last limit read, for the memory-only timeout path
         self._configured = ""  # the main session's configured model, as its last turn or request named it
+        self._conversation = ""  # W-6: the provider of the main conversation's last request (kept in kv)
+        self._conversation_unsaved = False
         # models with a listing price, read off the request path by the spend refresh; None = not read (or the
         # last read failed), so no paid model counts as priced under a limit
         self._operator_priced: frozenset[str] | None = None
@@ -165,7 +169,7 @@ class RouterModule(StateTables):
         }
         if unknown:
             raise SignalboxError(f"unknown [modules.router] setting(s) {sorted(unknown)}")
-        providers = cfg.get("providers", ["openrouter"])
+        providers = cfg.get("providers", [CONVERSATION])
         if not isinstance(providers, list) or not providers:
             raise SignalboxError("[modules.router] providers must be a non-empty list")
         self.settings = {
@@ -228,6 +232,7 @@ class RouterModule(StateTables):
         ctx.subscribe("meter.exhausted", self.on_exhausted)
         ctx.hermes_gate(self.gate)  # always: it blocks only for hard_stop or a dollar limit (see gate)
         self.ctx = ctx
+        self._conversation = self._kv_text("conversation_provider")  # W-6: kept across restarts
         limit, _ = (
             self._limit()
         )  # the stored limit applies from the first request, not after a spend_limit call
@@ -251,6 +256,7 @@ class RouterModule(StateTables):
             self._operator_priced = None
             self._spend_ok = True
             self._configured = ""
+            self._conversation = ""
         self._decisions = None
         self._switch_rows = None
         self._last.clear()
@@ -259,19 +265,23 @@ class RouterModule(StateTables):
     def health(self) -> tuple[bool, str]:
         if self.ctx is None:
             return False, "stopped"
-        return True, f"routing {self.settings['consumer']} on {', '.join(self.settings['providers'])}"
+        return True, f"routing {self.settings['consumer']} on {', '.join(self._providers())}"
 
     def readiness(self) -> dict[str, Any]:
         """H6 WP5 (V-11; ADR-0018): can the router do its work now? Running is not working: with nothing to
         choose from, every request goes out unrouted, which on the 1.1 install went unnoticed for days. The
         supervisor raises a "not ok" answer to the Inbox; health stays about the module itself."""
         unchanged = "every request goes out with the model Hermes chose"
+        if not self._providers():  # W-6: following the conversation, and none of its requests seen yet
+            return {"ok": False, "reason": (
+                "the router follows the provider your conversation uses and has not seen a request from it "
+                f"yet, so {unchanged}")}  # fmt: skip
         try:
-            choosable = any(self._candidates(p, strict=True, probe=True) for p in self.settings["providers"])
+            choosable = any(self._candidates(p, strict=True, probe=True) for p in self._providers())
         except SignalboxError:
             return {"ok": False, "reason": f"the resources module is not running, so {unchanged}"}
         if not choosable:
-            providers = ", ".join(self.settings["providers"])
+            providers = ", ".join(self._providers())
             free = "free and self-hosted models need the llm.free grant"
             granted = "" if self.ctx.has("llm.free") else f" that this module may use ({free})"
             return {"ok": False, "reason": (
@@ -778,7 +788,8 @@ class RouterModule(StateTables):
             # W-16: remembered before the provider test, so a limit's check can warn about this model even
             # when the router does not act on its provider
             self._remember_configured(str(request.get("model") or ""))
-        if provider not in self.settings["providers"]:
+            self._remember_conversation(str(provider or ""))
+        if provider not in self._providers():
             return None
         claim = context.get("claim")
         request_id = str(context.get("api_request_id") or "")
@@ -786,6 +797,7 @@ class RouterModule(StateTables):
             try:
                 with self.ctx.state.deadline(HOT_PATH_WAIT) as limit:  # ADR-0013: below the bridge deadline
                     self._settle()
+                    self._save_conversation()
                     chosen, need, reason = self._decide(
                         request, str(provider), str(context.get("turn_id") or ""), consumer, free_only
                     )
@@ -852,7 +864,7 @@ class RouterModule(StateTables):
            knew nothing about is settled by the next route: charged then if the registry says paid.
         """
         provider = context.get("provider")
-        if self.ctx is None or provider not in self.settings["providers"]:
+        if self.ctx is None or provider not in self._providers():
             return None
         provider = str(provider)
         consumer = str(context.get("delegated_consumer") or "") or self.settings["consumer"]
@@ -1097,6 +1109,44 @@ class RouterModule(StateTables):
         self.ctx.audit("hard_stop", consumer=who, reason=reason, message=message, **extra)
         return code
 
+    def _providers(self) -> list[str]:
+        """The providers the router acts on: the setting, where ``conversation`` stands for the provider of
+        the main conversation's last request (left out until one is seen)."""
+        out: list[str] = []
+        for p in self.settings.get("providers") or []:  # not .get(key, default): that names a setting default
+            name = self._conversation if p == CONVERSATION else p
+            if name and name not in out:
+                out.append(name)
+        return out
+
+    def _remember_conversation(self, provider: str) -> None:
+        """W-6: the main conversation's provider, kept in memory and in kv (written only when it changes)."""
+        if not provider or not _PROVIDER.match(provider) or provider == self._conversation:
+            return
+        with self._fast:
+            self._conversation = provider
+            self._conversation_unsaved = True  # written by the next route inside its own store deadline
+
+    def _save_conversation(self) -> None:
+        """Write a changed conversation provider to kv. Runs inside ``route``'s store deadline (H1 C-1: the
+        request path never waits on the store twice); a failed write is tried again by the next request."""
+        with self._fast:
+            if not self._conversation_unsaved:
+                return
+            provider, self._conversation_unsaved = self._conversation, False
+        try:
+            self._q(f"INSERT OR REPLACE INTO {self._t('kv')} VALUES (?, ?)",  # nosec B608
+                    ("conversation_provider", provider))  # fmt: skip
+        except Exception:
+            with self._fast:
+                self._conversation_unsaved = True
+            raise
+
+    def _kv_text(self, key: str) -> str:
+        rows = self._q(f"SELECT value FROM {self._t('kv')} WHERE key = ?", (key,))  # nosec B608
+        value = str(rows[0][0]) if rows else ""
+        return value if _PROVIDER.match(value) else ""
+
     def _remember_configured(self, model: str) -> None:
         """The main session's configured model, as the last main turn or request named it (memory only), so
         ``spend`` can say whether it has a known price."""
@@ -1150,7 +1200,7 @@ class RouterModule(StateTables):
         consumer = self.settings["consumer"]
         now = self.clock()
         with self._fast:
-            known = {p: self._known.get((p, consumer)) for p in self.settings["providers"]}
+            known = {p: self._known.get((p, consumer)) for p in self._providers()}
             resolved = self._resolved.get(consumer)
             priced = self._operator_priced
             cooling = {k for k, (until, _) in self._cool_mem.items() if until > now}
@@ -1207,7 +1257,7 @@ class RouterModule(StateTables):
         try:
             with contextlib.suppress(Exception):  # stays cold; the next gate tries again
                 self._cooling()
-                for provider in self.settings["providers"]:
+                for provider in self._providers():
                     self._candidates(provider)
         finally:
             with self._fast:
@@ -1221,7 +1271,7 @@ class RouterModule(StateTables):
         # Hermes's pre_llm_call carries no provider: find the routed provider whose registry knows the
         # configured model. Block only with positive knowledge (M6 review): the registry answers, the model is
         # a known resource, nothing routable is left, and the model itself is ruled out.
-        for provider in self.settings["providers"]:
+        for provider in self._providers():
             # a block needs current knowledge: a stopped registry must mean no block (H1 C-14 keeps this)
             candidates = self._candidates(provider, fresh=True)
             if not any(c.model == model for c in candidates):
@@ -1254,7 +1304,7 @@ class RouterModule(StateTables):
 
     def on_error(self, kwargs: dict[str, Any]) -> None:
         provider = kwargs.get("provider")
-        if self.ctx is None or provider not in self.settings["providers"]:
+        if self.ctx is None or provider not in self._providers():
             return
         rid = self._sent_model(kwargs)
         if rid is None or not _ID.match(rid):
@@ -1295,7 +1345,7 @@ class RouterModule(StateTables):
             if self.ctx is None or self._limit_mem[0] <= 0:
                 return
             provider = kwargs.get("provider")
-            if provider not in self.settings["providers"]:
+            if provider not in self._providers():
                 return
             raw = kwargs.get("request")
             body = raw.get("body") if isinstance(raw, dict) else None
@@ -1358,6 +1408,9 @@ class RouterModule(StateTables):
         keys = ("at", "consumer", "tier", "tokens", "chosen", "cost_class", "reason")
         return {
             **self.settings,
+            "providers_setting": list(self.settings["providers"]),
+            "providers": self._providers(),  # W-6: what the router acts on now
+            "conversation_provider": self._conversation or None,
             "rules": dict(rules),
             "pins": dict(pins),
             "paid_requests_per_day": self._budget(),
@@ -1422,7 +1475,7 @@ class RouterModule(StateTables):
         consumer = consumer or self.settings["consumer"]
         need = Need(tokens=tokens, tools=tools, vision=vision, tier=tier_for(tokens))
         out = []
-        for provider in self.settings["providers"]:
+        for provider in self._providers():
             chosen, reason, skipped = self.choose(need, provider, consumer)
             out.append(
                 {
@@ -1515,7 +1568,7 @@ class RouterModule(StateTables):
             model = self._configured
         if not model:
             return False
-        for provider in self.settings["providers"]:
+        for provider in self._providers():
             found = next((c for c in self._candidates(provider) if c.model == model), None)
             if found is not None:
                 return found.cost_class == "paid" and not found.priced

@@ -323,6 +323,22 @@ def test_models_catalog_accepts_the_allowed_queries(models: tuple[TestClient, _F
     assert client.get(_BASE + "/catalog", params={"query": query}).status_code == 200
 
 
+def test_w6_models_catalog_names_the_providers_and_those_with_nothing_loaded(
+    models: tuple[TestClient, _FakeCore],
+) -> None:
+    client, fake = models
+    fake.providers = ["nous"]
+    fake.rows = {"openrouter": [_res(1)]}
+    body = client.get(_BASE + "/catalog").json()
+    assert body["rows"] == [] and body["providers"] == ["nous"] and body["unloaded"] == ["nous"]
+    fake.providers = ["openrouter"]
+    searched = client.get(_BASE + "/catalog", params={"query": "nothing-like-this"}).json()
+    assert searched["rows"] == [] and searched["unloaded"] == []  # loaded, the search just matches nothing
+    fake.providers = []
+    assert client.get(_BASE + "/catalog").json() == {"rows": [], "offset": 0, "more": False, "providers": [],
+                                                     "unloaded": []}  # fmt: skip
+
+
 @pytest.mark.parametrize("offset", ["-1", "abc", "1.5", "", "950", "100001", "99999999999999999999"])
 def test_models_catalog_refuses_a_bad_offset_with_400(
     models: tuple[TestClient, _FakeCore], offset: str

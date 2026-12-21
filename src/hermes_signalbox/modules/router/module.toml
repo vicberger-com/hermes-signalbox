@@ -112,8 +112,8 @@ meaning = "Which consumer's model list the router routes for: main, or subagent:
 
 [settings.providers]
 type = "list"
-default = ["openrouter"]
-meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged."
+default = ["conversation"]
+meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged. The word conversation stands for the provider the main conversation's requests use."
 
 [settings.max_attempts]
 type = "integer"

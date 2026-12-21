@@ -35,6 +35,11 @@ from .catalog import COST_CLASSES, ID, STATES, TAG, diff, from_file, from_models
 _POOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 _CONSUMER = re.compile(r"(main|(subagent|function|agent):[A-Za-z0-9._-]{1,64})\Z")
 _IMPORT_ID = re.compile(r"[a-f0-9]{12}\Z")
+_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
+_NOT_LISTED = (
+    "models.dev doesn't list {provider}, so Signalbox can't offer its models yet. The router leaves "
+    "{provider}'s requests unchanged."
+)
 # ``tags`` are the user's; ``source_tags`` come from the catalog and are replaced by imports.
 _COLS = "id, kind, provider, name, state, cost_class, tags, limits, priority, source, updated_at, source_tags"
 MAX_PENDING = 5
@@ -142,6 +147,7 @@ class ResourcesModule(StateTables):
             "pools": {},
             "resolve": {"consumer": str},
             "import_preview": {"providers": str, "free_only": bool},
+            "import_provider": {"provider": str},
             "import_file": {"path": str},
             "set_state": {"id": str, "state": str},
             "set_priority": {"id": str, "priority": int},
@@ -672,6 +678,30 @@ class ResourcesModule(StateTables):
                              "message": "An import cannot be undone from Signalbox. Models it adds "
                                         "arrive switched off; a model whose cost class changes and "
                                         "was on (auto) is set to manual."})  # fmt: skip
+        elif action == "import_provider":
+            provider = str(a.get("provider") or "")
+            valid = bool(_PROVIDER_ID.match(provider))  # an invalid id is left to the action, which says so
+            try:
+                found = self._provider_models(provider) if valid else []
+            except SignalboxError:
+                found = []
+            if not valid:
+                undo, summary = None, "Load one provider's models from models.dev."
+            elif not found:
+                undo = None
+                summary = f"Load the models of {provider} from models.dev."
+                findings.append({"severity": "critical", "code": "not_listed", "fix": "",
+                                 "message": _NOT_LISTED.format(provider=provider)})  # fmt: skip
+            else:
+                undo = None
+                n = len(found)
+                summary = (
+                    f"Load {n} model{'' if n == 1 else 's'} of {provider} from models.dev, switched off."
+                )
+                findings.append({"severity": "info", "code": "no_undo", "fix": "",
+                                 "message": "An import cannot be undone from Signalbox. Models it adds "
+                                            "arrive switched off; a model whose cost class changes and "
+                                            "was on (auto) is set to manual."})  # fmt: skip
         elif action in ("import_preview", "import_file", "import_discard"):
             summary = "Stage or drop an import for review; the registry itself does not change."
         else:
@@ -691,15 +721,44 @@ class ResourcesModule(StateTables):
         digest = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
         return self._stage(f"file:{digest}:{Path(path).name[:60]}", incoming)
 
-    def _stage(self, label: str, incoming: list[dict[str, Any]]) -> dict[str, Any]:
-        """Store the diff against rows from the same source. One pending import per source: a new preview
-        replaces the previous one, so an old snapshot can never be applied over a newer one."""
+    def _provider_models(self, provider: str) -> list[dict[str, Any]]:
+        """W-6: the models.dev rows of one provider (empty when models.dev does not list it)."""
+        if not _PROVIDER_ID.match(provider):
+            raise SignalboxError("provider must be a provider id: lower-case letters, digits, . _ -")
+        doc = self.ctx.fs.read_json(self.settings["models_dev_cache"], max_bytes=self.settings["max_bytes"])
+        found = from_models_dev(doc, providers={provider}, free_only=False)
+        return [r for r in found if r.get("provider") == provider]
+
+    def import_provider(self, provider: str) -> dict[str, Any]:
+        """W-6: load one provider's models from models.dev in one reviewed step, switched off. Only that
+        provider's rows are compared, so other providers' rows are never marked stale. Operator-only."""
+        incoming = self._provider_models(provider)
+        if not incoming:
+            raise SignalboxError(_NOT_LISTED.format(provider=provider))
+        staged = self._stage("models.dev", incoming, provider=provider)
+        done = self.import_apply(staged["import_id"])
+        return {
+            "provider": provider,
+            **{k: staged[k] for k in ("added", "changed", "removed")},
+            "applied": done,
+        }
+
+    def _stage(self, label: str, incoming: list[dict[str, Any]], provider: str = "") -> dict[str, Any]:
+        """Store the diff against rows from the same source (and ``provider``, when given). One pending import
+        per source: a new preview replaces the previous one, so an old snapshot can never be applied over a
+        newer one."""
         t = self._t("resources")
         existing: dict[str, dict[str, Any]] = {}
         offset = 0
         while True:
-            sql = f"SELECT {_COLS} FROM {t} WHERE source = ? ORDER BY id LIMIT ? OFFSET ?"  # nosec B608
-            page = self._q(sql, (label, 1000, offset))
+            if provider:
+                sql = (
+                    f"SELECT {_COLS} FROM {t} WHERE source = ? AND provider = ? ORDER BY id LIMIT ? OFFSET ?"  # nosec B608
+                )
+                page = self._q(sql, (label, provider, 1000, offset))
+            else:
+                sql = f"SELECT {_COLS} FROM {t} WHERE source = ? ORDER BY id LIMIT ? OFFSET ?"  # nosec B608
+                page = self._q(sql, (label, 1000, offset))
             existing.update(
                 {r["id"]: {**r, "tags": r["source_tags"]} for r in (self._row(p, False) for p in page)}
             )

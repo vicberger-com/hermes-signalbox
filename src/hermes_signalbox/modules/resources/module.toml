@@ -18,7 +18,7 @@ request = ["fs.read", "ui.panel"]
 
 [contributes]
 commands = [
-  "list", "show", "pools", "resolve", "import_preview",
+  "list", "show", "pools", "resolve", "import_preview", "import_provider",
   "set_state", "set_priority", "tag", "untag",
   "pool_create", "pool_delete", "pool_add", "pool_remove",
   "bind", "unbind", "import_file", "import_apply", "import_discard", "check",
@@ -205,3 +205,8 @@ args.until = { type = "integer", meaning = "End of the period, in seconds since 
 
 [results]
 standard = "Every lookup the router makes finds a model in a bound pool, and every catalog import is reviewed before it is applied."
+
+[actions.import_provider]
+meaning = "Load one provider's models from the models.dev list Hermes keeps, switched off, in one reviewed step."
+changes_state = true
+args.provider = { type = "string", meaning = "The provider id, such as openrouter.", required = true }

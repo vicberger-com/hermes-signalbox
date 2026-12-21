@@ -469,7 +469,8 @@ def _plain_read(noun: str, verb: str, params: dict[str, Any]) -> Any:
 
 @router.get("/models/catalog")
 async def models_catalog(query: str = "", offset: str = "0") -> Any:
-    """The catalogue of models the router could use: the resources list, limited to the router's providers,
+    """The catalogue of models the router could use: the resources list, limited to the router's providers
+    (W-6: by default the conversation's provider), with the providers that have nothing loaded named,
     ``_CATALOG_PAGE`` rows at a time. ``query`` is a name or id fragment (a short, plain character set)."""
     if not _MODELS_QUERY.fullmatch(query):
         raise HTTPException(
@@ -484,20 +485,15 @@ async def models_catalog(query: str = "", offset: str = "0") -> Any:
     if not isinstance(providers, list):
         raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.")
     rows: list[dict[str, Any]] = []
-    for provider in dict.fromkeys(str(p) for p in providers):
-        got = _plain_read(
-            "module",
-            "action",
-            {
-                "id": "resources",
-                "action": "list",
-                "args": {"provider": provider, "query": query, "limit": start + _CATALOG_PAGE + 1},
-            },
-        )
-        found = got.get("resources") if isinstance(got, dict) else None
-        if not isinstance(found, list):
-            raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.")
-        rows += [r for r in found if isinstance(r, dict)]
+    named = list(dict.fromkeys(str(p) for p in providers))
+    unloaded: list[
+        str
+    ] = []  # W-6: providers with no models in the registry at all, so the page offers a load
+    for provider in named:
+        found = _catalog_list(provider, query, start + _CATALOG_PAGE + 1)
+        rows += found
+        if not found and (not query or not _catalog_list(provider, "", 1)):
+            unloaded.append(provider)
     rows.sort(
         key=lambda r: (r.get("priority") if isinstance(r.get("priority"), int) else 0, str(r.get("id")))
     )
@@ -506,4 +502,19 @@ async def models_catalog(query: str = "", offset: str = "0") -> Any:
         "rows": [_catalog_row(r) for r in page],
         "offset": start,
         "more": len(rows) > start + _CATALOG_PAGE,
+        "providers": named,  # W-6: the providers the router acts on now (the conversation's, by default)
+        "unloaded": unloaded,
     }
+
+
+def _catalog_list(provider: str, query: str, limit: int) -> list[dict[str, Any]]:
+    """One provider's registry rows matching ``query``, at most ``limit``."""
+    got = _plain_read(
+        "module",
+        "action",
+        {"id": "resources", "action": "list", "args": {"provider": provider, "query": query, "limit": limit}},
+    )
+    found = got.get("resources") if isinstance(got, dict) else None
+    if not isinstance(found, list):
+        raise HTTPException(status_code=502, detail="The catalogue can't be shown right now.")
+    return [r for r in found if isinstance(r, dict)]

@@ -54,6 +54,13 @@ def clock() -> Clock:
 
 
 def start(data: Path, clock: Clock, catalog: Path | None = None) -> Core:
+    # Models area W-6: the router follows the main conversation's provider by default; these tests delegate
+    # with no main request first, so they name the provider the way an explicit setting does
+    cfg = data / "config.toml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if "[modules.router]" not in text:
+        data.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(text + '\n[modules.router]\nproviders = ["openrouter"]\n', encoding="utf-8")
     c = Core(data_dir=data, hosting=True)
     grant(c, "resources", "fs.read", "ui.panel")
     c.run("module", "activate", {"id": "resources"}, actor="t")

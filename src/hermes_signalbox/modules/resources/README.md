@@ -85,7 +85,7 @@ Stream `resources`. Every catalog change is logged and audited with the same fie
 | Kind | Name | Model may run |
 |---|---|---|
 | Action | `list {state, cost_class, tag, pool, provider, query, limit, offset}`, `show {id}`, `pools`, `resolve {consumer}` (first 1000), `listed` (the short list) | yes |
-| Action | `import_preview {providers, free_only}` (`providers`: one comma-separated string), `set_state`, `set_priority`, `tag`, `untag`, `pool_create`, `pool_delete`, `pool_add`, `pool_remove`, `bind`, `unbind`, `import_file {path}`, `import_apply`, `import_discard`, `list_add {id, good_at, cost_kind, price_input, price_output}`, `list_edit {same}`, `list_remove {id}` | no |
+| Action | `import_preview {providers, free_only}` (`providers`: one comma-separated string), `import_provider {provider}` (one provider's models.dev models, previewed and applied in one reviewed step, switched off; refused when models.dev does not list the provider), `set_state`, `set_priority`, `tag`, `untag`, `pool_create`, `pool_delete`, `pool_add`, `pool_remove`, `bind`, `unbind`, `import_file {path}`, `import_apply`, `import_discard`, `list_add {id, good_at, cost_kind, price_input, price_output}`, `list_edit {same}`, `list_remove {id}` | no |
 | Panel | `resources.status` (counts, pending imports) | |
 | Config | `[modules.resources]` `models_dev_cache` (default `<HERMES_HOME>/models_dev_cache.json`), `max_catalog_mb` (16) | |
 

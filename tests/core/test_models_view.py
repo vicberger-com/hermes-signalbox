@@ -520,3 +520,12 @@ def test_w22_quota_changes_from_the_meter_are_in_history() -> None:
         ("Removed a quota", "q2"),
         ("Limited Gemini 2.5 Flash to 1 request a day", "q1"),
     ]
+
+
+def test_w6_loading_a_providers_models_reads_as_a_sentence() -> None:
+    at = datetime(2026, 12, 7, 10, 0, tzinfo=UTC).timestamp()
+    changes = {"changes": [{"id": "i1", "at": at, "op": "module action", "module": "resources",
+                            "summary": "Load 312 models of openrouter from models.dev, switched off.",
+                            "can_undo": False, "undone": False}]}  # fmt: skip
+    [row] = models_history(history={"switches": []}, changes=changes, period="7d", now=NOW, tz=TZ)["rows"]
+    assert row["what"] == "Loaded 312 models of openrouter from models.dev" and row["undo_id"] == ""

@@ -357,6 +357,25 @@ def test_adding_a_model_as_paid_asks_for_its_price_first() -> None:
     assert _sent(free["clicks"][0]) == [("/change/check", _act("resources", "list_add", id="x/y"))]
 
 
+def test_w6_an_empty_catalogue_names_the_provider_and_offers_to_load_it() -> None:
+    def picker(found: dict[str, Any], **kw: Any) -> dict[str, Any]:
+        state = ["models", loaded(_area()), None, "", None, {}, None, True, "", found, None, {}, ""]
+        return render(view="ModelsArea", state=state, **kw)
+
+    nothing = {"rows": [], "offset": 0, "more": False, "providers": ["nous"], "unloaded": ["nous"]}
+    out = picker(nothing, clicks=[{"target": "catalog-load-nous"}])
+    text = _text(out["tree"])
+    assert "Signalbox has no models for nous yet." in text and "No models match." not in text
+    assert "the provider your conversation uses (nous)" in text
+    assert _sent(out["clicks"][0]) == [
+        ("/change/check", _act("resources", "import_provider", provider="nous"))
+    ]
+    unseen = picker({"rows": [], "offset": 0, "more": False, "providers": [], "unloaded": []})
+    assert "Send one chat message first" in _text(unseen["tree"])
+    searched = picker({"rows": [], "offset": 0, "more": False, "providers": ["openrouter"], "unloaded": []})
+    assert "No models match." in _text(searched["tree"])
+
+
 def test_a_full_list_refuses_the_21st_in_its_words() -> None:
     area = _area()
     area["models"] = [dict(area["models"][1], id=f"g/m{i}", name=f"M{i}") for i in range(20)]
