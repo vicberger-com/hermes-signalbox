@@ -32,6 +32,8 @@ hermes_signalbox/hermes/approved.py
 hermes_signalbox/hermes/config_port.py
 hermes_signalbox/hermes/dashboard.py
 hermes_signalbox/hermes/delegation.py
+hermes_signalbox/hermes/models_changes.py
+hermes_signalbox/hermes/models_view.py
 hermes_signalbox/hermesconfig.py
 hermes_signalbox/host_t2.py
 hermes_signalbox/host_t2_child.py
