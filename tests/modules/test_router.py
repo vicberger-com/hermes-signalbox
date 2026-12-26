@@ -2337,6 +2337,16 @@ def test_f6_a_pass_through_is_hermes_model_on_the_strip(core: Core) -> None:
     assert rt(core, "strip")["code"] == "in_use"
 
 
+def test_w29_a_cooled_primary_is_still_named_after_its_rest_ends(core: Core) -> None:
+    rt(core, "primary_set", id=LONG)
+    _cool_free(core)
+    assert route(core, request(), turn="a") == "x/default"
+    rt(core, "cooldown_clear", id=LONG)  # the rest is over before the operator looks
+    rt(core, "cooldown_clear", id=SMALL)
+    out = rt(core, "strip")
+    assert (out["code"], out["current"]) == ("failing", "")
+
+
 # Final review F3: the primary belongs to the configured consumer, not to a literal "main".
 
 AGENT = "agent:x"

@@ -44,6 +44,7 @@ _NOT_LISTED = (
 _COLS = "id, kind, provider, name, state, cost_class, tags, limits, priority, source, updated_at, source_tags"
 MAX_PENDING = 5
 MAX_LISTED = 20
+MAIN_POOL = "main-models"
 # The short list: ``subscribed`` is a cost kind the catalogue does not know (a flat-fee plan).
 COST_KINDS = (*COST_CLASSES, "subscribed")
 _TAG_ORDER = ("tools", "reasoning", "vision", "open-weights")
@@ -164,6 +165,7 @@ class ResourcesModule(StateTables):
             "check": {"action": str, "args": str},
             "results": {"since": int, "until": int},  # H6 WP5b
             "listed": {},
+            "use_list": {},
             "list_add": {
                 "id": str,
                 "good_at": str,
@@ -452,6 +454,8 @@ class ResourcesModule(StateTables):
         )
         if not exact:
             self.set_state(id, "auto")
+        if (pool := self._binding("main")) and id not in self._members(pool):
+            self.pool_add(pool, id)  # W-28: the router already chooses from the list, so the new one joins
         self._record("listed", resource=id)
         return {"listed": id}
 
@@ -469,6 +473,29 @@ class ResourcesModule(StateTables):
         self._record("list_edited", resource=id)
         return {"listed": id}
 
+    def use_list(self) -> dict[str, Any]:
+        """W-28: the router chooses only among the models of the pool bound to the main conversation. Put
+        every listed model there, creating and binding ``main-models`` when the main conversation has none."""
+        listed = self._listed_ids()
+        if not listed:
+            raise SignalboxError("Your list is empty; add a model first.")
+        pool = self._binding("main")
+        if pool is None:
+            pool = MAIN_POOL
+            if not self._q(f"SELECT 1 FROM {self._t('pools')} WHERE name = ?", (pool,)):  # nosec B608
+                self.pool_create(pool, "Your list, for the main conversation.")
+            self.bind("main", pool)
+        members = self._members(pool)
+        for rid in listed:
+            if rid not in members:
+                self.pool_add(pool, rid)
+        return {"pool": pool, "models": len(listed)}
+
+    def _own_main_pool(self) -> str | None:
+        """The main conversation's pool when nothing else uses it: there, list and pool are the same thing."""
+        pool = self._binding("main")
+        return pool if pool is not None and self._bound_to(pool) == ["main"] else None
+
     def _uses(self, rid: str) -> list[str]:
         """Plain-words consumers whose bound pools hold ``rid``."""
         sql = (
@@ -476,7 +503,10 @@ class ResourcesModule(StateTables):
             "ON m.pool = b.pool WHERE m.resource = ? ORDER BY b.consumer"
         )
         out = []
-        consumers = sorted((str(c) for (c,) in self._q(sql, (rid,))), key=lambda c: (c == "main", c))
+        found = {str(c) for (c,) in self._q(sql, (rid,))}
+        if self._own_main_pool():
+            found.discard("main")  # W-28: taking it off the list takes it out of that pool too
+        consumers = sorted(found, key=lambda c: (c == "main", c))
         for consumer in consumers:
             kind, _, name = str(consumer).partition(":")
             if kind == "main":
@@ -497,6 +527,8 @@ class ResourcesModule(StateTables):
             raise SignalboxError(
                 f"{id} is used by {who}, so it can't come off the list. Choose another model there first."
             )
+        if (pool := self._own_main_pool()) and id in self._members(pool):
+            self.pool_remove(pool, id)
         self.set_state(id, "disabled")
         self._q(f"DELETE FROM {self._t('listing')} WHERE id = ?", (id,))  # nosec B608
         self._record("list_removed", resource=id)
@@ -628,6 +660,16 @@ class ResourcesModule(StateTables):
                     else [{"action": "unbind", "args": {"consumer": consumer}}])  # fmt: skip
             if self._left_empty(pool, self._states(list(self._members(pool)))):
                 findings.append(self._empty(pool, [consumer]))
+        elif action == "use_list":
+            bound = self._binding("main")
+            pool = bound or MAIN_POOL
+            members = self._members(pool)
+            missing = [r for r in self._listed_ids() if r not in members]
+            summary = "Let Signalbox choose from your list."
+            undo = [] if bound else [{"action": "unbind", "args": {"consumer": "main"}}]
+            undo += [{"action": "pool_remove", "args": {"pool": pool, "id": r}} for r in missing]
+            if not bound and not self._q(f"SELECT 1 FROM {self._t('pools')} WHERE name = ?", (pool,)):  # nosec B608
+                undo.append({"action": "pool_delete", "args": {"name": pool}})
         elif action == "unbind":
             bound = self._binding(consumer)
             summary = f"Unbind {consumer}."

@@ -50,6 +50,12 @@ def change_subagent_model(name: str, old_id: str, new_id: str) -> list[dict[str,
     ]
 
 
+def make_primary(model_id: str) -> list[dict[str, Any]]:
+    """The router chooses only among the main conversation's models (W-28): hand it the short list, then set
+    the primary. Adding a model alone changes nothing about routing."""
+    return [_action("resources", "use_list"), _action("router", "primary_set", id=model_id)]
+
+
 def set_spending(cents_per_day: int, after: str, paid_granted: bool) -> list[dict[str, Any]]:
     """The limit first, then the ``llm.paid`` grant (security review M-2): a set that stops in between
     leaves a limit without the grant, so nothing is paid, never paid use with no ceiling."""

@@ -43,6 +43,7 @@ CASES: dict[str, tuple[Any, tuple[Any, ...], str, list[Any]]] = {
         models_changes.change_subagent_model, ("coding", "a/old", "b/new"),
         "changeSubagentModel", ["coding", "a/old", "b/new"],
     ),
+    "make_primary": (models_changes.make_primary, (QWEN,), "makePrimary", [QWEN]),
     "set_spending": (models_changes.set_spending, (500, "free", False), "setSpending", [500, "free", False]),
     "replace_and_remove": (
         models_changes.replace_and_remove,
@@ -195,11 +196,11 @@ def test_the_js_change_functions_build_the_same_lists() -> None:
     out = render(view="Modules", state=[], calls=calls)["results"]
     for (name, (fn, args, _, _)), got in zip(CASES.items(), out, strict=False):
         assert got == {"value": fn(*args)}, name
-    assert out[4] == {"value": models_changes.add_subagent("coding", "Writes code", QWEN, {"role-coding"})}
-    assert out[5] == {"value": models_changes.set_spending(500, "ask", True)}
-    assert out[6] == {"error": "A subagent name uses lower-case letters, digits, - and _."}
-    assert out[7] == {"error": "Choose a replacement for the Coding subagent."}
-    assert out[8] == {"error": "Choose a different model."}
+    assert out[5] == {"value": models_changes.add_subagent("coding", "Writes code", QWEN, {"role-coding"})}
+    assert out[6] == {"value": models_changes.set_spending(500, "ask", True)}
+    assert out[7] == {"error": "A subagent name uses lower-case letters, digits, - and _."}
+    assert out[8] == {"error": "Choose a replacement for the Coding subagent."}
+    assert out[9] == {"error": "Choose a different model."}
 
 
 def test_w15_a_quota_of_one_reads_in_the_singular() -> None:
@@ -288,10 +289,8 @@ def test_make_primary_checks_the_change() -> None:
     url, options = click["fetches"][0]
     assert url.endswith("/change/check")
     body = json.loads(options["body"])
-    assert body == {
-        "op": "module action",
-        "args": {"id": "router", "action": "primary_set", "args": {"id": FREE}},
-    }
+    # W-28: the list is handed to the router first, then the primary is set; checks run in that order
+    assert body == {"op": "module action", "args": {"id": "resources", "action": "use_list", "args": {}}}
 
 
 def test_each_tab_renders_without_command_text() -> None:

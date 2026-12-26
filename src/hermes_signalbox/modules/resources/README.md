@@ -31,7 +31,9 @@ No network access: Hermes keeps the models.dev registry fresh in its own home; t
 
 ## The short list (v0.4)
 
-The operator keeps at most 20 models on a short list. `list_add` switches a model on (`auto`) and records what it
+The operator keeps at most 20 models on a short list. `use_list` (the Models page sends it with the first **Make primary**) puts every listed model in the pool bound to
+`main`, creating `main-models` when there is none; from then on `list_add` adds to that pool and `list_remove`
+takes the model out of it when nothing else uses the pool. `list_add` switches a model on (`auto`) and records what it
 is good at (default: the catalogue's tags, `tools` first), its cost kind and optional prices; `list_remove`
 switches it off and drops the entry. `cost_kind` is `free`, `subscribed`, `paid` or `self-hosted`; when set it is
 the `cost_class` that `resolve`, `list` and `show` return, otherwise the catalogue's class. Prices are US dollars

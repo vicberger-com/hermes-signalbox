@@ -166,7 +166,7 @@ def test_h6_wp2_f_every_printed_bundled_command_parses_as_written(tmp_path: Path
     # H6 WP5: router results, readiness, meter results; WP9a/WP9b-1: resources, router check;
     # WP5b-1 and WP5b-2: ten results actions; WP7: breaker's three; Models area W-22: the meter check;
     # W-6: resources import_provider
-    assert len(listed) == 102
+    assert len(listed) == 103
     parser = cli._parser(prog)
     for action in listed:
         text = render("module", "actions", {"module": "x", "declared": True, "actions": [action]},

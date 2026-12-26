@@ -1286,6 +1286,10 @@
     return [modelAction("resources", "pool_add", { pool: pool, id: newId }),
       modelAction("resources", "pool_remove", { pool: pool, id: oldId })];
   }
+  // W-28: the router chooses only among the main conversation's models, so hand it the list first.
+  function makePrimary(modelId) {
+    return [modelAction("resources", "use_list", {}), modelAction("router", "primary_set", { id: modelId })];
+  }
   // The limit first, then the grant (security review M-2): stopping in between leaves a limit and no paid use.
   function setSpending(centsPerDay, after, paidGranted) {
     var steps = [modelAction("router", "spend_limit", { cents_per_day: centsPerDay, after: after })];
@@ -1319,6 +1323,10 @@
     change_subagent_model: /* case: change_subagent_model */ [
       {"op": "module action", "args": {"id": "resources", "action": "pool_add", "args": {"pool": "role-coding", "id": "b/new"}}},
       {"op": "module action", "args": {"id": "resources", "action": "pool_remove", "args": {"pool": "role-coding", "id": "a/old"}}}
+    ],
+    make_primary: /* case: make_primary */ [
+      {"op": "module action", "args": {"id": "resources", "action": "use_list", "args": {}}},
+      {"op": "module action", "args": {"id": "router", "action": "primary_set", "args": {"id": "openrouter/qwen/qwen3-coder:free"}}}
     ],
     set_spending: /* case: set_spending */ [
       {"op": "module action", "args": {"id": "router", "action": "spend_limit", "args": {"cents_per_day": 500, "after": "free"}}},
@@ -1381,6 +1389,7 @@
       case "spend_limit": return x.cents_per_day > 0 ? "Spend at most " + dollarText(x.cents_per_day) + " a day on paid models, then " +
         (x.after === "ask" ? "stop and ask me" : "stay on free models") : "Turn off the daily limit on paid models";
       case "rules_set": return "Quota rule " + (x.quota ? "on" : "off") + ", failure rule " + (x.failure ? "on" : "off");
+      case "use_list": return "Let Signalbox choose from your list";
       case "list_add": return "Put " + name(x.id) + " on your list";
       case "import_provider": return "Load " + String(x.provider || "") + "'s models from models.dev, switched off";
       case "list_edit": return "Change " + name(x.id) + "'s entry on your list";
@@ -1694,7 +1703,7 @@
             h("td", { className: "sy-nowrap" },
               !m.primary && m.state !== "disabled" ? h("button", { type: "button", className: "sy-button", "data-sy": "primary-" + m.id,
                 "aria-label": "Make " + m.name + " primary",
-                onClick: function () { props.start("Make " + m.name + " your primary", [modelAction("router", "primary_set", { id: m.id })]); } }, "Make primary") : null,
+                onClick: function () { props.start("Make " + m.name + " your primary", makePrimary(m.id)); } }, "Make primary") : null,
               " ",
               h("button", { type: "button", className: "sy-button sy-copy", "data-sy": "more-" + m.id, "aria-label": "More for " + m.name,
                 "aria-expanded": isOpen ? "true" : "false", "aria-controls": "sy-menu-" + m.id,
@@ -2166,7 +2175,7 @@
   window.__SIGNALBOX_VIEW__ = {
     safeUrl: safeUrl, hostOf: hostOf, rowModel: rowModel, sourceLinks: sourceLinks, formatWhen: formatWhen,
     failure: failure, fromAddress: fromAddress,
-    addSubagent: addSubagent, changeSubagentModel: changeSubagentModel, setSpending: setSpending, replaceAndRemove: replaceAndRemove,
+    addSubagent: addSubagent, changeSubagentModel: changeSubagentModel, setSpending: setSpending, makePrimary: makePrimary, replaceAndRemove: replaceAndRemove,
     plainText: plainText, findingText: findingText, quotaText: quotaText,
     ModelsArea: ModelsArea,
     Modules: Modules, Inbox: Inbox, Report: Report, Page: Page, ModuleScreen: ModuleScreen, CoreScreen: CoreScreen,

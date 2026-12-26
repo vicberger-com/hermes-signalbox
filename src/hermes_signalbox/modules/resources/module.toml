@@ -22,7 +22,7 @@ commands = [
   "set_state", "set_priority", "tag", "untag",
   "pool_create", "pool_delete", "pool_add", "pool_remove",
   "bind", "unbind", "import_file", "import_apply", "import_discard", "check",
-  "results", "listed", "list_add", "list_edit", "list_remove",
+  "results", "listed", "use_list", "list_add", "list_edit", "list_remove",
 ]
 panels = ["resources.status"]
 log_streams = ["resources"]
@@ -177,6 +177,11 @@ args.good_at = { type = "string", meaning = "What it is good at." }
 args.cost_kind = { type = "string", meaning = "free, subscribed, paid or self-hosted." }
 args.price_input = { type = "string", meaning = "US dollars per million input tokens." }
 args.price_output = { type = "string", meaning = "US dollars per million output tokens." }
+
+[actions.use_list]
+meaning = "Let the router choose among the short list for the main conversation; later additions join it."
+changes_state = true
+model = false
 
 [actions.list_remove]
 meaning = "Take a model off the short list and switch it off; refused while a pool in use holds it."

@@ -259,6 +259,9 @@ asks which model should take over for each use, and puts the replacements and th
 price per million tokens (input and output), and without one it cannot be added as paid. A subscribed model costs
 nothing per use and never counts toward the daily limit.
 
+Adding a model does not change what your conversation uses. The first **Make primary** hands your list to the
+router: from then on it chooses among the listed models, and models you add later join it.
+
 **Subagents** shows each helper (such as Research) with what it is for, the model it uses and its cost. **Change**
 opens a picker; **Use this model** and **Cancel** apply or drop your choice. **Add a subagent** takes a name, one
 sentence on what it is for (Hermes reads that sentence when it chooses a subagent) and a model; a Research subagent

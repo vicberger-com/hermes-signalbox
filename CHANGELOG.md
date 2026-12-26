@@ -36,6 +36,10 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 - The Models area now shows, before **Apply**, that a daily limit would stop your conversation's model because it
   has no known price, instead of a generic note; the advice under the Spending rule can be followed on any provider.
+- **Make primary** now takes effect. The router chooses only among the models bound to the main conversation, and
+  the Models area never bound any: it now hands the router your list first (new action `resources use_list`; later
+  additions join it, and removing a model takes it out). Adding a model alone still changes nothing.
+- The status strip still says your primary failed when its cool-down ended before you looked.
 - Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the
   router had already committed to its answer but finished after the bridge's second wait, so the bridge's
   timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,

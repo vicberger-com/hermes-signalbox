@@ -665,3 +665,49 @@ def test_w6_import_provider_is_for_people_and_checks_its_input(core: Core) -> No
         act(core, "import_provider", actor="hermes", provider="openrouter")
     with pytest.raises(SignalboxError, match="provider"):
         act(core, "import_provider", provider="Bad Provider!")
+
+
+# W-28: the short list is what the router chooses from, from the first "Make primary" on.
+
+
+def test_w28_use_list_gives_the_main_conversation_the_short_list(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE)
+    assert act(core, "resolve", consumer="main")["resources"] == []  # adding alone changes nothing
+    undo = _review(core, "use_list", args="{}")["undo"]
+    act(core, "use_list")
+    assert [r["id"] for r in act(core, "resolve", consumer="main")["resources"]] == [FREE]
+    act(core, "use_list")  # again: nothing to do
+    assert _review(core, "use_list", args="{}")["undo"] == []
+    for step in undo:
+        act(core, step["action"], **step["args"])
+    assert act(core, "resolve", consumer="main")["pool"] is None
+    assert act(core, "pools")["pools"] == []
+
+
+def test_w28_later_adds_and_removes_follow_the_main_group(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE)
+    act(core, "use_list")
+    act(core, "list_add", id=PAID, cost_kind="paid", price_input="3", price_output="15")
+    assert {r["id"] for r in act(core, "resolve", consumer="main")["resources"]} == {FREE, PAID}
+    assert _review(core, "list_remove", args=json.dumps({"id": PAID}))["findings"] == []
+    act(core, "list_remove", id=PAID)
+    assert [r["id"] for r in act(core, "resolve", consumer="main")["resources"]] == [FREE]
+
+
+def test_w28_use_list_keeps_a_group_the_main_conversation_already_has(imported: Core) -> None:
+    core = imported
+    act(core, "list_add", id=FREE)
+    act(core, "pool_create", name="mine")
+    act(core, "bind", consumer="main", pool="mine")
+    assert _review(core, "use_list", args="{}")["undo"] == [
+        {"action": "pool_remove", "args": {"pool": "mine", "id": FREE}}
+    ]
+    act(core, "use_list")
+    assert act(core, "resolve", consumer="main")["pool"] == "mine"
+
+
+def test_w28_use_list_needs_a_list(imported: Core) -> None:
+    with pytest.raises(SignalboxError, match="list"):
+        act(imported, "use_list")

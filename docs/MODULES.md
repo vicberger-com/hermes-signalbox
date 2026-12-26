@@ -26,7 +26,7 @@ the API and a Hermes tool.
 - **Does:** catalog of providers, models, local endpoints, agents and tools with attachment controls. Each
   resource has state (manual, auto, disabled), cost class (free, paid, self-hosted), capability tags, limits and
   priority. Pools group resources; consumers (main agent, a sub-agent, a function) are bound to pools. Since 1.2
-  the operator also keeps a short list of at most 20 models (`list_add`, `list_edit`, `list_remove`, `listed`) with
+  the operator also keeps a short list of at most 20 models (`list_add`, `list_edit`, `list_remove`, `listed`, `use_list`) with
   what each is good at, a cost kind (free, subscribed, paid, self-hosted) and operator prices per million tokens;
   the dashboard's Models area is built on it.
 - **Hermes:** reads provider config and the models.dev cache; tool `signalbox_resources`.

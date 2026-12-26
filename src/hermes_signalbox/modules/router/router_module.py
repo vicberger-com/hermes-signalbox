@@ -665,9 +665,10 @@ class RouterModule(StateTables):
         routed = self.settings["consumer"]
         if found is not None and found.cost_class == "paid" and not self._paid_ok(routed, tier):
             return "paid_not_allowed", ""
-        if not current:
-            return "in_use", ""
         note = _PIN_NOTE.search(reason)
+        if not current:  # W-29: the rest may be over by now; the decision still says why the primary was out
+            cooled = note is not None and note.group(1) == primary and note.group(2) == "cooling down"
+            return ("failing" if cooled else "in_use"), ""
         if note is not None and note.group(1) == primary:
             if note.group(2) in _NOT_SUITED:
                 return "not_suited", ""
