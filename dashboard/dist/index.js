@@ -1209,6 +1209,7 @@
   // the page says it in its own words; a code it does not know falls back to the core's text when that is plain.
   var FINDING_WORDS = {
     paid: "Paid models cost money. With this change they are allowed.",
+    model_unpriced: "Your conversation's model has no known price, so Hermes won't use it while a daily limit is set. Unless a free model on your list can take over, your chats will be refused.",
     paid_inactive: "Nothing is paid for yet: paid models also need to be allowed and a daily limit above $0.",
     limit_removed: "With no daily limit, paid models are used only as far as the older paid settings allow.",
     cooldown_cleared: "The model is tried again at once. If it fails again, it is left alone again.",

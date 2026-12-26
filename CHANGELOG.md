@@ -34,6 +34,8 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ### Fixed
 
+- The Models area now shows, before **Apply**, that a daily limit would stop your conversation's model because it
+  has no known price, instead of a generic note; the advice under the Spending rule can be followed on any provider.
 - Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the
   router had already committed to its answer but finished after the bridge's second wait, so the bridge's
   timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,

@@ -494,7 +494,7 @@ def test_f3_the_routed_consumer_is_the_one_the_router_names() -> None:
 def test_f2_spending_rule_says_the_conversation_model_has_no_known_price() -> None:
     line = (
         "Your conversation's model has no known price, so Hermes won't use it while a daily limit is set. "
-        "Give it a price or choose another primary."
+        "To keep using it, turn the limit off, or add it to your list with a price if Add a model offers it."
     )
     assert line in _area(spend=_spend(model_unpriced=True))["rules"]["spending"]["help"]
     assert line not in _area(spend=_spend(model_unpriced=False))["rules"]["spending"]["help"]

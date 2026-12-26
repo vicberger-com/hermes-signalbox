@@ -10,9 +10,11 @@ must show names as text and carry a word on every light, and each control must s
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -723,6 +725,32 @@ def test_every_known_finding_code_has_page_words() -> None:
     out = render(view="Modules", state=[], calls=calls)["results"]
     for code, got in zip(codes, out, strict=True):
         assert got["value"] and got["value"] != FALLBACK, code
+        _assert_plain(got["value"])
+
+
+def _emitted_finding_codes() -> set[str]:
+    """Every code written as a literal in a ``_finding(severity, code, ...)`` call in the package."""
+    codes = set()
+    for path in (Path(__file__).parents[2] / "src" / "hermes_signalbox").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or len(node.args) < 2:
+                continue
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            code = node.args[1]
+            if name == "_finding" and isinstance(code, ast.Constant):
+                codes.add(str(code.value))
+    return codes
+
+
+def test_w24_every_emitted_finding_code_has_page_words() -> None:
+    codes = sorted(_emitted_finding_codes())
+    assert "model_unpriced" in codes  # the scan sees the router's codes
+    message = "Your conversation's model z-ai/glm-5.3 has no known price."  # a raw id: never shown
+    calls = [["findingText", [{"code": c, "severity": "warning", "message": message}]] for c in codes]
+    out = render(view="Modules", state=[], calls=calls)["results"]
+    missing = [c for c, got in zip(codes, out, strict=True) if got["value"] == FALLBACK]
+    assert missing == []
+    for got in out:
         _assert_plain(got["value"])
 
 
