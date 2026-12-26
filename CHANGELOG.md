@@ -12,6 +12,19 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
   reason, and raises one Inbox notice; `module action breaker --action acknowledge` lifts it. Off until you
   grant it and start it. New for module authors: the capability `hermes.tool_gate` with `ctx.hermes_tool_gate`,
   and `post_tool_call` forwarded to modules as metadata (tool name, status, an error digest).
+- The Models area (plan 1: one provider): the first view of the dashboard tab. A status strip says which model is in
+  use and why (with Keep and Back now), and the tabs Models, Subagents, When to switch, History and Settings let
+  you keep a short list of at most 20 models, set the primary, change subagents' models and switch the rules, all
+  without a command. Every change goes through the existing change path (checked, applied on your say, undoable).
+  New for the router: a primary with Keep and Back (`primary_set`, `keep`, `back`, `strip`), a daily dollar limit on
+  paid use (`spend_limit {cents_per_day, after}`, `spend`; after the limit, stay on free models or stop and ask), a
+  subscription wait (`subscription_wait_seconds`, default 3600) for a model that answers 429, rule switches
+  (`rules_set {quota, failure}`), and a switch history (`history`, table `switches`, newest 5000). New for the
+  resources module: the short list (`list_add`, `list_edit`, `list_remove`, `listed`), cost kinds including
+  `subscribed`, and operator prices; models.dev prices are kept at import. New audit actions: `module.router.back`,
+  `keep`, `primary_set`, `rules_set`, `spend_limit` and `module.resources.listed`, `list_edited`, `list_removed`.
+  Instances, projects, writing Hermes's own model settings and models on other providers are deferred to the next
+  plan, behind a new decision record.
 
 ### Documentation
 
@@ -21,6 +34,12 @@ Format: Keep a Changelog. Versions: Semantic Versioning.
 
 ### Fixed
 
+- The Models area now shows, before **Apply**, that a daily limit would stop your conversation's model because it
+  has no known price, instead of a generic note; the advice under the Spending rule can be followed on any provider.
+- **Make primary** now takes effect. The router chooses only among the models bound to the main conversation, and
+  the Models area never bound any: it now hands the router your list first (new action `resources use_list`; later
+  additions join it, and removing a model takes it out). Adding a model alone still changes nothing.
+- The status strip still says your primary failed when its cool-down ended before you looked.
 - Router: one paid request could be counted twice in the daily paid budget (H6-D1). This happened when the
   router had already committed to its answer but finished after the bridge's second wait, so the bridge's
   timeout fallback charged the same request again. Only over-counting was possible: the budget ran out early,

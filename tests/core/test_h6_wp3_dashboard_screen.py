@@ -505,7 +505,7 @@ def test_h6_wp3_v_t_the_page_shows_the_module_screen_and_writes_the_address() ->
     out = render(view="Page", state=page, clicks=[{"target": "back"}])
     assert _by(out["tree"], "screen-router")
     tabs = _markers(out["tree"], "tab-")
-    assert tabs == ["tab-modules", "tab-inbox", "tab-reports", "tab-core"]
+    assert tabs == ["tab-models", "tab-modules", "tab-inbox", "tab-reports", "tab-core"]  # Models first
     assert _text(_by(out["tree"], "tab-core")) == "Signalbox core"
     [back] = out["clicks"]
     assert back["sets"] == [[4, None]]

@@ -29,6 +29,20 @@ No network access: Hermes keeps the models.dev registry fresh in its own home; t
 - **resolve {consumer}:** the bound pool's resources that are not `disabled`, by pool priority, then resource
   priority, then id.
 
+## The short list (v0.4)
+
+The operator keeps at most 20 models on a short list. `use_list` (the Models page sends it with the first **Make primary**) puts every listed model in the pool bound to
+`main`, creating `main-models` when there is none; from then on `list_add` adds to that pool and `list_remove`
+takes the model out of it when nothing else uses the pool. `list_add` switches a model on (`auto`) and records what it
+is good at (default: the catalogue's tags, `tools` first), its cost kind and optional prices; `list_remove`
+switches it off and drops the entry. `cost_kind` is `free`, `subscribed`, `paid` or `self-hosted`; when set it is
+the `cost_class` that `resolve`, `list` and `show` return, otherwise the catalogue's class. Prices are US dollars
+per million tokens, stored as the operator typed them; a `paid` model needs both unless models.dev prices it
+(the operator's price wins), or the add is refused. `list_remove` is refused while a bound pool holds the model, and names the
+consumers using it. `listed` returns each model with `stale` true when the latest applied import no longer lists
+it (the catalogue `stale` tag). Imports compare the catalogue's own class, so a `subscribed` override is never
+shown as a cost change. The cap counts every listed model, switched on or off; only `list_remove` frees a place. Models.dev prices are kept at import with the limits (as `price_input`/`price_output`) and shown as `catalogue_price` and `priced` on `list`/`show` rows; a `paid` model is refused only when neither the operator nor models.dev has a price, and `listed` returns the operator's price, else the catalogue's. A catalogue price of 0 / 0 does not count as a known price for a `paid` model, and `priced` is then false. Models imported before 0.4.0 show as changed once on their next applied import, when their prices are stored. The list lives in its own table because `create_table` cannot add columns.
+
 ## Imports (reviewed diff)
 
 `import_preview {providers?, free_only?}` reads the configured models.dev cache (no path); `providers` is one comma-separated string, for example `"openrouter,anthropic"`. It is
@@ -38,8 +52,8 @@ preview replaces the old one), at most 5 sources pending. `import_apply {import_
 New resources arrive `disabled`. An import replaces only catalog fields (kind, provider, name, cost class,
 catalog tags, limits); state, priority and user tags stay. Resources the source no longer lists get the
 catalog tag `stale`, which clears when the source lists them again. File sources are labelled
-`file:<hash of resolved path>:<name>`. From models.dev only names, limits, prices (as a cost class) and capability tags are
-kept; API URLs and environment variable names are dropped.
+`file:<hash of resolved path>:<name>`. From models.dev only names, limits, exact prices (also as a cost class) and capability tags are
+kept (models imported before 0.4.0 show as changed once on their next applied import, when their prices are stored); API URLs and environment variable names are dropped.
 
 Own catalog format: `{"resources": [{"id", "kind", "provider", "name", "cost_class", "tags", "limits"}]}`.
 
@@ -56,6 +70,9 @@ Stream `resources`. Every catalog change is logged and audited with the same fie
 | Event | When | Fields |
 |---|---|---|
 | `state_set` | A resource's state was set | `resource`, `state` |
+| `listed` | A model was put on the short list | `resource` |
+| `list_edited` | A listed model's entry was changed | `resource` |
+| `list_removed` | A model was taken off the short list | `resource` |
 | `priority_set` | A resource's priority was set | `resource`, `priority` |
 | `pool_created` | A pool was created | `pool` |
 | `pool_deleted` | A pool was deleted | `pool` |
@@ -69,14 +86,14 @@ Stream `resources`. Every catalog change is logged and audited with the same fie
 
 | Kind | Name | Model may run |
 |---|---|---|
-| Action | `list {state, cost_class, tag, pool, provider, query, limit, offset}`, `show {id}`, `pools`, `resolve {consumer}` (first 1000) | yes |
-| Action | `import_preview {providers, free_only}` (`providers`: one comma-separated string), `set_state`, `set_priority`, `tag`, `untag`, `pool_create`, `pool_delete`, `pool_add`, `pool_remove`, `bind`, `unbind`, `import_file {path}`, `import_apply`, `import_discard` | no |
+| Action | `list {state, cost_class, tag, pool, provider, query, limit, offset}`, `show {id}`, `pools`, `resolve {consumer}` (first 1000), `listed` (the short list) | yes |
+| Action | `import_preview {providers, free_only}` (`providers`: one comma-separated string), `import_provider {provider}` (one provider's models.dev models, previewed and applied in one reviewed step, switched off; refused when models.dev does not list the provider), `set_state`, `set_priority`, `tag`, `untag`, `pool_create`, `pool_delete`, `pool_add`, `pool_remove`, `bind`, `unbind`, `import_file {path}`, `import_apply`, `import_discard`, `list_add {id, good_at, cost_kind, price_input, price_output}`, `list_edit {same}`, `list_remove {id}` | no |
 | Panel | `resources.status` (counts, pending imports) | |
 | Config | `[modules.resources]` `models_dev_cache` (default `<HERMES_HOME>/models_dev_cache.json`), `max_catalog_mb` (16) | |
 
 ## Data
 
-Tables `m_resources__resources`, `__pools`, `__pool_members`, `__bindings`, `__imports`. No credentials.
+Tables `m_resources__resources`, `__pools`, `__pool_members`, `__bindings`, `__imports`, `__listing`. No credentials.
 Removal drops them unless `keep_data`.
 
 ## Security notes

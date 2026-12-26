@@ -18,9 +18,9 @@ optional = ["llm.free", "llm.paid"]
 request = ["hermes.hooks", "llm.free", "llm.paid", "ui.panel"]
 
 [contributes]
-hooks = ["middleware:llm_request", "api_request_error", "gate:pre_llm_call"]
+hooks = ["middleware:llm_request", "api_request_error", "post_api_request", "gate:pre_llm_call"]
 commands = ["status", "explain", "pin", "auto", "rule_add", "rule_remove", "budget", "cooldown_clear", "results",
-            "readiness", "check"]
+            "readiness", "check", "spend_limit", "spend", "rules_set", "primary_set", "keep", "back", "strip", "history"]
 panels = ["router.status"]
 log_streams = ["router"]
 
@@ -74,6 +74,25 @@ meaning = "Set how many paid requests are allowed per day."
 changes_state = true
 args.paid_requests_per_day = { type = "integer", meaning = "From 0 to 1000000; 0 allows none.", required = true }
 
+[actions.spend_limit]
+meaning = "Set the daily dollar limit on paid models, and what happens once it is reached."
+changes_state = true
+model = false
+args.cents_per_day = { type = "integer", meaning = "Cents a day paid models may cost; from 0 to 10000000. 0 removes the limit and the request budget and rules decide.", required = true }
+args.after = { type = "string", meaning = "free: go on with free and subscribed models. ask: block new main turns until the limit is raised.", required = true }
+
+[actions.spend]
+meaning = "Today's paid spend against the daily dollar limit, and whether the limit is reached."
+changes_state = false
+model = true
+
+[actions.rules_set]
+meaning = "Switch the quota rule (a used-up quota moves the pinned model) and the failure rule (a failed request cools the model down) on or off."
+changes_state = true
+model = false
+args.quota = { type = "boolean", meaning = "On: a quota cool-down applies to the pinned primary. Off: the pinned primary stays.", required = true }
+args.failure = { type = "boolean", meaning = "On: a failed request cools the model down. Off: errors count as attempts and cool nothing down.", required = true }
+
 [actions.cooldown_clear]
 meaning = "End a cool-down early, so the model or scope is tried again."
 changes_state = true
@@ -93,8 +112,8 @@ meaning = "Which consumer's model list the router routes for: main, or subagent:
 
 [settings.providers]
 type = "list"
-default = ["openrouter"]
-meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged."
+default = ["conversation"]
+meaning = "Providers whose requests the router may reroute; requests to any other provider pass through unchanged. The word conversation stands for the provider the main conversation's requests use."
 
 [settings.max_attempts]
 type = "integer"
@@ -109,6 +128,13 @@ default = 60
 minimum = 5
 maximum = 86400
 meaning = "Seconds a model that just failed is skipped before the router tries it again."
+
+[settings.subscription_wait_seconds]
+type = "integer"
+default = 3600
+minimum = 60
+maximum = 86400
+meaning = "Seconds a subscribed model is skipped after it answers that its limit is reached (HTTP 429)."
 
 [settings.hard_stop]
 type = "boolean"
@@ -129,3 +155,32 @@ model = true
 
 [results]
 standard = "Every request Hermes sends is routed to a model from the registry; each one that is not says why."
+
+[actions.primary_set]
+meaning = "Make a model the primary: the main session is pinned to it, and any Keep ends. An empty id removes the primary."
+changes_state = true
+model = false
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.keep]
+meaning = "Stay on a model instead of going back to the primary. An empty id ends the Keep."
+changes_state = true
+model = false
+args.id = { type = "string", meaning = "The model as <provider>/<model>.", required = true }
+
+[actions.back]
+meaning = "Go back to the primary: pin it, end its cool-down and end any Keep."
+changes_state = true
+model = false
+
+[actions.strip]
+meaning = "The primary model, the model in use, and a code for why they differ, for the status strip."
+changes_state = false
+model = true
+
+[actions.history]
+meaning = "Model switches over a period: when, for which consumer, from which model to which, and why."
+changes_state = false
+model = true
+args.since = { type = "integer", meaning = "Start of the period, in seconds since 1970 (UTC).", required = true }
+args.until = { type = "integer", meaning = "End of the period, in seconds since 1970 (UTC).", required = true }

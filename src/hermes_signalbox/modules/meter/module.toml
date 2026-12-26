@@ -19,7 +19,7 @@ request = ["hermes.hooks", "ui.panel", "fs.read"]
 
 [contributes]
 hooks = ["post_api_request", "api_request_error", "subagent_stop"]
-commands = ["summary", "usage", "quotas", "forecast", "quota_add", "quota_remove", "prices_reload", "results"]
+commands = ["summary", "usage", "quotas", "forecast", "quota_add", "quota_remove", "prices_reload", "results", "check"]
 panels = ["meter.status"]
 log_streams = ["meter"]
 
@@ -95,3 +95,10 @@ args.until = { type = "integer", meaning = "End of the period, in seconds since 
 
 [results]
 standard = "Every response is counted with its tokens and, where the model's price is known, its cost; cache use is shown per model and day."
+
+[actions.check]
+meaning = "Review a quota change before it is applied: what it limits and how to undo it."
+changes_state = false
+model = true
+args.action = { type = "string", meaning = "The meter action to review, such as quota_add.", required = true }
+args.args = { type = "string", meaning = "Its arguments, as one JSON object.", required = true }

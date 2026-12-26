@@ -236,9 +236,9 @@ class ChangeDesk:
                     if cap == "llm.paid":
                         findings.append(_finding(
                             "warning", "paid",
-                            "Model calls on paid providers cost money. The router uses a paid model only "
-                            "with a rule for the consumer and within its daily paid budget.",
-                            "Set the router's daily paid budget and rules before relying on it.",
+                            "Paid models cost money. The router uses them within its daily limit, or, when "
+                            "no limit is set, as the paid rules and the daily paid request budget allow.",
+                            "Set a daily limit on the router before relying on it.",
                         ))  # fmt: skip
                 undo = (
                     [] if had else [{"op": "module revoke", "params": {"id": module_id, "capability": cap}}]

@@ -316,6 +316,8 @@ def test_h6_wp9_verify_reports_a_module_the_change_left_unable_to_work(tmp_path:
     catalog = tmp_path / "catalog.json"
     catalog.write_text(json.dumps(CATALOG), encoding="utf-8")
     data = tmp_path / "data"
+    data.mkdir()  # W-6: the provider named, as no main request comes first
+    (data / "config.toml").write_text('[modules.router]\nproviders = ["openrouter"]\n', encoding="utf-8")
     with Core(data_dir=data, trusted_roots=BUNDLED, module_roots=BUNDLED, hosting=True) as c:
         _routed_registry(c, catalog)
         # the router declares that it needs resources (WP9b-3), so stopping it needs apply anyway

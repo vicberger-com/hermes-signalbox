@@ -239,7 +239,9 @@ def test_schedule_broker_rules(core: Core) -> None:
 def test_router_hard_stop_blocks_the_turn(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
-    (data / "config.toml").write_text("[modules.router]\nhard_stop = true\n", encoding="utf-8")
+    (data / "config.toml").write_text(  # W-6: the provider named, as no main request comes first
+        '[modules.router]\nhard_stop = true\nproviders = ["openrouter"]\n', encoding="utf-8"
+    )
     catalog = tmp_path / "catalog.json"
     catalog.write_text(
         json.dumps(
